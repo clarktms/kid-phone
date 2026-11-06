@@ -62,6 +62,7 @@
 #include "modes.h"
 #include "pins.h"
 #include "prompts.h"
+#include "ring_store.h"
 #include "ringer.h"
 #include "rtp.h"
 #include "schedule.h"
@@ -556,6 +557,9 @@ static void factory_reset_erase(const char *source)
     ESP_LOGW(TAG, "FACTORY RESET (%s)", source);
     sip_call_hangup();
     config_factory_reset();
+    if (ring_store_erase_all() != ESP_OK) {
+        ESP_LOGW(TAG, "custom ringtones were not erased");
+    }
     esp_wifi_restore(); /* the WiFi driver keeps its own copy in NVS */
 }
 

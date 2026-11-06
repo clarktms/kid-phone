@@ -1,12 +1,14 @@
 /* Host checks for the pieces that do not need the phone.
- *   gcc -std=c11 -Wall -Wextra -I src -o /tmp/kidphone_host_test \
- *       test/host_test.c src/call_allow.c && /tmp/kidphone_host_test
+ *   gcc -std=c11 -Wall -Wextra -Werror -I src -o /tmp/kidphone_host_test \
+ *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c -lm \
+ *       && /tmp/kidphone_host_test
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "app_config.h"
 #include "call_allow.h"
+#include "ringtone.h"
 
 static int g_fail;
 
@@ -202,6 +204,158 @@ static void test_preset(void)
     }
 }
 
+static void put16(uint8_t *p, unsigned v)
+{
+    p[0] = (uint8_t)(v & 255);
+    p[1] = (uint8_t)((v >> 8) & 255);
+}
+
+static void put32(uint8_t *p, unsigned v)
+{
+    put16(p, v);
+    put16(p + 2, v >> 16);
+}
+
+static size_t make_wav(uint8_t *out, unsigned rate, int ch, int bits, const int16_t *samples, unsigned frames)
+{
+    const unsigned data_n = frames * (unsigned)ch * (unsigned)(bits / 8);
+    memcpy(out, "RIFF", 4);
+    put32(out + 4, 36 + data_n);
+    memcpy(out + 8, "WAVEfmt ", 8);
+    put32(out + 16, 16);
+    put16(out + 20, 1);
+    put16(out + 22, (unsigned)ch);
+    put32(out + 24, rate);
+    put32(out + 28, rate * (unsigned)ch * (unsigned)(bits / 8));
+    put16(out + 32, (unsigned)ch * (unsigned)(bits / 8));
+    put16(out + 34, (unsigned)bits);
+    memcpy(out + 36, "data", 4);
+    put32(out + 40, data_n);
+    for (unsigned i = 0; i < frames * (unsigned)ch; i++) {
+        if (bits == 16) {
+            put16(out + 44 + i * 2, (unsigned)samples[i]);
+        } else {
+            out[44 + i] = (uint8_t)samples[i];
+        }
+    }
+    return 44 + data_n;
+}
+
+static void test_ringtones(void)
+{
+    expect(ring_layout_ok(), "ringtone partition sits after the app");
+    expect(ring_builtin_count() == RING_TONE_COUNT && RING_TONE_COUNT == 7, "seven built-in tones");
+    for (int i = 0; i < RING_TONE_COUNT; i++) {
+        expect(ring_tone_name(i) && ring_tone_name(i)[0], "built-in has a name");
+        for (int j = 0; j < i; j++) {
+            expect(strcmp(ring_tone_name(i), ring_tone_name(j)) != 0, "built-in names differ");
+        }
+    }
+    expect(ring_custom_id(0) == RING_TONE_CUSTOM, "first upload id");
+    expect(ring_custom_index(RING_TONE_CUSTOM + 3) == 3, "last upload index");
+    expect(ring_custom_index(RING_TONE_CLASSIC) < 0, "classic is not an upload");
+    expect(!ring_tone_valid(RING_TONE_FOLLOW), "default is not itself a sound");
+
+    /* Default follows the phone. An explicit classic does not. */
+    expect(ring_resolve(RING_TONE_FOLLOW, RING_TONE_UK) == RING_TONE_UK, "default uses the phone ringtone");
+    expect(ring_resolve(RING_TONE_CLASSIC, RING_TONE_UK) == RING_TONE_CLASSIC, "classic on a button is classic");
+    expect(ring_resolve(RING_TONE_BOUNCE, RING_TONE_MARIMBA) == RING_TONE_BOUNCE, "button sound wins");
+    expect(ring_resolve(RING_TONE_CUSTOM, RING_TONE_CLASSIC) == RING_TONE_CUSTOM, "upload on a button");
+    expect(ring_resolve(RING_TONE_FOLLOW, RING_TONE_CUSTOM + 2) == RING_TONE_CUSTOM + 2, "default can be an upload");
+    expect(ring_resolve(999, RING_TONE_SUNNY) == RING_TONE_SUNNY, "unknown button id uses the phone");
+    expect(ring_resolve(RING_TONE_FOLLOW, 999) == RING_TONE_CLASSIC, "unknown phone id is classic");
+
+    expect(ring_apply_volume(1000, RING_VOL_DEFAULT) == 1000, "default volume is the old level");
+    expect(ring_apply_volume(1000, 0) == 0, "volume 0 is silent");
+    expect(ring_apply_volume(1000, 48) == 2000, "volume scales");
+
+    ring_gen_t g;
+    ring_gen_begin(&g, RING_TONE_CLASSIC);
+    int nonzero = 0, off = 0;
+    for (int i = 0; i < 400; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i >= 100 && i < 164 && s != 0) {
+            nonzero++;
+        }
+    }
+    expect(nonzero > 0, "classic rings during the on burst");
+    ring_gen_begin(&g, RING_TONE_CLASSIC);
+    for (int i = 0; i < RING_RATE * 2 + 200; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i >= RING_RATE * 2 + 100) {
+            off += s != 0;
+        }
+    }
+    expect(off == 0, "classic is silent in the 4 s gap");
+
+    ring_gen_begin(&g, RING_TONE_UK);
+    int gap = 0, burst = 0, tail = 0;
+    for (int i = 0; i < RING_RATE * 2; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i >= 6500 && i < 6600) {
+            gap += s != 0;
+        }
+        if (i >= 9700 && i < 9800) {
+            burst += s != 0;
+        }
+        if (i >= 16100 && i < 16200) {
+            tail += s != 0;
+        }
+    }
+    expect(gap == 0 && burst > 0 && tail == 0, "UK double ring cadence");
+
+    ring_gen_begin(&g, RING_TONE_BEEPS);
+    int beep = 0, beep_gap = 0;
+    for (int i = 0; i < 2000; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i == 100) {
+            beep = s != 0;
+        }
+        if (i == 1400) {
+            beep_gap = s == 0;
+        }
+    }
+    expect(beep && beep_gap, "soft beeps are bursts, not a held tone");
+
+    int16_t a[256], b[256];
+    ring_gen_begin(&g, RING_TONE_BOUNCE);
+    for (int i = 0; i < 256; i++) {
+        a[i] = ring_gen_sample(&g);
+    }
+    ring_gen_begin(&g, RING_TONE_SUNNY);
+    for (int i = 0; i < 256; i++) {
+        b[i] = ring_gen_sample(&g);
+    }
+    expect(memcmp(a, b, sizeof(a)) != 0, "jingles are not copies of each other");
+    int heard = 0;
+    for (int i = 0; i < 256; i++) {
+        heard += a[i] != 0;
+    }
+    expect(heard > 0, "a jingle is audible");
+
+    int16_t samples[800];
+    for (int i = 0; i < 800; i++) {
+        samples[i] = 1000;
+    }
+    uint8_t wav[44 + 800 * 2];
+    const size_t n = make_wav(wav, 16000, 1, 16, samples, 800);
+    int16_t out[800];
+    uint32_t got = 0;
+    bool trunc = true;
+    char err[80];
+    expect(ring_decode(wav, n, out, 800, NULL, 0, &got, &trunc, err, sizeof(err)), "wav decodes");
+    expect(got == 800 && !trunc && out[400] == 1000, "16 kHz WAV is kept");
+
+    expect(ring_decode(wav, n, out, 50, NULL, 0, &got, &trunc, err, sizeof(err)) && trunc && got == 50, "long audio is cut");
+    expect(!ring_decode((const uint8_t *)"hello", 5, out, 50, NULL, 0, &got, &trunc, err, sizeof(err)), "rejects other files");
+
+    uint8_t id3[64];
+    memset(id3, 0, sizeof(id3));
+    memcpy(id3, "ID3", 3);
+    int16_t scratch[64];
+    expect(!ring_decode(id3, sizeof(id3), out, 50, scratch, 64, &got, &trunc, err, sizeof(err)), "a broken MP3 is refused");
+}
+
 int main(void)
 {
     test_targets();
@@ -210,6 +364,7 @@ int main(void)
     test_identity();
     test_hook();
     test_preset();
+    test_ringtones();
     if (g_fail) {
         fprintf(stderr, "%d failed\n", g_fail);
         return 1;

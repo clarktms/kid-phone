@@ -55,6 +55,7 @@ ol { padding-left: 20px; margin: 8px 0; }
 .alert b { display: block; }
 .note { background: var(--chip); border-radius: 8px; padding: 10px 12px; margin: 12px 0 0; }
 .hidden { display: none; }
+.ring-slot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
 .contact { border-top: 1px solid var(--line); padding: 14px 0 6px; }
 .contact:first-of-type { border-top: 0; padding-top: 0; }
 .chead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -291,6 +292,24 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint" id="hw-msg"></p>
   </section>
 
+  <section class="card" id="c-ring">
+    <h2>Ringtone</h2>
+    <p>When someone calls, the speaker plays the sound chosen on that person's button. <b>Default</b> on a button plays the phone ringtone chosen here. Classic double ring is the sound this phone has always used.</p>
+    <p class="hint">The other built-in sounds were written for this phone. They are not songs, TV themes, or ringtones from other phones.</p>
+    <label for="ring-tone">Phone ringtone</label>
+    <select id="ring-tone"></select>
+    <label for="ring-vol">Volume <span id="ring-vol-n">24</span></label>
+    <input id="ring-vol" type="range" min="0" max="100" value="24">
+    <p class="hint">24 is the volume the phone used before this setting. 0 is silent.</p>
+    <button type="button" id="b-ring-save">Save</button>
+    <button type="button" class="secondary" id="b-ring-play">Preview</button>
+    <button type="button" class="secondary" id="b-ring-stop">Stop</button>
+    <p class="hint" id="ring-msg"></p>
+    <h3 style="margin-top: 18px">Your own sounds</h3>
+    <p>Upload a short WAV or MP3 only if you have the right to use it: something you recorded, or a tone you made. Do not upload a song, a show theme, or a ringtone from another phone. The phone keeps the first 8 seconds. A software update over the USB cable does not erase these. Holding BOOT for 10 seconds, or Factory reset below, does.</p>
+    <div id="ring-slots"></div>
+  </section>
+
   <section class="card hidden" id="c-tw">
     <h2 id="tw-title">Connect to Twilio</h2>
     <div id="tw-intro">
@@ -364,7 +383,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <details id="adv">
       <summary>Advanced</summary>
       <h3>Factory reset</h3>
-      <p>Erases everything saved on the phone: WiFi, the Twilio connection, the people on each button and their times, the call length, language, emergency presses, bedtime, secret messages, the hook and the ringer, and the button pins (back to buttons on GPIO 4-7 and lights on 15-18). Nothing in your Twilio account is deleted. A software update from a computer's USB cable does not do this; installing again from the browser installer does.</p>
+      <p>Erases everything saved on the phone: WiFi, the Twilio connection, the people on each button and their times, the call length, language, emergency presses, bedtime, secret messages, the hook and the ringer, each button's ringtone, and any sounds you uploaded. Button pins go back to GPIO 4-7 and lights 15-18. Nothing in your Twilio account is deleted. A software update from a computer's USB cable does not do this; installing again from the browser installer clears the settings, and erases uploaded sounds only if you erase the whole chip.</p>
       <p>Afterwards the phone is off every saved WiFi network, so this page stops working. Set it up again from the start: plug its COM port into a computer and open the installer page.</p>
       <label for="reset-word">Type RESET to confirm</label>
       <input id="reset-word" autocomplete="off" spellcheck="false" autocapitalize="characters" style="max-width: 200px">
@@ -648,6 +667,20 @@ function contactBlock(i, c) {
   const mailBox = el("div", {}, el("label", {textContent: "Email the secrets to"}), mail);
   box.append(el("div", {className: "secret-box"}, el("label", {textContent: "Secret messages"}), sec, mailBox));
 
+  const ring = el("select", {});
+  ring.className = "f-ring";
+  fillRingSelect(ring, c.ringtone == null ? "default" : c.ringtone, true);
+  const ringPrev = el("button", {type: "button", className: "secondary mini", textContent: "Preview"});
+  ringPrev.addEventListener("click", () => {
+    const tone = ring.value === "default" ? Number($("ring-tone").value) : Number(ring.value);
+    previewTone(tone);
+  });
+  box.append(el("div", {},
+    el("label", {textContent: "Ringtone when they call"}),
+    ring,
+    ringPrev,
+    el("p", {className: "hint", textContent: "Required for every button. Default plays the phone ringtone. Any other choice is what you hear when this person calls."})));
+
   const sync = () => {
     const ded = sec.value === "dedicated";
     numCol.classList.toggle("hidden", ded);
@@ -673,7 +706,7 @@ function refreshAddButtons() {
 
 /* What the phone has saved (not the live availability), to notice changes. */
 function savedSig() {
-  return JSON.stringify([nslots(), (st.twilio.contacts || []).map((c) => [c.name, c.number, c.schedule, c.secret, c.email])]);
+  return JSON.stringify([nslots(), (st.twilio.contacts || []).map((c) => [c.name, c.number, c.schedule, c.secret, c.email, c.ringtone == null ? "default" : c.ringtone])]);
 }
 
 function loadForm() {
@@ -710,7 +743,9 @@ function readForm() {
       windows.push({days, start: mins(from.value || "00:00"), end: mins(to.value || "00:00")});
     }
     if (number && on && !windows.length) return {error: "Button " + (i + 1) + ": add at least one time when they are available."};
-    out.push({name, number, schedule: {enabled: on, tz: opt ? opt.dataset.tz : "", tz_name: opt ? opt.dataset.name : "", windows}, secret, email});
+    const ringSel = box.querySelector(".f-ring");
+    const ringtone = !ringSel || ringSel.value === "default" ? "default" : Number(ringSel.value);
+    out.push({name, number, schedule: {enabled: on, tz: opt ? opt.dataset.tz : "", tz_name: opt ? opt.dataset.name : "", windows}, secret, email, ringtone});
   }
   if (!out.some((c) => c.number || c.secret === "dedicated")) return {error: "Add at least one person to call, with their phone number, or a secret button."};
   return {contacts: out};
@@ -888,6 +923,7 @@ function render() {
   renderBedtime();
   renderPins();
   renderHardware();
+  renderRing();
   renderSecret();
   const n = nslots();
   $("family-n").textContent = n === 1 ? "The phone has one button." :
@@ -1486,6 +1522,151 @@ function hwSelect(id, cur, blocked) {
   if ([...sel.options].some((o) => o.value === String(cur || 0))) sel.value = String(cur || 0);
   if (keep) sel.focus();
 }
+
+function ringList() {
+  return (st && st.hardware && st.hardware.ringer) || {};
+}
+
+function fillRingSelect(sel, current, withDefault) {
+  if (!sel) return;
+  const keep = document.activeElement === sel;
+  sel.replaceChildren();
+  if (withDefault) sel.append(el("option", {value: "default", textContent: "Default (the phone's ringtone)"}));
+  const r = ringList();
+  for (const t of r.builtins || []) sel.append(el("option", {value: String(t.id), textContent: t.name}));
+  for (const c of r.custom || []) {
+    const label = c.empty ? ("Your sound " + c.slot + " (empty)") : (c.name || ("Your sound " + c.slot));
+    sel.append(el("option", {value: String(c.id), textContent: label}));
+  }
+  const want = current === undefined || current === null || current === "default"
+    ? (withDefault ? "default" : String((r.tone == null ? 0 : r.tone)))
+    : String(current);
+  if ([...sel.options].some((o) => o.value === want)) sel.value = want;
+  else if (withDefault) sel.value = "default";
+  else if (sel.options.length) sel.value = sel.options[0].value;
+  if (keep) sel.focus();
+}
+
+async function previewTone(tone) {
+  $("ring-msg").textContent = "";
+  let r;
+  try { r = await api("/api/ringer/preview", {tone: tone}); } catch (e) { r = {ok: false, j: {}}; }
+  $("ring-msg").textContent = r.ok ? (r.j.message || "Playing on the speaker.") : (r.j.error || "Could not play that. Is the ringer connected?");
+}
+
+let ringSig = null, ringDirty = false;
+
+function slotRow(slot, id) {
+  const row = el("div", {className: "ring-slot"});
+  row.dataset.slot = String(slot);
+  const shown = el("p", {className: "hint ring-name", textContent: "Empty"});
+  const name = el("input", {maxLength: 23, placeholder: "Name (optional)", spellcheck: "false"});
+  const file = el("input", {type: "file", accept: ".wav,.mp3,audio/wav,audio/mpeg,audio/mp3"});
+  const up = el("button", {type: "button", className: "secondary", textContent: "Upload"});
+  const del = el("button", {type: "button", className: "secondary", textContent: "Remove"});
+  const prev = el("button", {type: "button", className: "secondary", textContent: "Preview"});
+  const msg = el("p", {className: "hint"});
+  up.addEventListener("click", () => uploadSlot(slot, file, name, msg));
+  del.addEventListener("click", () => deleteSlot(slot, msg));
+  prev.addEventListener("click", () => previewTone(id));
+  row.append(el("h3", {textContent: "Sound " + slot}), shown, name, file, up, del, prev, msg);
+  return row;
+}
+
+function renderSlots(custom) {
+  const box = $("ring-slots");
+  if (!box) return;
+  const sig = custom.map((c) => c.slot + ":" + c.id).join(",");
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.replaceChildren(...custom.map((c) => slotRow(c.slot, c.id)));
+  }
+  for (const c of custom) {
+    const row = box.querySelector('[data-slot="' + c.slot + '"]');
+    if (!row) continue;
+    const sec = Math.round((c.seconds || 0) * 10) / 10;
+    row.querySelector(".ring-name").textContent = c.empty ? "Empty" : ((c.name || ("Sound " + c.slot)) + " (" + sec + " s)");
+  }
+}
+
+let ringOptSig = "";
+
+function renderRing() {
+  const r = ringList();
+  const tone = $("ring-tone");
+  const vol = $("ring-vol");
+  if (!tone || !vol) return;
+  const sig = JSON.stringify([r.tone, r.volume, r.builtins, r.custom]);
+  const editing = ringDirty || document.activeElement === tone || document.activeElement === vol;
+  if (!editing && sig !== ringSig) {
+    fillRingSelect(tone, r.tone == null ? 0 : r.tone, false);
+    vol.value = r.volume == null ? 24 : String(r.volume);
+    $("ring-vol-n").textContent = vol.value;
+    ringSig = sig;
+  }
+  renderSlots(r.custom || []);
+  const optSig = JSON.stringify([r.builtins, r.custom]);
+  if (optSig !== ringOptSig) {
+    ringOptSig = optSig;
+    document.querySelectorAll(".f-ring").forEach((sel) => {
+      if (document.activeElement === sel) return;
+      const cur = sel.value || "default";
+      fillRingSelect(sel, cur === "default" ? "default" : Number(cur), true);
+    });
+  }
+}
+
+async function uploadSlot(slot, file, name, msg) {
+  const f = file.files && file.files[0];
+  if (!f) { msg.textContent = "Choose a WAV or MP3 first."; return; }
+  msg.textContent = "Uploading...";
+  const q = "slot=" + slot + "&name=" + encodeURIComponent(name.value.trim());
+  let r;
+  try {
+    const res = await fetch("/api/ringtone?" + q, {method: "POST", headers: {"Content-Type": f.type || "application/octet-stream"}, body: f});
+    let j = {};
+    try { j = await res.json(); } catch (e) {}
+    r = {ok: res.ok, j};
+  } catch (e) { r = {ok: false, j: {}}; }
+  msg.textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not upload that file.");
+  if (r.ok) { file.value = ""; ringSig = null; kick(); }
+}
+
+async function deleteSlot(slot, msg) {
+  msg.textContent = "Removing...";
+  let r;
+  try {
+    const res = await fetch("/api/ringtone?slot=" + slot, {method: "DELETE"});
+    let j = {};
+    try { j = await res.json(); } catch (e) {}
+    r = {ok: res.ok, j};
+  } catch (e) { r = {ok: false, j: {}}; }
+  msg.textContent = r.ok ? (r.j.message || "Removed.") : (r.j.error || "Could not remove that sound.");
+  if (r.ok) { ringSig = null; kick(); }
+}
+
+$("ring-vol").addEventListener("input", () => {
+  ringDirty = true;
+  $("ring-vol-n").textContent = $("ring-vol").value;
+  $("ring-msg").textContent = "";
+});
+$("ring-tone").addEventListener("change", () => { ringDirty = true; $("ring-msg").textContent = ""; });
+$("b-ring-save").addEventListener("click", async () => {
+  $("b-ring-save").disabled = true;
+  let r;
+  try {
+    r = await api("/api/ringer", {tone: Number($("ring-tone").value), volume: Number($("ring-vol").value)});
+  } catch (e) { r = {ok: false, j: {}}; }
+  $("b-ring-save").disabled = false;
+  $("ring-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
+  if (r.ok) { ringDirty = false; ringSig = null; kick(); }
+});
+$("b-ring-play").addEventListener("click", () => previewTone(Number($("ring-tone").value)));
+$("b-ring-stop").addEventListener("click", async () => {
+  let r;
+  try { r = await api("/api/ringer/preview", {stop: true}); } catch (e) { r = {ok: false, j: {}}; }
+  $("ring-msg").textContent = r.ok ? "Stopped." : (r.j.error || "Could not stop.");
+});
 
 function renderHardware() {
   const h = st.hardware;

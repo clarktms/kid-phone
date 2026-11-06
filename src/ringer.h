@@ -20,3 +20,8 @@ bool ringer_is_configured(void);
  * this before it applies a new pin set). The ringer task opens the new pins
  * on its own afterwards. Safe to call before ringer_start(). */
 void ringer_release(void);
+
+/* Play tone on the speaker for a few seconds. 0 = started, -1 = no speaker,
+ * -2 = a call is up, -3 = unknown tone. An inbound ring replaces it. */
+int ringer_preview(int tone);
+void ringer_preview_stop(void);

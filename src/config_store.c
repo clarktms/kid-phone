@@ -10,6 +10,7 @@
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "ringtone.h"
 #include "pins.h"
 #include "prompts.h"
 
@@ -187,6 +188,9 @@ static esp_err_t save_contacts_locked(nvs_handle_t h)
         err |= sec ? nvs_set_u8(h, k, c->secret) : erase_key(h, k);
         snprintf(k, sizeof(k), "c%d_mail", i);
         err |= sec ? nvs_set_str(h, k, c->email) : erase_key(h, k);
+        /* 0 is a real choice (classic). Only Default is erased. */
+        snprintf(k, sizeof(k), "c%d_rt", i);
+        err |= (c->ring == RING_TONE_FOLLOW || !ring_tone_valid(c->ring)) ? erase_key(h, k) : nvs_set_u8(h, k, c->ring);
     }
     return err;
 }
@@ -256,6 +260,11 @@ static void load(void)
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
     s_cfg.bedtime.start_min = APP_BEDTIME_START_DEFAULT;
     s_cfg.bedtime.end_min = APP_BEDTIME_END_DEFAULT;
+    s_cfg.ring_tone = RING_TONE_CLASSIC;
+    s_cfg.ring_vol = RING_VOL_DEFAULT;
+    for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
+        s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
+    }
     pins_defaults(&s_cfg.pins);
     secret_defaults(&s_cfg.secret);
     nvs_handle_t h;
@@ -299,6 +308,11 @@ static void load(void)
         s_cfg.contacts[i].secret = sec <= CFG_SECRET_DEDICATED && s_cfg.contacts[i].email[0] ? sec : CFG_SECRET_OFF;
         if (s_cfg.contacts[i].secret == CFG_SECRET_OFF) {
             s_cfg.contacts[i].email[0] = '\0';
+        }
+        uint8_t rt = RING_TONE_FOLLOW;
+        snprintf(k, sizeof(k), "c%d_rt", i);
+        if (nvs_get_u8(h, k, &rt) == ESP_OK && rt != RING_TONE_FOLLOW && ring_tone_valid(rt)) {
+            s_cfg.contacts[i].ring = rt;
         }
     }
     get_str(h, "tw_key_sid", s_cfg.key_sid, sizeof(s_cfg.key_sid));
@@ -362,6 +376,14 @@ static void load(void)
         s_cfg.ring_bclk = rb;
         s_cfg.ring_ws = rw;
         s_cfg.ring_dout = rd;
+    }
+    uint8_t rtone = 0;
+    if (nvs_get_u8(h, "ring_tone", &rtone) == ESP_OK && ring_tone_valid(rtone)) {
+        s_cfg.ring_tone = rtone;
+    }
+    uint8_t rvol = 0;
+    if (nvs_get_u8(h, "ring_vol", &rvol) == ESP_OK && rvol <= RING_VOL_MAX) {
+        s_cfg.ring_vol = rvol;
     }
     uint8_t p = 0;
     nvs_get_u8(h, "provisioned", &p);
@@ -1231,6 +1253,52 @@ esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, 
     return ESP_OK;
 }
 
+esp_err_t config_set_ring(uint8_t tone, uint8_t volume)
+{
+    if (!ring_tone_valid(tone) || volume > RING_VOL_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tone == RING_TONE_CLASSIC ? erase_key(h, "ring_tone") : nvs_set_u8(h, "ring_tone", tone);
+    err |= volume == RING_VOL_DEFAULT ? erase_key(h, "ring_vol") : nvs_set_u8(h, "ring_vol", volume);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.ring_tone = tone;
+        s_cfg.ring_vol = volume;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
+
+uint8_t config_ring_volume(void)
+{
+    lock();
+    const uint8_t v = s_cfg.ring_vol;
+    unlock();
+    return v <= RING_VOL_MAX ? v : RING_VOL_DEFAULT;
+}
+
+int config_ring_for_contact(int contact)
+{
+    lock();
+    int contact_tone = RING_TONE_FOLLOW;
+    if (contact >= 0 && contact < CFG_MAX_CONTACTS) {
+        contact_tone = s_cfg.contacts[contact].ring;
+    }
+    const int id = ring_resolve(contact_tone, s_cfg.ring_tone);
+    unlock();
+    return id;
+}
+
 uint8_t config_slot_secret(int idx, char *email, size_t len)
 {
     if (idx < 0 || idx >= CFG_MAX_CONTACTS) {
@@ -1274,6 +1342,11 @@ esp_err_t config_factory_reset(void)
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
     s_cfg.bedtime.start_min = APP_BEDTIME_START_DEFAULT;
     s_cfg.bedtime.end_min = APP_BEDTIME_END_DEFAULT;
+    s_cfg.ring_tone = RING_TONE_CLASSIC;
+    s_cfg.ring_vol = RING_VOL_DEFAULT;
+    for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
+        s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
+    }
     pins_defaults(&s_cfg.pins);
     secret_defaults(&s_cfg.secret);
     s_gen++;

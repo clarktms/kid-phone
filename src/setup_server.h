@@ -10,6 +10,12 @@
  *   POST /api/contacts     {contacts}: names, button order and schedules, no
  *                          token; 409 needs_token if the set of numbers changed
  *   POST /api/hardware     {preset:"case10"} or {hook:{gpio,nc}, ringer:{bclk,ws,dout}}
+ *   POST /api/ringer       {tone, volume}: the phone ringtone and loudness
+ *   POST /api/ringer/preview {tone} or {stop:true}: play on the speaker
+ *   POST /api/ringtone?slot=1&name=  raw WAV or MP3 body (not JSON)
+ *   DELETE /api/ringtone?slot=1      remove one uploaded sound
+ *   contacts[].ringtone    "default" or a tone id. Default plays the phone
+ *                          ringtone. An inbound call plays the matched button's.
  *   POST /api/call         {contact}: test call (same rules as that button;
  *                          the hook switch does not block it)
  *   POST /api/settings     {max_call_minutes}: longest call, no token

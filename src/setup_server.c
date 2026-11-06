@@ -5,6 +5,7 @@
 
 #include "cJSON.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -18,6 +19,9 @@
 #include "modes.h"
 #include "pins.h"
 #include "prompts.h"
+#include "ring_store.h"
+#include "ringer.h"
+#include "ringtone.h"
 #include "schedule.h"
 #include "secret.h"
 #include "sip.h"
@@ -179,6 +183,11 @@ static cJSON *contact_json(const cfg_contact_t *ct)
     static const char *modes[] = {"off", "hold", "dedicated"};
     cJSON_AddStringToObject(ci, "secret", ct->secret <= CFG_SECRET_DEDICATED ? modes[ct->secret] : "off");
     cJSON_AddStringToObject(ci, "email", ct->email);
+    if (ct->ring == RING_TONE_FOLLOW || !ring_tone_valid(ct->ring)) {
+        cJSON_AddStringToObject(ci, "ringtone", "default");
+    } else {
+        cJSON_AddNumberToObject(ci, "ringtone", ct->ring);
+    }
     sched_state_t st;
     schedule_eval(sc, &st);
     cJSON_AddBoolToObject(ci, "available", ct->number[0] && st.available);
@@ -386,6 +395,30 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rg, "bclk", c->ring_bclk);
     cJSON_AddNumberToObject(rg, "ws", c->ring_ws);
     cJSON_AddNumberToObject(rg, "dout", c->ring_dout);
+    cJSON_AddNumberToObject(rg, "tone", c->ring_tone);
+    cJSON_AddNumberToObject(rg, "volume", c->ring_vol);
+    cJSON_AddNumberToObject(rg, "volume_default", RING_VOL_DEFAULT);
+    cJSON_AddNumberToObject(rg, "max_seconds", RING_MAX_SECONDS);
+    cJSON *builtins = cJSON_AddArrayToObject(rg, "builtins");
+    for (int i = 0; i < ring_builtin_count(); i++) {
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddNumberToObject(t, "id", i);
+        cJSON_AddStringToObject(t, "name", ring_tone_name(i));
+        cJSON_AddItemToArray(builtins, t);
+    }
+    cJSON *custom = cJSON_AddArrayToObject(rg, "custom");
+    for (int i = 0; i < RING_CUSTOM_SLOTS; i++) {
+        char name[24];
+        uint32_t samples = 0;
+        ring_store_get(i, name, sizeof(name), &samples);
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddNumberToObject(t, "slot", i + 1);
+        cJSON_AddNumberToObject(t, "id", ring_custom_id(i));
+        cJSON_AddStringToObject(t, "name", name);
+        cJSON_AddNumberToObject(t, "seconds", (double)samples / (double)RING_RATE);
+        cJSON_AddBoolToObject(t, "empty", samples == 0);
+        cJSON_AddItemToArray(custom, t);
+    }
     cfg_pins_t pre;
     pins_preset_case10(&pre);
     const bool preset10 = c->pins.count == pre.count && memcmp(c->pins.button, pre.button, sizeof(pre.button)) == 0 &&
@@ -500,6 +533,9 @@ static bool email_ok(const char *e)
 static const char *parse_contacts(const cJSON *arr, cfg_contact_t *out, char *err, size_t err_len)
 {
     memset(out, 0, sizeof(cfg_contact_t) * CFG_MAX_CONTACTS);
+    for (int k = 0; k < CFG_MAX_CONTACTS; k++) {
+        out[k].ring = RING_TONE_FOLLOW;
+    }
     if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) > CFG_MAX_CONTACTS) {
         return "Bad contact list.";
     }
@@ -572,6 +608,15 @@ static const char *parse_contacts(const cJSON *arr, cfg_contact_t *out, char *er
         }
         if (ct->number[0] && !ct->name[0]) {
             snprintf(ct->name, sizeof(ct->name), "Contact %d", i + 1);
+        }
+        const cJSON *rt = cJSON_GetObjectItem(it, "ringtone");
+        if (!rt || cJSON_IsNull(rt) || (cJSON_IsString(rt) && strcmp(rt->valuestring, "default") == 0)) {
+            ct->ring = RING_TONE_FOLLOW;
+        } else if (cJSON_IsNumber(rt) && ring_tone_valid(rt->valueint)) {
+            ct->ring = (uint8_t)rt->valueint;
+        } else {
+            snprintf(err, err_len, "Button %d: that ringtone is not on this phone.", i + 1);
+            return err;
         }
         const cJSON *js = cJSON_GetObjectItem(it, "schedule");
         cfg_schedule_t *sc = &ct->sched;
@@ -1569,6 +1614,257 @@ static esp_err_t h_factory_reset(httpd_req_t *req)
 }
 
 /* ---------------------------------------------------------------------------
+ * Ringtone
+ * ------------------------------------------------------------------------- */
+
+static bool host_only(httpd_req_t *req)
+{
+    if (!host_ok(req)) {
+        send_msg(req, "403 Forbidden", false, "bad host");
+        return false;
+    }
+    return true;
+}
+
+static int query_slot(httpd_req_t *req)
+{
+    char q[160];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) {
+        return -1;
+    }
+    char slot[8];
+    if (httpd_query_key_value(q, "slot", slot, sizeof(slot)) != ESP_OK) {
+        return -1;
+    }
+    if (slot[0] < '1' || slot[0] > '0' + RING_CUSTOM_SLOTS || slot[1] != '\0') {
+        return -1;
+    }
+    return slot[0] - '1';
+}
+
+static int hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+/* httpd_query_key_value does not undo %XX. */
+static void url_decode(char *s)
+{
+    char *w = s;
+    const char *r = s;
+    while (*r) {
+        if (r[0] == '%' && hex_nibble(r[1]) >= 0 && hex_nibble(r[2]) >= 0) {
+            *w++ = (char)((hex_nibble(r[1]) << 4) | hex_nibble(r[2]));
+            r += 3;
+            continue;
+        }
+        *w++ = *r++;
+    }
+    *w = '\0';
+}
+
+static void query_name(httpd_req_t *req, int slot, char *out, size_t out_len)
+{
+    snprintf(out, out_len, "Sound %d", slot + 1);
+    char q[160];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) {
+        return;
+    }
+    char raw[48];
+    if (httpd_query_key_value(q, "name", raw, sizeof(raw)) != ESP_OK || !raw[0]) {
+        return;
+    }
+    url_decode(raw);
+    size_t j = 0;
+    for (size_t i = 0; raw[i] && j + 1 < out_len && j < 23; i++) {
+        const unsigned char c = (unsigned char)raw[i];
+        if (c >= 32 && c < 127) {
+            out[j++] = (char)c;
+        }
+    }
+    out[j] = '\0';
+    if (!out[0]) {
+        snprintf(out, out_len, "Sound %d", slot + 1);
+    }
+}
+
+static bool call_is_idle(httpd_req_t *req)
+{
+    if (sip_call_state() == CALL_IDLE) {
+        return true;
+    }
+    send_msg(req, "409 Conflict", false, "Hang up the call first.");
+    return false;
+}
+
+static esp_err_t h_ringer(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "The ringtone settings were not readable.");
+    }
+    const int tone = json_int(j, "tone", 0, 255);
+    const int volume = json_int(j, "volume", 0, RING_VOL_MAX);
+    cJSON_Delete(j);
+    if (tone < 0 || volume < 0 || !ring_tone_valid(tone)) {
+        return send_msg(req, "400 Bad Request", false, "Pick a ringtone and a volume from 0 to 100.");
+    }
+    if (config_set_ring((uint8_t)tone, (uint8_t)volume) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not save the ringtone. Try again.");
+    }
+    return send_msg(req, "200 OK", true, "Saved.");
+}
+
+static esp_err_t h_ringer_preview(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "The preview was not readable.");
+    }
+    const bool stop = cJSON_IsTrue(cJSON_GetObjectItem(j, "stop"));
+    const int tone = json_int(j, "tone", 0, 255);
+    cJSON_Delete(j);
+    if (stop) {
+        ringer_preview_stop();
+        return send_msg(req, "200 OK", true, "Stopped.");
+    }
+    if (tone < 0 || !ring_tone_valid(tone)) {
+        return send_msg(req, "400 Bad Request", false, "That ringtone is not on this phone.");
+    }
+    if (ring_tone_is_custom(tone)) {
+        uint32_t n = 0;
+        if (!ring_store_get(ring_custom_index(tone), NULL, 0, &n) || n == 0) {
+            return send_msg(req, "400 Bad Request", false, "That sound is empty. Upload one first.");
+        }
+    }
+    const int rc = ringer_preview(tone);
+    if (rc == -1) {
+        return send_msg(req, "400 Bad Request", false, "Connect the ringer first (BCLK, LRC and DIN), then save those pins.");
+    }
+    if (rc == -2) {
+        return send_msg(req, "409 Conflict", false, "The phone is on a call.");
+    }
+    return send_msg(req, "200 OK", true, "Playing on the speaker.");
+}
+
+static uint8_t *read_upload(httpd_req_t *req, char *err, size_t err_len)
+{
+    if (req->content_len == 0 || req->content_len > RING_UPLOAD_MAX) {
+        snprintf(err, err_len, "That file is too big. Use a WAV or MP3 of at most 8 seconds.");
+        return NULL;
+    }
+    uint8_t *b = heap_caps_malloc(req->content_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!b) {
+        snprintf(err, err_len, "The phone could not hold that file. Try a shorter one.");
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        const int r = httpd_req_recv(req, (char *)b + got, req->content_len - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (r <= 0) {
+            free(b);
+            snprintf(err, err_len, "The upload stopped before the file arrived.");
+            return NULL;
+        }
+        got += (size_t)r;
+    }
+    return b;
+}
+
+static esp_err_t h_ringtone_upload(httpd_req_t *req)
+{
+    if (!host_only(req) || !call_is_idle(req)) {
+        return ESP_OK;
+    }
+    const int slot = query_slot(req);
+    if (slot < 0) {
+        return send_msg(req, "400 Bad Request", false, "Pick sound 1, 2, 3 or 4.");
+    }
+    char err[120];
+    uint8_t *raw = read_upload(req, err, sizeof(err));
+    if (!raw) {
+        return send_msg(req, "400 Bad Request", false, err);
+    }
+    ringer_preview_stop();
+    const bool is_wav = req->content_len >= 12 && memcmp(raw, "RIFF", 4) == 0;
+    int16_t *pcm = heap_caps_malloc(RING_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *scratch = NULL;
+    if (!is_wav) {
+        scratch = heap_caps_malloc(RING_MP3_SCRATCH * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (!pcm || (!is_wav && !scratch)) {
+        free(raw);
+        free(pcm);
+        free(scratch);
+        return send_msg(req, "500 Internal Server Error", false, "The phone could not hold that file. Try a shorter one.");
+    }
+    uint32_t nsamples = 0;
+    bool truncated = false;
+    const bool ok = ring_decode(raw, req->content_len, pcm, RING_MAX_SAMPLES, scratch, RING_MP3_SCRATCH, &nsamples,
+                                &truncated, err, sizeof(err));
+    mbedtls_platform_zeroize(raw, req->content_len);
+    free(raw);
+    if (scratch) {
+        mbedtls_platform_zeroize(scratch, RING_MP3_SCRATCH * sizeof(int16_t));
+        free(scratch);
+    }
+    if (!ok) {
+        mbedtls_platform_zeroize(pcm, RING_MAX_SAMPLES * sizeof(int16_t));
+        free(pcm);
+        return send_msg(req, "400 Bad Request", false, err[0] ? err : "That file could not be used.");
+    }
+    char name[24];
+    query_name(req, slot, name, sizeof(name));
+    const esp_err_t saved = ring_store_write(slot, name, pcm, nsamples);
+    mbedtls_platform_zeroize(pcm, RING_MAX_SAMPLES * sizeof(int16_t));
+    free(pcm);
+    if (saved != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not store that sound. Try again.");
+    }
+    char msg[96];
+    if (truncated) {
+        snprintf(msg, sizeof(msg), "Saved the first %d seconds.", RING_MAX_SECONDS);
+    } else {
+        snprintf(msg, sizeof(msg), "Saved.");
+    }
+    return send_msg(req, "200 OK", true, msg);
+}
+
+static esp_err_t h_ringtone_delete(httpd_req_t *req)
+{
+    if (!host_only(req) || !call_is_idle(req)) {
+        return ESP_OK;
+    }
+    const int slot = query_slot(req);
+    if (slot < 0) {
+        return send_msg(req, "400 Bad Request", false, "Pick sound 1, 2, 3 or 4.");
+    }
+    ringer_preview_stop();
+    if (ring_store_clear(slot) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not remove that sound. Try again.");
+    }
+    return send_msg(req, "200 OK", true, "Removed.");
+}
+
+/* ---------------------------------------------------------------------------
  * Start
  * ------------------------------------------------------------------------- */
 
@@ -1592,7 +1888,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 19; /* 18 registered */
+    cfg.max_uri_handlers = 24; /* 22 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -1611,6 +1907,10 @@ void setup_server_start(void)
         {.uri = "/api/bedtime", .method = HTTP_POST, .handler = h_bedtime},
         {.uri = "/api/pins", .method = HTTP_POST, .handler = h_pins},
         {.uri = "/api/hardware", .method = HTTP_POST, .handler = h_hardware},
+        {.uri = "/api/ringer", .method = HTTP_POST, .handler = h_ringer},
+        {.uri = "/api/ringer/preview", .method = HTTP_POST, .handler = h_ringer_preview},
+        {.uri = "/api/ringtone", .method = HTTP_POST, .handler = h_ringtone_upload},
+        {.uri = "/api/ringtone", .method = HTTP_DELETE, .handler = h_ringtone_delete},
         {.uri = "/api/secret", .method = HTTP_POST, .handler = h_secret},
         {.uri = "/api/secret/test", .method = HTTP_POST, .handler = h_secret_test},
         {.uri = "/api/call", .method = HTTP_POST, .handler = h_call},
@@ -1621,7 +1921,7 @@ void setup_server_start(void)
         {.uri = "/api/wifi/add", .method = HTTP_POST, .handler = h_wifi_add},
         {.uri = "/api/wifi/remove", .method = HTTP_POST, .handler = h_wifi_remove},
     };
-    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 19, "raise max_uri_handlers");
+    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 24, "raise max_uri_handlers");
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t e = httpd_register_uri_handler(srv, &uris[i]);
         if (e != ESP_OK) {

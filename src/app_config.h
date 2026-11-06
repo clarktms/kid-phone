@@ -207,7 +207,7 @@
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
 #define APP_SIP_LOCAL_PORT      5060
 #define APP_SIP_SERVER_PORT     5060
-#define APP_SIP_USER_AGENT      "kid_phone/0.8.1"
+#define APP_SIP_USER_AGENT      "kid_phone/0.8.2"
 /* How long a REGISTER binding asks to live. Twilio allows 60..3600 s and
  * may answer with a shorter Expires; the phone refreshes at half of whatever
  * came back. A CRLF keepalive (APP_SIP_KEEPALIVE_MS) keeps the home NAT

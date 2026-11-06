@@ -56,6 +56,13 @@
  *                              (on-hook reads low, the usual COM-to-NO-to-GND)
  *   ring_bclk, ring_ws,        u8, MAX98357A I2S ringer pins. All three missing or 0 = no
  *   ring_dout                  ringer. A partial set is ignored.
+ *   ring_tone                  u8, phone ringtone (ringtone.h ids). Missing = classic
+ *                              double ring, the sound from before 0.8.2. Erased when classic.
+ *   ring_vol                   u8, speaker volume 0..100. Missing = RING_VOL_DEFAULT (24),
+ *                              the loudness from before 0.8.2. 0 is stored (silent).
+ *   c0_rt .. c23_rt            u8, that button's ringtone. Missing = default, which plays
+ *                              ring_tone. An explicit classic is stored as 0, so it is not
+ *                              the same as missing.
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -133,6 +140,7 @@ typedef struct {
     cfg_schedule_t sched;
     uint8_t secret;  /* CFG_SECRET_*; not off only with an email */
     char email[64];  /* where this slot's secrets go; "" with secret off */
+    uint8_t ring;    /* ringtone id, or RING_TONE_FOLLOW (255) = the phone ringtone */
 } cfg_contact_t;
 
 /* Secret messages, phone-wide: the parent's own mail account and the limits.
@@ -193,6 +201,8 @@ typedef struct {
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;
+    uint8_t ring_tone;     /* phone ringtone; classic if missing */
+    uint8_t ring_vol;      /* 0..100, RING_VOL_DEFAULT if missing */
     bool tw_dedicated;     /* tw_ded: claim every voice number and clear VoiceApplicationSid */
     bool stir_allow_c;     /* stir_c: allow attestation C and missing attestation. Default on */
 } app_cfg_t;
@@ -327,6 +337,13 @@ uint8_t config_slot_secret(int idx, char *email, size_t len);
 void config_get_hook(uint8_t *gpio, bool *nc);
 void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout);
 esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout);
+
+/* Phone ringtone and volume. tone is a built-in or a custom id, not FOLLOW. */
+esp_err_t config_set_ring(uint8_t tone, uint8_t volume);
+uint8_t config_ring_volume(void);
+/* Button contact's ringtone, or the phone ringtone when that button is
+ * Default. contact < 0 is the phone ringtone alone. */
+int config_ring_for_contact(int contact);
 
 /* Erase the whole namespace (all WiFi networks, Twilio, Twilio key, contacts, call length, bedtime,
  * pins, hook switch, ringer, secret messages).

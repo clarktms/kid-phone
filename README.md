@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.8.1. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.8.2. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -102,9 +102,34 @@ own **Call** button still places a test call with the handset down.
 **Ringer.** MAX98357A: BCLK, LRC and DIN to the three pins (1, 2 and 47 on
 the case preset). Leave SD and GAIN unconnected (the chip turns itself on,
 gain about 9 dB). VIN to 5 V, GND to GND, speaker on the amp's output. All
-three pins or none. It rings only for an incoming call (440 Hz and 480 Hz,
-2 seconds on, 4 seconds off). With no ringer, a ring is the blinking light
-and, if the handset is up or there is no hook, the earpiece.
+three pins or none. It rings only for an incoming call. With no ringer, a
+ring is the blinking light and, if the handset is up or there is no hook,
+the earpiece.
+
+**Ringtone.** On the setup page, the **Ringtone** card picks the sound the
+speaker plays, and how loud. **Classic double ring** is the one this phone
+has always used (440 Hz and 480 Hz, 2 seconds on, 4 seconds off) and it
+stays the default. The other built-in sounds are original tones made for
+this phone: a UK-style double ring, short beeps, a marimba phrase, and
+three short jingles (Bouncy, Sunny, Zigzag). They are not songs, TV themes,
+or sounds from other phones. **Preview** plays the chosen sound on the
+speaker for a few seconds. It does not play during a call.
+
+Every button has its own **Ringtone when they call**. **Default** plays the
+phone ringtone. Any other choice is what you hear when that person calls.
+An inbound call uses the button that person matches. Save the people (the
+**Save** under Who the phone calls) to keep those choices. Save the phone
+ringtone and the volume on the Ringtone card. They are separate.
+
+**Your own sounds.** Four slots. Upload a WAV or an MP3, up to about 1.5 MB.
+The phone keeps the first 8 seconds, as 16 kHz mono, and loops it while the
+call rings. Only upload audio you have the right to use: something you
+recorded, or a tone you made. Do not upload a song, a show theme, or a
+ringtone from another phone. A name is optional. **Remove** deletes that
+slot. An empty slot falls back to the phone ringtone, and if that is empty
+too, to the classic ring. These files live in their own area of the flash.
+A USB software update leaves them in place. Holding BOOT for 10 seconds, or
+Factory reset, deletes them. See Updating your phone.
 
 The board's **BOOT** button is for you, not the child. A short press cycles
 test tones. Holding it for 10 seconds erases every setting (see Updating
@@ -346,7 +371,11 @@ gap where settings are stored (`nvs` and `phy_init`, 0x9000 through
 (`scripts/build_web_bin.sh`, `esptool merge_bin`). So a browser install
 clears the saved settings whether or not **Erase device** is ticked.
 Ticking erase is right for a first install. Unticking it does not keep
-WiFi, Twilio, buttons, bedtime, the hook or the ringer.
+WiFi, Twilio, buttons, bedtime, the hook, the ringer, or which ringtone
+was chosen. Uploaded sounds sit past the end of that image (at 8 MB).
+Leaving **Erase device** unticked leaves those files on the chip, but the
+choices are gone with the other settings, so you pick them again. Ticking
+**Erase device** wipes the files too.
 
 After it finishes, the page asks for WiFi again. Then open
 `http://kidphone.local/` and press **Connect** with the Account SID and
@@ -380,11 +409,20 @@ What is still there after that flash, because it lives in NVS namespace
   email addresses.
 - Button and light pins, the hook pin and NO/NC choice, and the ringer
   pins.
+- The phone ringtone, the volume, and each button's ringtone (including
+  Default).
 - Bedtime, home time zone, call length, spoken language, and the emergency
   press count.
 - The mail account used for secret messages.
 - The "already set up" flag, and which call program was last installed in
   Twilio.
+
+Uploaded sounds are not in that list. They are not in NVS. They sit in a
+1 MB `ringtones` partition that starts at 8 MB (`0x800000`), which is where
+the application ends. `pio run -t upload` does not write that region, so
+the files stay. The choice of which sound plays is the NVS above. Both
+have to remain: the files without the choice, or the choice without the
+files, is not a finished setup.
 
 The Auth Token is not in that list because the phone never stores it.
 
@@ -408,7 +446,12 @@ and incoming calls stop until a current phone runs setup again.
 A USB update from 0.8.0 to 0.8.1 is this case: the phone keeps working for
 outbound calls with the login it already has, and the page asks for
 **Run setup again** so the new call program (digest username, per-phone
-allowlist, caller attestation) is what Twilio runs.
+allowlist, caller attestation) is what Twilio runs. 0.8.2 adds ringtones
+and does not change that call program. A phone already set up on 0.8.1
+does not need **Run setup again** for the ringtone update. The classic
+ring, the people on the buttons, and the rest of the saved settings stay.
+Uploaded sounds stay too, because that update does not write their part
+of the flash.
 
 ### Factory reset
 
@@ -422,10 +465,12 @@ This wipes the phone's settings on purpose.
   **Factory reset**.
 
 Either one stops a call if one is up, erases the whole `kidphone` NVS
-namespace, and clears the WiFi driver's own copy of the network. The phone
-reboots with no WiFi, no Twilio login, no people on the buttons, the
-four-button pins (GPIO 4-7 and lights 15-18), no hook, no ringer, bedtime
-off, and secrets off. Nothing in the Twilio account is deleted: the number,
+namespace, erases the ringtone partition (uploaded sounds), and clears the
+WiFi driver's own copy of the network. The phone reboots with no WiFi, no
+Twilio login, no people on the buttons, the four-button pins (GPIO 4-7 and
+lights 15-18), no hook, no ringer, the classic ringtone at the old volume,
+no uploaded sounds, bedtime off, and secrets off. Nothing in the Twilio
+account is deleted: the number,
 the SIP domain and the call program stay until you delete them in the
 console, or until the next setup on that account reuses them. The limited
 API key remains in the Twilio account until the next setup on that account
@@ -515,8 +560,9 @@ On the setup page open **Advanced**, type `RESET` and press **Factory
 reset**. Or hold the **BOOT** button for 10 seconds (the light blinks amber
 from 1.5 s on; let go before 10 s and nothing is erased). The phone forgets
 WiFi, the Twilio login, the people and their times, the pins, the hook and
-the ringer, bedtime, call length, language, emergency presses and the
-secret-message mail account, then restarts ready for step 1. Nothing in the
+the ringer, each button's ringtone, uploaded sounds, bedtime, call length,
+language, emergency presses and the secret-message mail account, then
+restarts ready for step 1. Nothing in the
 Twilio account is deleted. The contact buttons cannot reset the phone:
 holding them does nothing.
 
@@ -535,8 +581,8 @@ tone when it cannot), whatever `APP_IDLE_DIAL_TONE` is. Putting it down
 ends a call and goes quiet. An incoming ring flashes the light of the
 button that matches the caller, and plays in the earpiece only while the
 handset is already up (or, with no hook and no speaker, in the earpiece).
-The optional speaker plays the same US ring (2 s on, 4 s off) while the
-handset is down.
+The optional speaker plays that button's ringtone while the handset is
+down. Default is the classic US ring (2 s on, 4 s off).
 
 What the lights and the earpiece tell you:
 
@@ -695,8 +741,10 @@ secret. A secret button's light is on when a press would record a secret.
 - **Ringer** (optional): MAX98357A I2S amp and an 8 ohm speaker. BCLK, LRC
   (word select) and DIN to three free GPIOs; SD left open (the chip enables
   itself); GAIN left open (9 dB); VIN to 5 V; GND to GND. The speaker rings
-  only while an inbound call is ringing (440 Hz + 480 Hz, US 2 s on / 4 s
-  off). All three pins or none. With no ringer, a ring is the blinking
+  only while an inbound call is ringing, using that contact's ringtone
+  (Default is the phone ringtone; the phone ringtone starts as the classic
+  US ring, 440 Hz + 480 Hz, 2 s on / 4 s off). All three pins or none. With
+  no ringer, a ring is the blinking
   light and, if the handset is up or there is no hook, the earpiece.
 - **BOOT button** (on the board, GPIO 0, active low, on-board pull-up): the
   parent-only button for test modes and factory reset (see Buttons). GPIO 0
@@ -734,11 +782,14 @@ Ctrl-C quits the monitor. After editing `sdkconfig.defaults`, delete
 
 Partitions (`partitions.csv`): `nvs` 0x9000 (24 KB), `phy_init` 0xf000,
 one `factory` app at 0x10000. The app partition is 0x7F0000 (about 8 MB,
-ending at the 8 MB mark so an N8 board still boots) since 0.7.0, up from
-3 MB, because each prompt language adds about 1 MB of PCM; the app is about
-4.7 MB with three languages. `nvs` and `phy_init` did not move,
-so `pio run -t upload` from 0.6.x keeps every setting (it writes the new
-partition table with the bootloader and app). No OTA partitions.
+ending at the 8 MB mark) since 0.7.0, up from 3 MB, because each prompt
+language adds about 1 MB of PCM; the app is about 4.8 MB with three
+languages. `nvs` and `phy_init` did not move, so `pio run -t upload` from
+0.6.x keeps every NVS setting (it writes the new partition table with the
+bootloader and app). Since 0.8.2 a `ringtones` partition (subtype 0x40,
+1 MB) starts at `0x800000`, in the second half of the 16 MB flash. That
+region is not part of the image `pio run -t upload` writes, so custom
+sounds survive it. No OTA partitions.
 
 `sdkconfig.defaults` adds, among others, `CONFIG_LWIP_MAX_SOCKETS=16`,
 `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` and `CONFIG_LWIP_SNTP_MAX_SERVERS=2`
@@ -784,6 +835,9 @@ All runtime config lives in NVS, namespace `kidphone` (`src/config_store.c`):
 | `emerg_taps` | u8 | `POST /api/settings`; emergency override, quick presses of one button that call past bedtime and the schedule, 5..50. Missing (also every phone before 0.7.3) or out of range = off; erased when turned off |
 | `hook_gpio`, `hook_nc` | u8 | `POST /api/hardware`; hook-switch GPIO (internal pull-up, other side to GND). Missing or 0 = no hook. `hook_nc` 1 = COM/NC (on-hook reads high); missing = COM/NO (on-hook reads low). Erased when the hook is turned off |
 | `ring_bclk`, `ring_ws`, `ring_dout` | u8 | same; MAX98357A I2S pins. All three set, or all erased (no ringer). GPIO 0 is never a real pin (it is BOOT) |
+| `ring_tone` | u8 | `POST /api/ringer`; phone ringtone id (`ringtone.h`). Missing (also every phone before 0.8.2) = classic double ring, erased when set back to classic |
+| `ring_vol` | u8 | same; speaker volume 0..100. Missing = 24, the loudness from before 0.8.2. 0 is stored, so silent is not the same as missing |
+| `c0_rt` .. `c23_rt` | u8 | `POST /api/contacts`; that button's ringtone. Missing = Default, which plays `ring_tone`. Classic stored as 0 is a real choice, so it is not erased |
 
 Schedule blob (`sched_blob_t` in `config_store.c`, packed, little endian):
 `version` u8 (1), `enabled` u8, `nwin` u8, `tz` char[48] (POSIX TZ rule),
@@ -1700,7 +1754,10 @@ after the SIP leg is answered, which is why they show up as a short call.
 src/main.c            app entry, button task (contact buttons: call / hang up / answer / secret long press or dedicated / press runs and the emergency override; hook switch; applies pin changes live; BOOT: test modes / factory reset), factory reset, effective audio mode
 src/pins.c/.h         button and light pins: assignable list, defaults, 10-button preset, validation, GPIO setup
 src/call_allow.c/.h   contact targets (E.164 or kidphone-name), inbound caller match, allowlist merge (host-testable)
-src/ringer.c/.h       optional MAX98357A I2S ringer (inbound ring only)
+src/ringer.c/.h       optional MAX98357A I2S ringer (the matched contact's tone)
+src/ringtone.c/.h     built-in tones and WAV/MP3 decode (host-testable)
+src/ring_mp3.c        minimp3 (public domain) decoder
+src/ring_store.c/.h   uploaded sounds in the ringtones partition
 src/contact_leds.c/.h one light per contact (available / off / blinking while called or recording a secret)
 src/secret.c/.h       secret messages: recording steps, mic to PSRAM at 16 kHz, the one queued secret, send task with retries
 src/smtp.c/.h         SMTP client (465 TLS or 587 STARTTLS, mbedtls + certificate bundle, AUTH PLAIN / LOGIN)
@@ -1751,8 +1808,11 @@ Updating a phone from the browser always erases saved settings. The merged
 image runs from offset 0 through the end of the app, and `esptool merge_bin`
 fills the gap between the partition table and the app (0x9000 to 0x10000,
 `nvs` and `phy_init`) with 0xFF, whether or not the erase option is ticked.
-WiFi comes back through Improv; Twilio, contacts, pins, bedtime, the hook
-and the ringer are entered again on the setup page. There is no OTA
+WiFi comes back through Improv; Twilio, contacts, pins, bedtime, the hook,
+the ringer and which ringtone was chosen are entered again on the setup
+page. Uploaded sounds are past the end of this image. They remain if the
+chip was not erased, and they are wiped when **Erase device** is ticked.
+There is no OTA
 partition, so there is no in-place update that keeps settings from the
 browser. To keep settings, update over USB with `pio run -t upload` (see
 Updating your phone). The parent-facing steps are in that section. The

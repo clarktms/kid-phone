@@ -33,61 +33,209 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-You need: a computer with Chrome or Edge, a Twilio account with one phone
-number that can make calls (Console > Phone Numbers > Buy a number), and the
-numbers of the people the phone should call (one is enough; four buttons
-out of the box, more can be added, see Buttons and lights below).
+Firmware 0.8.1. A computer with Chrome or Edge, a Twilio account, and the
+parts below. One person to call is enough.
 
-1. Plug the phone's **COM** USB port into the computer. Open the installer
-   page, press **Connect**, pick the port, choose **Install**.
-2. When asked, type your WiFi name and password. The phone joins your WiFi.
-   (More networks can be added later from the setup page, see below.)
-3. Press **Visit device** (or open `http://kidphone.local/`). On that page,
-   fill in who each button calls (name and number, `+1 555 123 4567` style;
-   one person is enough), paste the **Account SID** and **Auth Token** from
-   the Twilio Console home page, press **Connect**. Setup takes about a minute.
-4. Press **Call ...**, or plug in the handset, pick it up, and press a button.
-   With a hook switch wired and saved, lift the handset first, then press.
+### Hardware
 
-**Being called, and calling another kid phone** (since 0.8.0): the people
-on the buttons are also the only people who can ring this phone. Anyone
-else is rejected before the call is answered. The Status card shows **This
-phone** (a name like `kidphone-a1b2c3`) and whether incoming calls are
-signed in.
+- An ESP32-S3 board (DevKitC-1 or the same pinout) and a USB-C cable that
+  carries data, not charge-only. The cable goes in the port labelled
+  **COM**.
+- The LIXADA retro handset (USB audio, "AB17X"), plugged into the port
+  labelled **USB**. The board's USB-OTG pad has to be bridged so that port
+  powers the handset (see Hardware). Never plug that USB port into a
+  computer once the pad is bridged.
+- Buttons and lights. Out of the box the phone expects four of each, wired
+  as in the table below. The printed 10-button case is optional and is
+  turned on from the setup page; a factory reset goes back to the four.
+- A hook switch, optional: a lever-arm microswitch (Omron SS-5GL or the
+  same shape, with COM, NO and NC) pressed by the handset when it is down.
+- A ringer, optional: a MAX98357A I2S amplifier and an 8 ohm speaker, so
+  the phone rings out loud while the handset is down.
+- Your WiFi name and password (2.4 GHz), and the phone numbers the child
+  may call, written with a country code (`+1 555 123 4567`).
 
-- To call another kid phone, type its name in a button's number box
-  (copy it from that phone's **This phone** line). Do the same the other
-  way. Save. There is no extra Twilio number and no per-minute PSTN charge
-  for that call: it stays inside the SIP domain.
-- A second household uses the **same Twilio account**. Flash their phone,
-  join their WiFi, open `http://kidphone.local/`, paste the same Account
-  SID and Auth Token, and press **Connect**. That adds their phone next to
-  yours. Then put each phone's name on a button of the other, and press
-  **Run setup again** once on each phone (the Auth Token). **Save** updates
-  who that phone may call, and adds this phone to the ring list when fewer
-  than 10 phones are listed (it does not remove another phone). **Run setup
-  again** rebuilds that list from every login, and only the first 10 ring.
-- A phone already set up before 0.8.0 shows "Run setup again" until that
-  one token run turns on registration and points the Twilio number at the
-  phones. Until then it still calls out as before.
-- Update every phone to this version before any of them runs setup. A phone
-  still on 0.7.x that runs setup uploads the old call program, and incoming
-  calls stop until a phone on this version runs setup again. This firmware
-  cannot stop that older phone from doing it.
-- Trial accounts can only receive calls from numbers you have verified in
-  the Twilio console.
+### Wiring
 
-The hook switch and the loud ringer are on the setup page's **Hook switch
-and ringer** card (see Hardware). **Use the 10-button case wiring** sets
-buttons 0-9, their lights, the hook and the ringer in one step.
+Buttons need no resistor: one leg to the GPIO, the other to GND (the board
+pulls the pin up, and ignores bounces shorter than 30 ms). Lights are
+active high: GPIO, then a 330 ohm resistor, then the LED's long leg, short
+leg to GND. A module that already has a resistor uses signal and GND only.
+
+Default, and what a factory reset returns to:
+
+| Person | Button (other lead to GND) | Light |
+|---|---|---|
+| 1 | GPIO 4 | GPIO 15 |
+| 2 | GPIO 5 | GPIO 16 |
+| 3 | GPIO 6 | GPIO 17 |
+| 4 | GPIO 7 | GPIO 18 |
+
+Wire as many as you have people. An unwired button never fires.
+
+**10-button case.** On the setup page, **Hook switch and ringer**, press
+**Use the 10-button case wiring**. That one step sets ten buttons, ten
+lights, the hook and the ringer, and it uses every pin the board lets you
+assign. Button 0 is the first GPIO in the row.
+
+| | GPIOs, button 0 through 9 |
+|---|---|
+| Buttons | 4, 5, 6, 7, 15, 16, 17, 18, 8, 9 |
+| Lights | 10, 11, 12, 13, 14, 38, 39, 40, 41, 42 |
+| Hook | 21 |
+| Ringer BCLK, LRC, DIN | 1, 2, 47 |
+
+With the USB jacks at the bottom of a DevKitC-1, pins 4-18 are on the left
+header. Pins 1, 2, 21, 38-42 and 47 are on the right.
+
+**Hook.** COM and one contact between GPIO 21 (or whichever pin you pick
+on the page) and GND. No resistor. **NO**, the usual wiring and the case
+preset: the resting handset closes the switch, and the pin reads low.
+**NC**: tick "the resting handset opens the switch" on the page; the pin
+reads high while the handset is down. Lifting the handset answers a ring.
+A handset that is already up when the call arrives does not answer by
+itself: the earpiece rings, and a button answers. Putting the handset down
+ends a call and declines a ring that has not been answered. With no hook
+saved, any button answers, the same as older firmware. The setup page's
+own **Call** button still places a test call with the handset down.
+
+**Ringer.** MAX98357A: BCLK, LRC and DIN to the three pins (1, 2 and 47 on
+the case preset). Leave SD and GAIN unconnected (the chip turns itself on,
+gain about 9 dB). VIN to 5 V, GND to GND, speaker on the amp's output. All
+three pins or none. It rings only for an incoming call (440 Hz and 480 Hz,
+2 seconds on, 4 seconds off). With no ringer, a ring is the blinking light
+and, if the handset is up or there is no hook, the earpiece.
+
+The board's **BOOT** button is for you, not the child. A short press cycles
+test tones. Holding it for 10 seconds erases every setting (see Updating
+your phone). Holding it while you tap RST starts the ROM downloader, which
+is how a stuck flash is recovered.
+
+Pins you can assign, and the ones that are reserved, are listed under
+Hardware.
+
+### Flash the board
+
+1. Plug **COM** into the computer. Open the installer page in Chrome or
+   Edge (phones, Safari and Firefox cannot flash). Press **Install Kid
+   Phone**, pick the port (it may be called USB Single Serial or CH343),
+   then Connect and Install.
+2. On a first install, leaving **Erase device** ticked is right. Copying
+   takes a minute or two. If it sits on Connecting, hold **BOOT**, tap
+   **RST**, release BOOT, and try again.
+3. When asked, type the WiFi name and password. The phone joins that
+   network. More networks can be added later from the setup page.
+4. Press **Visit device**, or open `http://kidphone.local/` from anything
+   on the same WiFi. If that name does not open, use the number address
+   the installer showed (some Windows and Android devices do not resolve
+   `.local`).
+
+Installing from that page clears the phone's saved settings, including on
+a phone that was already set up. WiFi is typed again on the next screen,
+and Twilio is connected again on the setup page. A USB flash from a
+development machine can keep the settings; see Updating your phone.
+
+### Twilio
+
+Buy one number that can make and receive calls: Twilio Console, Phone
+Numbers, Buy a number. A trial account can only call, and be called by,
+numbers you have verified in the console. If someone lives in another
+country, turn that country on under Voice, Settings, Geo permissions. The
+phone does not change that setting.
+
+On `http://kidphone.local/`:
+
+1. Fill in who each button calls. A phone number starts with `+` and the
+   country code. Another kid phone is its name, `kidphone-` and six hex
+   digits, copied from that phone's **This phone** line. One person is
+   enough.
+2. Paste the **Account SID** and **Auth Token** from the Console home
+   page (click Show on the token).
+3. Two checkboxes sit under the token. Both apply when you press
+   **Connect** or **Run setup**.
+   - **This Twilio account is only for these phones.** Leave it off if
+     the account also runs other voice apps. Off, setup only takes numbers
+     whose voice address is empty, Twilio's own demo, or already this
+     phone. On, setup points every voice number at the phones and clears a
+     voice app on those numbers. Text messaging is left alone either way.
+     The phone remembers the choice.
+   - **Allow calls that have no caller-ID attestation.** Leave it on.
+     Landlines often have no STIR/SHAKEN A or B mark, and with this on
+     they can still ring. Calls Twilio marks as failed attestation are
+     always refused. Untick it to allow only Passed A and Passed B.
+4. Press **Connect**. Setup takes about a minute. It creates the SIP
+   login, the call program, and registration, and it remembers the caller-ID
+   number. A later **Run setup** keeps that same number when it is still
+   on the account.
+5. The Status card should say the phone service is ready and incoming
+   calls are signed in. Plug in the handset, lift it, and press a button.
+   With a hook saved, lift first, then press.
+
+The Auth Token is used for that run and then forgotten. The phone keeps a
+limited key that can update who may be called, so later **Save** of names,
+times and numbers does not need the token. If that key stops working, the
+page asks for the token once and makes a new one.
+
+Update every kid phone to this version before any of them runs setup. A
+phone still on 0.7.x that runs setup puts the old call program back, and
+incoming calls stop until a phone on this version runs setup again.
+
+### Run setup again
+
+The setup page shows **Run setup again** when the Twilio call program is
+older than this firmware (a phone set up before 0.8.1, or any time the
+firmware's call program has changed). Press it and paste the Auth Token.
+That uploads the current call program, turns registration on if it was
+not, writes this phone's allowlist, and rebuilds the list of phones the
+Twilio number rings (at most 10; this phone is kept in that list).
+
+Do that only after every kid phone on the account is on this firmware.
+**Save** is the everyday path: it updates who this phone may call, and it
+adds this phone to the ring list when fewer than 10 phones are listed. It
+does not remove another phone, and it does not upload a new call program.
+
+If a number cannot be pointed at the phones, the progress log names which
+ones changed and which did not, and setup does not say it succeeded.
+
+### A second household
+
+Both households share this one Twilio account. Twilio will not dial a SIP
+phone on a different account. Flash the other phone, join its own WiFi,
+open `http://kidphone.local/`, paste the same Account SID and Auth Token,
+and press **Connect**. Leave the dedicated-account box as you left it on
+the first phone. Then put each phone's **This phone** name on a button of
+the other, and press **Run setup again** once on each, with the token, so
+the ring list includes both. At most 10 phones ring from the Twilio number.
+
+### Calling another kid phone
+
+On each phone, type the other phone's name (`kidphone-a1b2c3`) in a
+button's number box, where a phone number would go. Save. Both directions
+are required: a phone only accepts a call from someone on its own buttons.
+There is no extra Twilio number for this. The Status card shows **This
+phone** and whether incoming calls are signed in. Anyone who is not on a
+button is rejected before the call is answered. During bedtime the phone
+declines an incoming call quietly (480) and does not ring.
+
+### What it costs
+
+Twilio's published US voice rates as of the August and October 2026
+pricing pages. Other countries differ. Nothing here adds a second company.
+
+| | About |
+|---|---|
+| The Twilio number | about $1.15 a month |
+| SIP registration (the phone staying signed in) | $0 |
+| The phone calling a real number | US local about $0.0140/min, plus the SIP leg $0.004/min |
+| Someone calling the Twilio number, once a child answers | US local inbound about $0.0085/min, plus one SIP leg $0.004/min, about $0.0125/min. A caller who is not on a button is rejected and not answered |
+| One kid phone calling another | two SIP legs, about $0.008/min, no phone-network charge |
+
+A trial account still only completes calls to and from verified numbers.
 
 Later changes: names, which button calls whom, available times and phone
-numbers are saved with **Save** and need no token. The Auth Token is used
-once during setup and forgotten; the phone keeps a limited Twilio key that
-can only update the list of numbers it may call (the Twilio Function only
-dials numbers on that list), and updates it in a few seconds when a number
-changes. If that key stops working (deleted in the Twilio Console, say), the
-page asks for the Auth Token once and makes a new key.
+numbers are saved with **Save**. Bedtime, call length, language, emergency
+presses, the hook and the ringer are saved on their own cards and do not
+need the token.
 
 **Only when they're available** (per person, optional): pick their time zone
 and the times they are happy to take calls (presets "Weekday evenings",
@@ -181,6 +329,120 @@ and a secret-only button never makes emergency calls. The card shows when it
 was last used ("Last used: button 2 (Mom), 5 min ago", until the phone
 restarts). The phone does not email anyone about it.
 
+## Updating your phone
+
+There is no over-the-air update. The flash layout has one application
+partition and no OTA slot (`partitions.csv`). You put new software on the
+board from a computer, either the browser installer or a USB flash. The
+two do not treat saved settings the same way.
+
+### From the browser installer
+
+Open the installer page again in Chrome or Edge, plug in **COM**, and
+press **Install Kid Phone**. The image that page writes starts at the
+beginning of the flash and runs through the end of the application. The
+gap where settings are stored (`nvs` and `phy_init`, 0x9000 through
+0x10000) is filled with empty bytes when that image is built
+(`scripts/build_web_bin.sh`, `esptool merge_bin`). So a browser install
+clears the saved settings whether or not **Erase device** is ticked.
+Ticking erase is right for a first install. Unticking it does not keep
+WiFi, Twilio, buttons, bedtime, the hook or the ringer.
+
+After it finishes, the page asks for WiFi again. Then open
+`http://kidphone.local/` and press **Connect** with the Account SID and
+Auth Token, the same as a first setup. The people on the buttons, the
+pins, bedtime and the rest are entered again. Update every kid phone to
+this version before any of them runs that setup.
+
+### From USB, keeping settings
+
+On a machine with the project and PlatformIO:
+
+```sh
+~/.platformio/penv/bin/pio run -t upload --upload-port /dev/cu.usbserial-XXXX
+```
+
+That writes the bootloader, the partition table and the application at
+their own offsets. It does not write the `nvs` partition. `nvs` and
+`phy_init` have stayed at 0x9000 and 0xf000 since before 0.7.0, so this
+flash keeps every setting, including from a 0.6.x phone. If the upload
+cannot connect, hold BOOT, tap RST, release BOOT, and retry.
+
+What is still there after that flash, because it lives in NVS namespace
+`kidphone` and the flash did not touch it:
+
+- WiFi networks and passwords (up to five).
+- The Twilio SIP domain, username and password, the Account SID, the
+  caller-ID number, and the limited numbers key.
+- Whether this account is only for these phones, and whether calls with
+  no caller-ID attestation may ring.
+- Who each button calls, their schedules, secret-message settings and
+  email addresses.
+- Button and light pins, the hook pin and NO/NC choice, and the ringer
+  pins.
+- Bedtime, home time zone, call length, spoken language, and the emergency
+  press count.
+- The mail account used for secret messages.
+- The "already set up" flag, and which call program was last installed in
+  Twilio.
+
+The Auth Token is not in that list because the phone never stores it.
+
+What a reboot throws away, USB flash or not, because it was only in
+memory: a call that was in progress, a secret recording that had not been
+sent yet, the "last used" line on the emergency card, the WiFi connection
+history, and a test mode. The phone boots back into its normal idle state.
+
+The new software does not by itself replace the call program in the Twilio
+account. If this firmware's call program is newer than the one last
+installed (NVS `tw_prog` lower than the firmware's
+`APP_TW_PROGRAM_VERSION`; 5 for 0.8.1), the setup page says the call
+program is from older software. Press **Run setup again** and paste the
+Auth Token once. WiFi, the people on the buttons, the pins, the hook, the
+ringer and bedtime stay. That run uploads the new program and keeps the
+caller-ID number already saved, when that number is still on the account.
+Do it only after every kid phone on the account is on this firmware. A
+phone still on 0.7.x that runs setup afterwards uploads the old program
+and incoming calls stop until a current phone runs setup again.
+
+A USB update from 0.8.0 to 0.8.1 is this case: the phone keeps working for
+outbound calls with the login it already has, and the page asks for
+**Run setup again** so the new call program (digest username, per-phone
+allowlist, caller attestation) is what Twilio runs.
+
+### Factory reset
+
+This wipes the phone's settings on purpose.
+
+- Hold the board's **BOOT** button for 10 seconds. The status light blinks
+  amber from 1.5 seconds as a warning; letting go before 10 seconds does
+  not erase anything. A short press only cycles the test tones, and only
+  while the phone is idle.
+- Or, on the setup page, open **Advanced**, type `RESET`, and press
+  **Factory reset**.
+
+Either one stops a call if one is up, erases the whole `kidphone` NVS
+namespace, and clears the WiFi driver's own copy of the network. The phone
+reboots with no WiFi, no Twilio login, no people on the buttons, the
+four-button pins (GPIO 4-7 and lights 15-18), no hook, no ringer, bedtime
+off, and secrets off. Nothing in the Twilio account is deleted: the number,
+the SIP domain and the call program stay until you delete them in the
+console, or until the next setup on that account reuses them. The limited
+API key remains in the Twilio account until the next setup on that account
+deletes it, or you delete it under Account, API keys.
+
+The setup page then stops working, because the phone is on no WiFi. Plug
+**COM** into a computer, open the installer, and start from WiFi again.
+
+To avoid a wipe: do not hold BOOT for 10 seconds, and do not use
+**Factory reset**. To move to newer firmware and keep settings, use the
+USB flash above, not the browser installer.
+
+A developer build that contains `src/secrets.h` seeds WiFi and SIP from
+that file when NVS is empty, including after a factory reset. The
+published installer is built without that file, so a wiped phone stays
+blank until you type WiFi and Twilio in.
+
 **Bedtime** (optional, off by default): on the setup page's **Bedtime**
 card, turn on "Put the phone to sleep at night" and set when the lights go
 off and come back on (say 19:30 to 07:00; a window that ends earlier than
@@ -243,16 +505,20 @@ page **before** you leave, while the phone is still on your WiFi (you need
 its name and password). At the other house the phone joins it by itself.
 If you forgot: plug the phone's COM port into a computer there, open the
 installer page, press **Connect**, and use the WiFi setup (Improv) to add the
-network; the networks already saved are kept. As a last resort, hold BOOT
-for 10 s (factory reset) and set the phone up from step 1.
+network. That step keeps the networks already saved. Do not press
+**Install**: copying the software from that page clears every saved setting
+(see Updating your phone). As a last resort, hold BOOT for 10 s (factory
+reset) and set the phone up from step 1.
 
-**Starting over (factory reset)**: on the setup page open **Advanced**, type
-`RESET` and press **Factory reset**. Or hold the **BOOT** button on the
-phone's board for 10 seconds (the light blinks amber from 1.5 s on; let go
-before 10 s to cancel). Either way the phone forgets everything (all saved
-WiFi networks, Twilio connection, people, times, call length, emergency calls, bedtime, secret message email) and restarts ready for step 1
-above. Nothing in your Twilio account is deleted. The contact buttons cannot
-reset the phone: holding them does nothing.
+**Starting over (factory reset)**: the same wipe as in Updating your phone.
+On the setup page open **Advanced**, type `RESET` and press **Factory
+reset**. Or hold the **BOOT** button for 10 seconds (the light blinks amber
+from 1.5 s on; let go before 10 s and nothing is erased). The phone forgets
+WiFi, the Twilio login, the people and their times, the pins, the hook and
+the ringer, bedtime, call length, language, emergency presses and the
+secret-message mail account, then restarts ready for step 1. Nothing in the
+Twilio account is deleted. The contact buttons cannot reset the phone:
+holding them does nothing.
 
 With **no hook switch** saved, the earpiece is **silent while the phone is
 idle**, whatever its state: a handset lying on the table would otherwise
@@ -420,10 +686,12 @@ secret. A secret button's light is on when a press would record a secret.
   the resting handset closes COM-NO, so the pin reads low on-hook. **NC**:
   tick "the resting handset opens the switch"; the pin reads high on-hook.
   GPIO 0, or nothing saved, means no hook, and buttons keep the old
-  behaviour. Lifting answers a ring (including a handset that was already
-  up). Hanging up ends any call the child started, and declines a ring.
-  The setup page's own **Call** button still places a test call with the
-  handset down.
+  behaviour. A lift (the off-hook edge) answers a ring. A handset that is
+  already up when the INVITE arrives does not answer by itself: the
+  earpiece rings, and a button answers. Hanging up ends any call the child
+  started, and declines a ring. The setup page's own **Call** button still
+  places a test call with the handset down; that exemption lasts until the
+  attempt finishes, including a slow DNS lookup.
 - **Ringer** (optional): MAX98357A I2S amp and an 8 ohm speaker. BCLK, LRC
   (word select) and DIN to three free GPIOs; SD left open (the chip enables
   itself); GAIN left open (9 dB); VIN to 5 V; GND to GND. The speaker rings
@@ -936,7 +1204,7 @@ message plus a hint.
 | on hook (a hook switch is saved) | any contact button | ignored, including emergency presses and secrets |
 | off hook, or no hook saved | short press button i | call contact i (needs WiFi and Twilio setup). With a hook, lift first |
 | ringing (someone calling this phone), no hook | press any button | answer. It does not hang up |
-| ringing, hook saved | lift the handset | answer. Putting it down declines the ring |
+| ringing, hook saved, handset was down | lift the handset | answer. A handset that was already up does not answer by itself: the earpiece rings, and a button answers. Putting it down declines the ring |
 | in a call, hook saved | hang up (the on-hook edge) | end the call |
 | idle | short press, bedtime, slot empty or contact outside their hours | spoken prompt, then busy tone for 2.5 s, no call |
 | idle | short press while a prompt plays, or within 3 s (`APP_PRESS_COOLDOWN_MS`) after a call ended or failed | ignored (button mashing) |
@@ -1479,16 +1747,17 @@ scripts/build_web_bin.sh --build            # pio run first, then merge
 scripts/build_web_bin.sh --version 0.4.0    # set the manifest version
 ```
 
-Updating a phone from the browser: the merged image runs from offset 0
-through the end of the app, and `esptool merge_bin` fills the gap between
-the partition table and the app (0x9000 to 0x10000, `nvs` and `phy_init`)
-with 0xFF. So a browser install always erases the saved settings (WiFi comes
-back through Improv, the rest needs the setup page again), whether or not
-the erase option is ticked. That was already so before 0.7.0; the larger app
-partition in 0.7.0 needs nothing extra, since the image carries the new
-partition table. To keep settings, update over USB with `pio run -t upload`
-instead. The 0.7.0 image is about twice the size of 0.6.0's (about 4.7 MB),
-so the browser install takes longer.
+Updating a phone from the browser always erases saved settings. The merged
+image runs from offset 0 through the end of the app, and `esptool merge_bin`
+fills the gap between the partition table and the app (0x9000 to 0x10000,
+`nvs` and `phy_init`) with 0xFF, whether or not the erase option is ticked.
+WiFi comes back through Improv; Twilio, contacts, pins, bedtime, the hook
+and the ringer are entered again on the setup page. There is no OTA
+partition, so there is no in-place update that keeps settings from the
+browser. To keep settings, update over USB with `pio run -t upload` (see
+Updating your phone). The parent-facing steps are in that section. The
+0.7.0 image is about twice the size of 0.6.0's (about 4.7 MB), so the
+browser install takes longer.
 
 `web/firmware/*.bin` is gitignored on purpose: the image contains whatever
 `src/secrets.h` held at build time (WiFi and SIP credentials). Only publish

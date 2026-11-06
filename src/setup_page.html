@@ -136,7 +136,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
-    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below to update it. Update every kid phone to this version first: a phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</div>
+    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below and paste the Auth Token. WiFi, the people on the buttons, the pins, the hook, the ringer and bedtime stay. Update every kid phone to this version first: a phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</div>
     <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons. Put that phone's name on a button here. Then press <b>Run setup again</b> on both, once, with the Auth Token.</p>
   </section>
 
@@ -272,7 +272,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
 
   <section class="card" id="c-hw">
     <h2>Hook switch and ringer</h2>
-    <p>The hook is the switch the handset rests on. One leg of the switch goes to the pin below, the other to GND. The usual wiring is COM and NO: the pin reads low while the handset is down. If you wired COM and NC instead, tick the box. Lifting the handset answers a call; putting it down hangs up. With no hook pin, a button answers a call, as before.</p>
+    <p>The hook is a lever microswitch the handset rests on (COM, NO and NC). COM and one contact go between the pin below and GND. The usual wiring is COM and NO: the pin reads low while the handset is down. If you wired COM and NC instead, tick the box. Lifting the handset answers a ring. A handset that is already up when the call arrives does not answer by itself: the earpiece rings, and a button answers. Putting it down hangs up. With no hook pin, a button answers, as before.</p>
     <p>The ringer is optional: a MAX98357A amplifier and a speaker, so the phone rings out loud with the handset down. BCLK, LRC and DIN go to the three pins. Leave SD and GAIN unconnected. The speaker goes to the amp, 5&nbsp;V to VIN, and GND to GND.</p>
     <label for="hw-hook">Hook switch pin</label>
     <select id="hw-hook"></select>
@@ -364,7 +364,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <details id="adv">
       <summary>Advanced</summary>
       <h3>Factory reset</h3>
-      <p>Erases everything on the phone: the WiFi, the Twilio connection, the people on each button, their times, the call length, bedtime and the button pins (back to buttons on GPIO 4-7 and lights on 15-18). Nothing in your Twilio account is deleted.</p>
+      <p>Erases everything saved on the phone: WiFi, the Twilio connection, the people on each button and their times, the call length, language, emergency presses, bedtime, secret messages, the hook and the ringer, and the button pins (back to buttons on GPIO 4-7 and lights on 15-18). Nothing in your Twilio account is deleted. A software update from a computer's USB cable does not do this; installing again from the browser installer does.</p>
       <p>Afterwards the phone is off every saved WiFi network, so this page stops working. Set it up again from the start: plug its COM port into a computer and open the installer page.</p>
       <label for="reset-word">Type RESET to confirm</label>
       <input id="reset-word" autocomplete="off" spellcheck="false" autocapitalize="characters" style="max-width: 200px">

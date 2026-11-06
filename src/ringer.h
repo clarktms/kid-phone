@@ -1,0 +1,22 @@
+/*
+ * Optional loud ringer: a MAX98357A I2S amplifier on three GPIOs
+ * (BCLK, LRC/WS, DIN) and a speaker. VIN to 5 V, GND to GND. The SD pin
+ * can be left open (the chip pulls it on) and GAIN left open (9 dB).
+ *
+ * Silent unless an inbound call is ringing. With no pins saved there is
+ * no amplifier and this task does nothing.
+ */
+#pragma once
+
+#include <stdbool.h>
+
+/* Start the ringer task. Call once from app_main. */
+void ringer_start(void);
+
+/* True once pins are saved and the amplifier was opened. */
+bool ringer_is_configured(void);
+
+/* Drop the I2S channel so those GPIOs can be reused (the button task calls
+ * this before it applies a new pin set). The ringer task opens the new pins
+ * on its own afterwards. Safe to call before ringer_start(). */
+void ringer_release(void);

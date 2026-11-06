@@ -131,15 +131,18 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row"><span>Handset</span><span id="s-hs">...</span></div>
     <div class="row"><span>Clock</span><span id="s-clock">...</span></div>
     <div class="row"><span>Calls come from</span><span id="s-from">...</span></div>
+    <div class="row"><span>This phone</span><span id="s-me">...</span></div>
+    <div class="row"><span>Incoming calls</span><span id="s-reg">...</span></div>
     <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
-    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below to update it (the phone then tells your child when nobody answers, in the phone's language).</div>
+    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below to update it. The phone can then be called, call other kid phones, and tell your child when nobody answers, in the phone's language.</div>
+    <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons. Put that phone's name on a button here. Then press <b>Run setup again</b> on both, once, with the Auth Token.</p>
   </section>
 
   <section class="card">
     <h2>Who the phone calls</h2>
-    <p>Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span></p>
+    <p>Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. Someone who is not on a button cannot call this phone.</p>
     <form id="family" autocomplete="off"></form>
     <button type="button" id="b-save" class="hidden">Save</button>
     <p class="hint" id="save-msg"></p>
@@ -265,6 +268,27 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint">A light is optional. A button with no light still calls, it just can't show when the person is available or that it's bedtime. Changes work as soon as you press Save, no restart needed.</p>
     <button type="button" id="b-pins">Save</button>
     <p class="hint" id="pins-msg"></p>
+  </section>
+
+  <section class="card" id="c-hw">
+    <h2>Hook switch and ringer</h2>
+    <p>The hook is the switch the handset rests on. One leg of the switch goes to the pin below, the other to GND. The usual wiring is COM and NO: the pin reads low while the handset is down. If you wired COM and NC instead, tick the box. Lifting the handset answers a call; putting it down hangs up. With no hook pin, a button answers a call, as before.</p>
+    <p>The ringer is optional: a MAX98357A amplifier and a speaker, so the phone rings out loud with the handset down. BCLK, LRC and DIN go to the three pins. Leave SD and GAIN unconnected. The speaker goes to the amp, 5&nbsp;V to VIN, and GND to GND.</p>
+    <label for="hw-hook">Hook switch pin</label>
+    <select id="hw-hook"></select>
+    <label class="toggle"><input type="checkbox" id="hw-nc"> The resting handset opens the switch (COM and NC)</label>
+    <label for="hw-bclk">Ringer BCLK</label>
+    <select id="hw-bclk"></select>
+    <label for="hw-ws">Ringer LRC</label>
+    <select id="hw-ws"></select>
+    <label for="hw-dout">Ringer DIN</label>
+    <select id="hw-dout"></select>
+    <p class="hint">Choose None to leave that part unwired.</p>
+    <button type="button" id="b-hw">Save</button>
+    <button type="button" class="secondary" id="b-preset">Use the 10-button case wiring</button>
+    <p class="hint">The printed case has ten buttons (0 to 9), each with a light. This sets those pins, the hook on GPIO 21 (COM and NO), and the ringer on GPIO 1, 2 and 47. It replaces the button pins above.</p>
+    <p class="hint" id="hw-preset"></p>
+    <p class="hint" id="hw-msg"></p>
   </section>
 
   <section class="card hidden" id="c-tw">
@@ -572,11 +596,12 @@ function contactBlock(i, c) {
   box.append(el("div", {className: "chead"}, el("h3", {textContent: "Button " + (i + 1)}), chip));
 
   const name = el("input", {maxLength: 31, placeholder: i === 0 ? "Grandma" : "Name", value: c.name || ""});
-  const num = el("input", {type: "tel", placeholder: "+1 555 123 4567", value: c.number || ""});
+  const num = el("input", {placeholder: "+1 555 123 4567 or kidphone-a1b2c3", value: c.number || "",
+    spellcheck: "false", autocapitalize: "off"});
   name.className = "f-name";
   num.className = "f-num";
   const nameLabel = el("label", {textContent: "Name"});
-  const numCol = el("div", {}, el("label", {textContent: "Phone number"}), num);
+  const numCol = el("div", {}, el("label", {textContent: "Number or other phone"}), num);
   box.append(el("div", {className: "two"}, el("div", {}, nameLabel, name), numCol));
 
   const tog = el("input", {type: "checkbox", checked: !!sched.enabled});
@@ -720,9 +745,12 @@ function showSaveErr(title, hint) {
 function normNum(n) {
   n = (n || "").trim();
   if (!n) return "";
+  const peer = /^kidphone-([0-9a-fA-F]{6})$/.exec(n.replace(/\s/g, ""));
+  if (peer) return "kidphone-" + peer[1].toLowerCase();
   if (n.startsWith("00")) n = "+" + n.slice(2);
   return n.replace(/[ \-.()\/]/g, "");
 }
+const shownNum = (n) => n && n.startsWith("kidphone-") ? n : tail(n || "");
 const tail = (n) => "..." + n.slice(-4);
 const savedContacts = () => (st.twilio.contacts || []).map((c) => ({name: c.name || "", number: c.number || "", secret: c.secret || "off", email: c.email || ""}));
 
@@ -743,7 +771,7 @@ function saveSucceeded(pr) {
     /* A secret-only button has no number but is in use. */
     if (c.secret === "dedicated") {
       if (b.secret !== "dedicated" || c.email !== b.email) lines.push("Button " + (i + 1) + " now records secrets for " + (c.name || c.email) + ".");
-    } else if (c.number && c.number !== b.number) lines.push("Button " + (i + 1) + " (" + c.name + ") now calls " + tail(c.number) + ".");
+    } else if (c.number && c.number !== b.number) lines.push("Button " + (i + 1) + " (" + c.name + ") now calls " + shownNum(c.number) + ".");
     else if (!c.number && (b.number || b.secret === "dedicated")) lines.push("Button " + (i + 1) + " is now unused.");
   });
   saveNote(lines.length ? "Saved. " + lines.join(" ") : "Saved.", "good");
@@ -822,6 +850,12 @@ function render() {
   setText("s-hs", st.handset ? "Plugged in" : "Not detected (plug it into the USB port marked OTG)", st.handset ? "good" : "bad");
   setText("s-clock", st.time_synced ? "Synced" : "Clock not synced (calls are allowed at any time until it is)", st.time_synced ? "good" : "bad");
   setText("s-from", t.caller_id || "Not set up yet");
+  setText("s-me", t.sip_user || "Not set up yet");
+  show("s-me-hint", !!t.sip_user);
+  const regText = {off: "Not signed in", trying: "Signing in...", ok: "Signed in, this phone can be called",
+    failed: "Could not sign in. Calls out still work."};
+  setText("s-reg", t.provisioned ? (regText[t.registered] || "...") : "Set up the phone first",
+    t.registered === "ok" ? "good" : t.registered === "failed" ? "bad" : "");
   show("r-key", t.provisioned);
   setText("s-key", t.numbers_key ? "Just press Save (no Auth Token needed)" :
     "Needs your Auth Token each time (press Run setup again once to fix)", t.numbers_key ? "good" : "bad");
@@ -842,6 +876,7 @@ function render() {
     ", " + agoText(eml.ago_s) + "." : "";
   renderBedtime();
   renderPins();
+  renderHardware();
   renderSecret();
   const n = nslots();
   $("family-n").textContent = n === 1 ? "The phone has one button." :
@@ -1353,8 +1388,13 @@ function pinChanged() {
 }
 
 /* Pins not used by any row yet, in board order. */
+function hardwareGpios() {
+  const h = st.hardware || {}, hook = (h.hook || {}).gpio || 0, r = h.ringer || {};
+  return [hook, r.bclk, r.ws, r.dout].filter((g) => g > 0);
+}
+
 function freePins(rows) {
-  const used = new Set();
+  const used = new Set(hardwareGpios());
   rows.forEach((r) => { used.add(r.button); if (r.lamp >= 0) used.add(r.lamp); });
   return st.pins.assignable.filter((g) => !used.has(g));
 }
@@ -1418,6 +1458,65 @@ $("b-pin-add").addEventListener("click", () => {
   const lamp = free.length > 1 && (pinRows.length + 1) * 2 <= st.pins.assignable.length;
   pinRows.push({button: free[0], lamp: lamp ? free[1] : -1});
   pinChanged();
+});
+
+/* ---------- hook switch and ringer ---------- */
+
+let hwSig = null, hwDirty = false;
+
+function hwSelect(id, cur, blocked) {
+  const sel = $(id);
+  const keep = document.activeElement === sel;
+  sel.replaceChildren(el("option", {value: "0", textContent: "None"}));
+  for (const g of st.pins.assignable) {
+    if (!blocked.has(g) || g === cur) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+  }
+  if ([...sel.options].some((o) => o.value === String(cur || 0))) sel.value = String(cur || 0);
+  if (keep) sel.focus();
+}
+
+function renderHardware() {
+  const h = st.hardware;
+  if (!h || !st.pins) return;
+  $("hw-preset").textContent = h.preset10 ? "The 10-button case wiring is on." : "";
+  const sig = JSON.stringify(h);
+  if (sig === hwSig || hwDirty) return;
+  const taken = new Set();
+  (st.pins.buttons || []).forEach((b) => { taken.add(b.button); if (b.lamp >= 0) taken.add(b.lamp); });
+  const hook = h.hook || {}, r = h.ringer || {};
+  const block = (extra) => new Set([...taken, ...extra].filter((g) => g > 0));
+  hwSelect("hw-hook", hook.gpio || 0, block([r.bclk, r.ws, r.dout]));
+  hwSelect("hw-bclk", r.bclk || 0, block([hook.gpio, r.ws, r.dout]));
+  hwSelect("hw-ws", r.ws || 0, block([hook.gpio, r.bclk, r.dout]));
+  hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
+  $("hw-nc").checked = !!hook.nc;
+  hwSig = sig;
+}
+
+function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
+["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc"].forEach((id) => $(id).addEventListener("change", hwTouch));
+
+$("b-hw").addEventListener("click", async () => {
+  $("b-hw").disabled = true;
+  const body = {
+    hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
+    ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
+  };
+  let r;
+  try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-hw").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
+  if (r.ok) { hwDirty = false; hwSig = null; kick(); }
+});
+
+$("b-preset").addEventListener("click", async () => {
+  if (!window.confirm("Replace the button and light pins with the 10-button case wiring?")) return;
+  $("b-preset").disabled = true;
+  let r;
+  try { r = await api("/api/hardware", {preset: "case10"}); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-preset").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
+  if (r.ok) { hwDirty = false; hwSig = null; pinDirty = false; pinSig = null; kick(); }
 });
 
 $("b-pins").addEventListener("click", async () => {

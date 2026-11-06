@@ -33,6 +33,17 @@ void pins_defaults(cfg_pins_t *out)
     memcpy(out->lamp, led, sizeof(led));
 }
 
+void pins_preset_case10(cfg_pins_t *out)
+{
+    static const int8_t btn[APP_PRESET_10_BUTTONS] = APP_PRESET_10_BUTTON_GPIOS;
+    static const int8_t led[APP_PRESET_10_BUTTONS] = APP_PRESET_10_LED_GPIOS;
+    memset(out->button, -1, sizeof(out->button));
+    memset(out->lamp, -1, sizeof(out->lamp));
+    out->count = APP_PRESET_10_BUTTONS;
+    memcpy(out->button, btn, sizeof(btn));
+    memcpy(out->lamp, led, sizeof(led));
+}
+
 bool pins_is_assignable(int gpio)
 {
     for (int i = 0; i < APP_NUM_ASSIGNABLE; i++) {
@@ -113,7 +124,7 @@ static uint64_t lamp_mask(const cfg_pins_t *p)
     return m;
 }
 
-uint32_t pins_apply(const cfg_pins_t *want)
+uint32_t pins_apply(const cfg_pins_t *want, uint64_t keep)
 {
     cfg_pins_t old;
     pins_applied(&old);
@@ -130,7 +141,7 @@ uint32_t pins_apply(const cfg_pins_t *want)
 
     /* Pins that are no longer a button or light: disabled, no pulls. A light
      * driven low first so it is dark at once. */
-    const uint64_t released = (old_b | old_l) & ~(new_b | new_l);
+    const uint64_t released = (old_b | old_l) & ~(new_b | new_l) & ~keep;
     for (int g = 0; g < 64; g++) {
         if (released & (1ULL << g)) {
             if (old_l & (1ULL << g)) {

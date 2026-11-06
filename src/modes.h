@@ -37,3 +37,7 @@ bool app_emergency_last(int *slot, int64_t *ago_ms);
  * the log. Used by the setup page; the BOOT button has its own path that
  * waits for the button to be released before rebooting. */
 void app_factory_reset(const char *source);
+
+/* The setup page's test call may run with the handset still down. The hook
+ * switch does not hang that call up. Call it just before sip_call_contact(). */
+void app_hook_exempt_this_call(void);

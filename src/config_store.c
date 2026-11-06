@@ -335,6 +335,25 @@ static void load(void)
     if (nvs_get_u8(h, "emerg_taps", &et) == ESP_OK && et >= APP_EMERGENCY_TAPS_LO && et <= APP_EMERGENCY_TAPS_HI) {
         s_cfg.emerg_taps = et;
     }
+    /* Hook and ringer: missing (every phone before 0.8.0) = not fitted.
+     * A pin that is not assignable is ignored, same as a bad pins blob. */
+    uint8_t hg = 0;
+    if (nvs_get_u8(h, "hook_gpio", &hg) == ESP_OK && pins_is_assignable(hg)) {
+        s_cfg.hook_gpio = hg;
+    }
+    uint8_t hn = 0;
+    nvs_get_u8(h, "hook_nc", &hn);
+    s_cfg.hook_nc = s_cfg.hook_gpio && hn == 1;
+    uint8_t rb = 0, rw = 0, rd = 0;
+    nvs_get_u8(h, "ring_bclk", &rb);
+    nvs_get_u8(h, "ring_ws", &rw);
+    nvs_get_u8(h, "ring_dout", &rd);
+    if (pins_is_assignable(rb) && pins_is_assignable(rw) && pins_is_assignable(rd) && rb != rw && rb != rd &&
+        rw != rd) {
+        s_cfg.ring_bclk = rb;
+        s_cfg.ring_ws = rw;
+        s_cfg.ring_dout = rd;
+    }
     uint8_t p = 0;
     nvs_get_u8(h, "provisioned", &p);
     /* Only trust the flag if the SIP account and a contact are really there. */
@@ -1097,6 +1116,81 @@ esp_err_t config_set_secret(const cfg_secret_t *in, bool keep_pass)
     mbedtls_platform_zeroize(&ns, sizeof(ns));
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "saving the secret message settings failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t put_gpio(nvs_handle_t h, const char *key, uint8_t gpio)
+{
+    return gpio ? nvs_set_u8(h, key, gpio) : erase_key(h, key);
+}
+
+void config_get_hook(uint8_t *gpio, bool *nc)
+{
+    lock();
+    if (gpio) {
+        *gpio = s_cfg.hook_gpio;
+    }
+    if (nc) {
+        *nc = s_cfg.hook_nc;
+    }
+    unlock();
+}
+
+void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout)
+{
+    lock();
+    if (bclk) {
+        *bclk = s_cfg.ring_bclk;
+    }
+    if (ws) {
+        *ws = s_cfg.ring_ws;
+    }
+    if (dout) {
+        *dout = s_cfg.ring_dout;
+    }
+    unlock();
+}
+
+esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout)
+{
+    const bool hook_ok = hook_gpio == 0 || pins_is_assignable(hook_gpio);
+    const bool ring_off = bclk == 0 && ws == 0 && dout == 0;
+    const bool ring_ok = ring_off || (pins_is_assignable(bclk) && pins_is_assignable(ws) && pins_is_assignable(dout) &&
+                                      bclk != ws && bclk != dout && ws != dout);
+    if (!hook_ok || !ring_ok) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (hook_gpio && (hook_gpio == bclk || hook_gpio == ws || hook_gpio == dout)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = put_gpio(h, "hook_gpio", hook_gpio);
+    err |= hook_gpio && hook_nc ? nvs_set_u8(h, "hook_nc", 1) : erase_key(h, "hook_nc");
+    err |= put_gpio(h, "ring_bclk", bclk);
+    err |= put_gpio(h, "ring_ws", ws);
+    err |= put_gpio(h, "ring_dout", dout);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.hook_gpio = hook_gpio;
+        s_cfg.hook_nc = hook_gpio && hook_nc;
+        s_cfg.ring_bclk = bclk;
+        s_cfg.ring_ws = ws;
+        s_cfg.ring_dout = dout;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the hook switch / ringer failed: %s", esp_err_to_name(err));
         return ESP_FAIL;
     }
     return ESP_OK;

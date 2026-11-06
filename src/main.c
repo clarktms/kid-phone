@@ -11,6 +11,13 @@
  *                             busy tone, if it is bedtime, the slot is empty
  *                             or the contact is outside their available hours)
  *   in a call, press any      hang up (CANCEL while ringing, BYE when answered)
+ *   incoming, no hook switch  press any button to answer
+ * A hook switch (NVS hook_gpio, switch to GND, internal pull-up) changes that:
+ *   on hook                   buttons do nothing; the earpiece is silent
+ *   lift while it rings       answer
+ *   hang up                   end the call (or decline a ring)
+ *   off hook, then a button   call, as above
+ * With no hook switch saved, buttons behave as before.
  *   while a prompt plays, and APP_PRESS_COOLDOWN_MS after a call ends or
  *   fails, presses are ignored (button mashing)
  * A contact button acts once, on the press edge. Holding it does nothing
@@ -48,12 +55,14 @@
 
 #include "app_config.h"
 #include "audio_engine.h"
+#include "call_allow.h"
 #include "config_store.h"
 #include "improv.h"
 #include "contact_leds.h"
 #include "modes.h"
 #include "pins.h"
 #include "prompts.h"
+#include "ringer.h"
 #include "rtp.h"
 #include "schedule.h"
 #include "secret.h"
@@ -68,6 +77,14 @@ static const char *TAG = "main";
 /* Test mode chosen with BOOT short presses while idle, or -1 for the normal idle
  * sound (the status tone, see app_mode_get). */
 static _Atomic int s_test_mode = -1;
+
+/* Hook switch: -1 none, 0 off-hook (handset lifted), 1 on-hook. The button
+ * task writes it; app_mode_get reads it. */
+static _Atomic int s_hook_on = -1;
+/* 0 = hook applies, 1 = a test call was asked for and has not started,
+ * 2 = that call is up and the hook must not end it. */
+static _Atomic int s_hook_exempt = 0;
+static _Atomic int64_t s_hook_exempt_since = 0;
 
 /* Busy tone until then: after a failed call (APP_BUSY_TONE_MS) or a button
  * that cannot call (APP_SHORT_BUSY_MS), counted from the end of the prompt
@@ -104,11 +121,23 @@ bool app_emergency_last(int *slot, int64_t *ago_ms)
 app_mode_t app_mode_get(void)
 {
     call_state_t cs = sip_call_state();
+    if (cs == CALL_INCOMING) {
+        /* Earpiece rings when it is off the hook, or when there is no hook
+         * and no speaker. Otherwise the speaker (if any) rings and the
+         * handset stays quiet. */
+        const int hook = atomic_load(&s_hook_on);
+        const bool ear = hook == 0 || (hook < 0 && !ringer_is_configured());
+        return ear ? MODE_RINGBACK : MODE_D_SILENCE;
+    }
     if (cs == CALL_RINGING && !rtp_media_received()) {
         return MODE_RINGBACK; /* Twilio sends 180 with no media: ring locally */
     }
     if (cs != CALL_IDLE) {
         return MODE_CALL;
+    }
+    /* Handset down: silence, including a prompt that was still playing. */
+    if (atomic_load(&s_hook_on) == 1) {
+        return MODE_D_SILENCE;
     }
     /* Before the prompt: the tone cuts off a "can't call" prompt still
      * playing (the audio task drops it). */
@@ -126,8 +155,22 @@ app_mode_t app_mode_get(void)
     if (t >= 0) {
         return (app_mode_t)t;
     }
+    /* Off-hook with a hook switch: dial tone when the phone can call, even
+     * if APP_IDLE_DIAL_TONE is 0 (that flag is for a phone with no hook). */
+    if (atomic_load(&s_hook_on) == 0) {
+        if (!wifi_is_connected()) {
+            return MODE_NO_WIFI;
+        }
+        if (now_ms() < atomic_load(&s_busy_until_ms)) {
+            return MODE_BUSY;
+        }
+        if (!config_is_provisioned()) {
+            return MODE_SETUP_NEEDED;
+        }
+        return MODE_C_DIAL_TONE;
+    }
 #if APP_IDLE_DIAL_TONE
-    /* Idle: the handset tells the status. Dial tone only when really ready. */
+    /* No hook switch: the handset tells the status. Dial tone only when ready. */
     if (!wifi_is_connected()) {
         return MODE_NO_WIFI;
     }
@@ -139,13 +182,19 @@ app_mode_t app_mode_get(void)
     }
     return MODE_C_DIAL_TONE;
 #else
-    /* Idle: silent (no hook switch yet). Only the busy tone that follows a
-     * press or a failed call; the contact lights show the status. */
+    /* No hook switch: silent. Only the busy tone that follows a press or a
+     * failed call; the contact lights show the status. */
     if (now_ms() < atomic_load(&s_busy_until_ms)) {
         return MODE_BUSY;
     }
     return MODE_D_SILENCE;
 #endif
+}
+
+void app_hook_exempt_this_call(void)
+{
+    atomic_store(&s_hook_exempt_since, now_ms());
+    atomic_store(&s_hook_exempt, 1);
 }
 
 const char *app_mode_name(app_mode_t m)
@@ -568,6 +617,13 @@ static int button_debounce(button_t *b)
 static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
 {
     const int edge = button_debounce(b);
+    /* Handset down: the buttons do nothing, including emergency and secrets.
+     * Debounce still runs so a button held under the handset is not a press
+     * the moment it is lifted. */
+    if (atomic_load(&s_hook_on) == 1) {
+        *armed = false;
+        return;
+    }
     if (edge == -1) {
         if (*armed) {
             *armed = false;
@@ -593,7 +649,12 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
     } else if (run_press(idx)) {
         return; /* part of a run that started a call, or is spent */
     }
-    if (sip_call_state() != CALL_IDLE) {
+    if (sip_call_state() == CALL_INCOMING) {
+        /* No hook, or already off-hook: a button answers. It must not hang
+         * up, or a mash during the ring would decline the call. */
+        ESP_LOGI(TAG, "BUTTON %d: answer", idx);
+        sip_call_answer();
+    } else if (sip_call_state() != CALL_IDLE) {
         ESP_LOGI(TAG, "BUTTON %d: hang up (state %s)", idx, sip_call_state_name(sip_call_state()));
         sip_call_hangup();
     } else if (secret_active()) {
@@ -662,6 +723,118 @@ static void load_buttons(button_t *btn, int *count, uint32_t changed, bool live)
     *count = p.count;
 }
 
+static uint64_t hardware_keep(void)
+{
+    uint8_t hook = 0, bclk = 0, ws = 0, dout = 0;
+    bool nc = false;
+    config_get_hook(&hook, &nc);
+    config_get_ringer(&bclk, &ws, &dout);
+    uint64_t k = 0;
+    if (hook) {
+        k |= 1ULL << hook;
+    }
+    if (bclk && ws && dout) {
+        k |= (1ULL << bclk) | (1ULL << ws) | (1ULL << dout);
+    }
+    return k;
+}
+
+/* Hook GPIO: input, internal pull-up, other side to GND. nc selects which
+ * contact the resting handset closes. gpio 0 removes the switch. */
+static bool s_hook_nc;
+
+static void hook_configure(button_t *hook)
+{
+    uint8_t g = 0;
+    bool nc = false;
+    config_get_hook(&g, &nc);
+    const int cur = g ? (int)g : -1;
+    if (hook->gpio == cur && s_hook_nc == nc) {
+        return;
+    }
+    if (hook->gpio >= 0 && hook->gpio != cur) {
+        /* A pin that just became a button or a light stays as the pin
+         * task left it. Only a pin that nothing else uses is released. */
+        cfg_pins_t live;
+        pins_applied(&live);
+        bool used = false;
+        for (int i = 0; i < live.count && !used; i++) {
+            used = live.button[i] == hook->gpio || live.lamp[i] == hook->gpio;
+        }
+        if (!used) {
+            gpio_reset_pin(hook->gpio);
+            gpio_set_direction(hook->gpio, GPIO_MODE_DISABLE);
+            gpio_pullup_dis(hook->gpio);
+            gpio_pulldown_dis(hook->gpio);
+        }
+    }
+    s_hook_nc = nc;
+    if (!g) {
+        hook->gpio = -1;
+        atomic_store(&s_hook_on, -1);
+        ESP_LOGI(TAG, "hook switch off");
+        return;
+    }
+    const gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << g,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&cfg));
+    const int level = gpio_get_level(g) ? 1 : 0;
+    *hook = (button_t){.gpio = (int)g, .stable = level, .last_raw = level};
+    const bool on = hook_level_on_hook(level, nc);
+    atomic_store(&s_hook_on, on ? 1 : 0);
+    ESP_LOGI(TAG, "hook switch GPIO %u (%s), now %s", g, nc ? "NC" : "NO", on ? "on-hook" : "off-hook");
+}
+
+/* Lift answers a ring. Setting the handset down ends a call the hook owns.
+ * Repeated every 200 ms in case the edge was missed, without filling the
+ * SIP command queue. A test call from the setup page is left alone. */
+static void hook_enforce(button_t *hook)
+{
+    if (hook->gpio >= 0) {
+        const int prev = hook->stable;
+        (void)button_debounce(hook);
+        if (hook->stable != prev) {
+            const bool on = hook_level_on_hook(hook->stable, s_hook_nc);
+            atomic_store(&s_hook_on, on ? 1 : 0);
+            ESP_LOGI(TAG, "hook %s", on ? "on" : "off");
+        }
+    }
+    const int on = atomic_load(&s_hook_on);
+    const call_state_t cs = sip_call_state();
+    int exempt = atomic_load(&s_hook_exempt);
+    if (exempt == 1 && cs != CALL_IDLE) {
+        atomic_store(&s_hook_exempt, 2);
+        exempt = 2;
+    } else if (exempt == 1 && now_ms() - atomic_load(&s_hook_exempt_since) > 2000) {
+        atomic_store(&s_hook_exempt, 0);
+        exempt = 0;
+    } else if (exempt == 2 && cs == CALL_IDLE) {
+        atomic_store(&s_hook_exempt, 0);
+        exempt = 0;
+    }
+    if (on < 0 || cs == CALL_IDLE) {
+        return;
+    }
+    static int64_t cmd_ms;
+    if (now_ms() - cmd_ms < 200) {
+        return;
+    }
+    if (!on && cs == CALL_INCOMING) {
+        cmd_ms = now_ms();
+        ESP_LOGI(TAG, "hook off: answer");
+        sip_call_answer();
+    } else if (on && cs != CALL_INCOMING && !exempt) {
+        cmd_ms = now_ms();
+        ESP_LOGI(TAG, "hook on: hang up");
+        sip_call_hangup();
+    }
+}
+
 static void button_task(void *arg)
 {
     (void)arg;
@@ -678,6 +851,8 @@ static void button_task(void *arg)
     }
     uint32_t pins_gen = config_generation();
     int gen_poll = 0;
+    button_t hook = {.gpio = -1, .stable = 1, .last_raw = 1};
+    hook_configure(&hook);
     /* BOOT: input only, never driven. The board has its own pull-up; the
      * internal one is the same direction and harmless. */
     const gpio_config_t boot_cfg = {
@@ -701,9 +876,11 @@ static void button_task(void *arg)
                 cfg_pins_t want, live;
                 config_get_pins(&want);
                 pins_applied(&live);
+                /* Drop the amplifier before a pin it uses can become a button. */
+                ringer_release();
                 if (memcmp(&want, &live, sizeof(want)) != 0) {
                     ESP_LOGI(TAG, "pins changed on the setup page: applying");
-                    const uint32_t changed = pins_apply(&want);
+                    const uint32_t changed = pins_apply(&want, hardware_keep());
                     load_buttons(btn, &nbtn, changed, true);
                     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
                         if ((changed >> i) & 1) {
@@ -711,6 +888,7 @@ static void button_task(void *arg)
                         }
                     }
                 }
+                hook_configure(&hook);
                 for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
                     const uint8_t m = config_slot_secret(i, NULL, 0);
                     if (m != sec_mode[i]) {
@@ -720,6 +898,7 @@ static void button_task(void *arg)
                 }
             }
         }
+        hook_enforce(&hook);
         emergency_poll();
         if (secret_poll()) {
             atomic_store(&s_cooldown_until_ms, now_ms() + APP_PRESS_COOLDOWN_MS);
@@ -747,7 +926,7 @@ void app_main(void)
      * reads them. Later changes are applied by the button task. */
     cfg_pins_t pins;
     config_get_pins(&pins);
-    pins_apply(&pins);
+    pins_apply(&pins, hardware_keep());
     wifi_start();
     /* Before the setup page and the lights, which both ask it for state. */
     secret_start();
@@ -756,6 +935,7 @@ void app_main(void)
     status_led_start();
     schedule_start();
     contact_leds_start();
+    ringer_start();
     sip_start();
     usb_audio_start();
     audio_engine_start();

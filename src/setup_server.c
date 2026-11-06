@@ -13,6 +13,7 @@
 #include "mdns.h"
 
 #include "app_config.h"
+#include "call_allow.h"
 #include "config_store.h"
 #include "modes.h"
 #include "pins.h"
@@ -337,6 +338,14 @@ static esp_err_t h_status(httpd_req_t *req)
     /* Only whether the restricted numbers key exists; never the key itself. */
     cJSON_AddBoolToObject(t, "numbers_key",
                           c->key_sid[0] && c->key_secret[0] && c->svc_sid[0] && c->env_sid[0]);
+    const char *reg = "off";
+    switch (sip_reg_state()) {
+    case SIP_REG_TRYING: reg = "trying"; break;
+    case SIP_REG_OK: reg = "ok"; break;
+    case SIP_REG_FAILED: reg = "failed"; break;
+    case SIP_REG_OFF: break;
+    }
+    cJSON_AddStringToObject(t, "registered", reg);
     /* One slot per wired button (and any slot further on that still has a
      * number or a secret mode, which config_set_pins never leaves behind). */
     int nslots = c->pins.count;
@@ -367,6 +376,22 @@ static esp_err_t h_status(httpd_req_t *req)
     }
     bedtime_json(cJSON_AddObjectToObject(o, "bedtime"), &c->bedtime);
     pins_json(cJSON_AddObjectToObject(o, "pins"), &c->pins);
+    cJSON *hw = cJSON_AddObjectToObject(o, "hardware");
+    cJSON *hk = cJSON_AddObjectToObject(hw, "hook");
+    cJSON_AddNumberToObject(hk, "gpio", c->hook_gpio);
+    cJSON_AddBoolToObject(hk, "nc", c->hook_nc);
+    cJSON *rg = cJSON_AddObjectToObject(hw, "ringer");
+    cJSON_AddNumberToObject(rg, "bclk", c->ring_bclk);
+    cJSON_AddNumberToObject(rg, "ws", c->ring_ws);
+    cJSON_AddNumberToObject(rg, "dout", c->ring_dout);
+    cfg_pins_t pre;
+    pins_preset_case10(&pre);
+    const bool preset10 = c->pins.count == pre.count && memcmp(c->pins.button, pre.button, sizeof(pre.button)) == 0 &&
+                          memcmp(c->pins.lamp, pre.lamp, sizeof(pre.lamp)) == 0 &&
+                          c->hook_gpio == APP_PRESET_10_HOOK_GPIO && !c->hook_nc &&
+                          c->ring_bclk == APP_PRESET_10_I2S_BCLK && c->ring_ws == APP_PRESET_10_I2S_WS &&
+                          c->ring_dout == APP_PRESET_10_I2S_DOUT;
+    cJSON_AddBoolToObject(hw, "preset10", preset10);
     secret_json(cJSON_AddObjectToObject(o, "secret"), &c->secret);
     config_wipe(c);
     free(c);
@@ -395,32 +420,20 @@ static esp_err_t h_status(httpd_req_t *req)
     return send_json(req, "200 OK", o);
 }
 
-/* Keep digits; "00" international prefix becomes "+". E.164: + and 8..15 digits. */
+/* E.164 ("+15551234567", spaces and dashes allowed) or another kid phone
+ * ("kidphone-" and 6 hex digits). Empty is not a number. */
 static bool normalize_number(const char *in, char *out, size_t len)
 {
-    size_t n = 0;
-    const char *p = in;
-    while (*p == ' ') {
-        p++;
-    }
-    if (p[0] == '0' && p[1] == '0') {
-        p += 2;
-    } else if (*p == '+') {
-        p++;
-    } else {
-        return false; /* national format: ask for the country code */
-    }
-    out[n++] = '+';
-    for (; *p && n + 1 < len; p++) {
-        if (isdigit((unsigned char)*p)) {
-            out[n++] = *p;
-        } else if (!strchr(" -.()/", *p)) {
-            return false;
-        }
-    }
-    out[n] = '\0';
-    size_t digits = n - 1;
-    return digits >= 8 && digits <= 15 && out[1] != '0';
+    const call_target_kind_t k = call_target_parse(in, out, len);
+    return k == CALL_TARGET_PSTN || k == CALL_TARGET_PEER;
+}
+
+/* True when the stored target is this phone's own SIP name. */
+static bool number_is_self(const char *number)
+{
+    char self[33];
+    twilio_sip_username(self, sizeof(self));
+    return call_target_is_self(number, self);
 }
 
 static void trim_copy(const char *in, char *out, size_t len)
@@ -501,8 +514,12 @@ static const char *parse_contacts(const cJSON *arr, cfg_contact_t *out, char *er
         trim_copy(num, trimmed, sizeof(trimmed));
         if (trimmed[0] && !normalize_number(trimmed, ct->number, sizeof(ct->number))) {
             snprintf(err, err_len,
-                     "Button %d: write the phone number in international format, starting with + and the country "
-                     "code, like +1 555 123 4567.", i + 1);
+                     "Button %d: write a phone number starting with + and the country code, like +1 555 123 4567, "
+                     "or another phone's name, like kidphone-a1b2c3.", i + 1);
+            return err;
+        }
+        if (ct->number[0] && number_is_self(ct->number)) {
+            snprintf(err, err_len, "Button %d is this phone. Put the other phone's name there.", i + 1);
             return err;
         }
         if (ct->number[0] && i >= nbuttons) {
@@ -669,8 +686,10 @@ static esp_err_t h_provision(httpd_req_t *req)
     } else {
         trim_copy(json_str(j, "contact_name"), ct[0].name, sizeof(ct[0].name));
         if (!normalize_number(json_str(j, "contact_number"), ct[0].number, sizeof(ct[0].number))) {
-            err = "Write the phone number in international format, starting with + and the country code, "
-                  "like +1 555 123 4567.";
+            err = "Write a phone number starting with + and the country code, like +1 555 123 4567, "
+                  "or another phone's name, like kidphone-a1b2c3.";
+        } else if (number_is_self(ct[0].number)) {
+            err = "That name is this phone. Put the other phone's name there.";
         } else if (!ct[0].name[0]) {
             strlcpy(ct[0].name, "Contact", sizeof(ct[0].name));
         }
@@ -989,6 +1008,27 @@ static esp_err_t h_pins(httpd_req_t *req)
     if (why) {
         return send_msg(req, "400 Bad Request", false, why);
     }
+    uint8_t hook = 0, bclk = 0, ws = 0, dout = 0;
+    bool nc = false;
+    config_get_hook(&hook, &nc);
+    config_get_ringer(&bclk, &ws, &dout);
+    for (int i = 0; i < p.count; i++) {
+        const int pins_i[2] = {p.button[i], p.lamp[i]};
+        for (int k = 0; k < 2; k++) {
+            const int g = pins_i[k];
+            if (g <= 0) {
+                continue;
+            }
+            if (hook && g == hook) {
+                snprintf(errbuf, sizeof(errbuf), "GPIO %d is the hook switch. Pick another pin, or move the hook first.", g);
+                return send_msg(req, "400 Bad Request", false, errbuf);
+            }
+            if (bclk && (g == bclk || g == ws || g == dout)) {
+                snprintf(errbuf, sizeof(errbuf), "GPIO %d is the ringer. Pick another pin, or turn the ringer off first.", g);
+                return send_msg(req, "400 Bad Request", false, errbuf);
+            }
+        }
+    }
     int slot = -1;
     esp_err_t e = config_set_pins(&p, &slot);
     if (e == ESP_ERR_INVALID_STATE) {
@@ -1045,6 +1085,7 @@ static esp_err_t h_call(httpd_req_t *req)
                         "They are outside their available hours, so the phone would say they can't talk right now.");
     }
     ESP_LOGI(TAG, "test call to contact %d from the web page", idx);
+    app_hook_exempt_this_call();
     sip_call_contact(idx);
     return send_msg(req, "202 Accepted", true, "Calling.");
 }
@@ -1055,6 +1096,121 @@ static int json_security(const cJSON *j)
 {
     const char *v = json_str(j, "smtp_security");
     return strcmp(v, "starttls") == 0 ? SMTP_STARTTLS : strcmp(v, "tls") == 0 || !v[0] ? SMTP_TLS : -1;
+}
+
+static int json_int(const cJSON *j, const char *k, int lo, int hi);
+
+/* POST /api/hardware: the hook switch and the optional ringer, or the
+ * 10-button case wiring (buttons, lights, hook and ringer together).
+ * {"preset":"case10"} or {"hook":{"gpio":N,"nc":false},"ringer":{"bclk":,"ws":,"dout":}}.
+ * A gpio of 0 turns that part off. The ringer is all three pins or none. */
+static esp_err_t h_hardware(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    if (twilio_provision_running()) {
+        return send_msg(req, "409 Conflict", false, "Setup is running. Try again when it has finished.");
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "Missing, too large or bad request.");
+    }
+    const cJSON *preset = cJSON_GetObjectItem(j, "preset");
+    if (cJSON_IsString(preset) && strcmp(preset->valuestring, "case10") == 0) {
+        cJSON_Delete(j);
+        cfg_pins_t p;
+        pins_preset_case10(&p);
+        int slot = -1;
+        char errbuf[200];
+        const esp_err_t e = config_set_pins(&p, &slot);
+        if (e == ESP_ERR_INVALID_STATE) {
+            snprintf(errbuf, sizeof(errbuf),
+                     "Button %d still calls someone. Clear their number under Who the phone calls and press Save, "
+                     "then use the 10-button wiring.", slot + 1);
+            return send_msg(req, "409 Conflict", false, errbuf);
+        }
+        if (e != ESP_OK) {
+            return send_msg(req, "500 Internal Server Error", false, "Could not save. Try again.");
+        }
+        if (config_set_hook_ringer(APP_PRESET_10_HOOK_GPIO, false, APP_PRESET_10_I2S_BCLK, APP_PRESET_10_I2S_WS,
+                                   APP_PRESET_10_I2S_DOUT) != ESP_OK) {
+            return send_msg(req, "500 Internal Server Error", false, "The buttons were saved, but not the hook and ringer. Try again.");
+        }
+        ESP_LOGI(TAG, "10-button case wiring saved");
+        return send_msg(req, "200 OK", true,
+                        "Saved. Buttons 0-9, their lights, the hook switch and the ringer are on the case pins.");
+    }
+
+    uint8_t hook = 0, bclk = 0, ws = 0, dout = 0;
+    bool nc = false;
+    config_get_hook(&hook, &nc);
+    config_get_ringer(&bclk, &ws, &dout);
+    bool touch = false;
+    const cJSON *h = cJSON_GetObjectItem(j, "hook");
+    if (cJSON_IsObject(h)) {
+        touch = true;
+        const int g = json_int(h, "gpio", 0, 48);
+        if (g < 0 || (g && !pins_is_assignable(g))) {
+            cJSON_Delete(j);
+            return send_msg(req, "400 Bad Request", false, "That hook pin cannot be used. Choose one from the list, or 0 for none.");
+        }
+        hook = (uint8_t)g;
+        nc = cJSON_IsTrue(cJSON_GetObjectItem(h, "nc"));
+    }
+    const cJSON *r = cJSON_GetObjectItem(j, "ringer");
+    if (cJSON_IsObject(r)) {
+        touch = true;
+        const int b = json_int(r, "bclk", 0, 48);
+        const int w = json_int(r, "ws", 0, 48);
+        const int d = json_int(r, "dout", 0, 48);
+        if (b < 0 || w < 0 || d < 0) {
+            cJSON_Delete(j);
+            return send_msg(req, "400 Bad Request", false, "The ringer pins are not numbers.");
+        }
+        if ((b || w || d) && !(b && w && d)) {
+            cJSON_Delete(j);
+            return send_msg(req, "400 Bad Request", false, "The ringer needs all three pins (BCLK, LRC and DIN), or none.");
+        }
+        if (b && (!pins_is_assignable(b) || !pins_is_assignable(w) || !pins_is_assignable(d) || b == w || b == d ||
+                  w == d)) {
+            cJSON_Delete(j);
+            return send_msg(req, "400 Bad Request", false, "Those ringer pins cannot be used. Choose three different pins from the list.");
+        }
+        bclk = (uint8_t)b;
+        ws = (uint8_t)w;
+        dout = (uint8_t)d;
+    }
+    cJSON_Delete(j);
+    if (!touch) {
+        return send_msg(req, "400 Bad Request", false, "Nothing to save.");
+    }
+    if (hook && bclk && (hook == bclk || hook == ws || hook == dout)) {
+        return send_msg(req, "400 Bad Request", false, "The hook switch and the ringer need different pins.");
+    }
+    cfg_pins_t pins;
+    config_get_pins(&pins);
+    const int hw[4] = {hook, bclk, ws, dout};
+    const char *what[4] = {"hook switch", "ringer BCLK", "ringer LRC", "ringer DIN"};
+    for (int i = 0; i < 4; i++) {
+        if (!hw[i]) {
+            continue;
+        }
+        for (int s = 0; s < pins.count; s++) {
+            if (pins.button[s] == hw[i] || pins.lamp[s] == hw[i]) {
+                char errbuf[120];
+                snprintf(errbuf, sizeof(errbuf), "GPIO %d is already a button or a light, so it cannot be the %s.", hw[i],
+                         what[i]);
+                return send_msg(req, "400 Bad Request", false, errbuf);
+            }
+        }
+    }
+    if (config_set_hook_ringer(hook, nc, bclk, ws, dout) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not save. Try again.");
+    }
+    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u", hook, hook ? (nc ? "NC" : "NO") : "off", bclk, ws,
+             dout);
+    return send_msg(req, "200 OK", true, "Saved. The hook switch and ringer work on these pins now.");
 }
 
 /* A whole number in lo..hi, or -1. */
@@ -1429,7 +1585,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 18; /* 17 registered */
+    cfg.max_uri_handlers = 19; /* 18 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -1447,6 +1603,7 @@ void setup_server_start(void)
         {.uri = "/api/prompt/sample", .method = HTTP_POST, .handler = h_prompt_sample},
         {.uri = "/api/bedtime", .method = HTTP_POST, .handler = h_bedtime},
         {.uri = "/api/pins", .method = HTTP_POST, .handler = h_pins},
+        {.uri = "/api/hardware", .method = HTTP_POST, .handler = h_hardware},
         {.uri = "/api/secret", .method = HTTP_POST, .handler = h_secret},
         {.uri = "/api/secret/test", .method = HTTP_POST, .handler = h_secret_test},
         {.uri = "/api/call", .method = HTTP_POST, .handler = h_call},
@@ -1457,7 +1614,7 @@ void setup_server_start(void)
         {.uri = "/api/wifi/add", .method = HTTP_POST, .handler = h_wifi_add},
         {.uri = "/api/wifi/remove", .method = HTTP_POST, .handler = h_wifi_remove},
     };
-    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 18, "raise max_uri_handlers");
+    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 19, "raise max_uri_handlers");
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t e = httpd_register_uri_handler(srv, &uris[i]);
         if (e != ESP_OK) {

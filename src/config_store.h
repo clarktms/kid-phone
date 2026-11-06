@@ -50,6 +50,12 @@
  *                              2 = Spanish); missing = English (0 is erased, not written)
  *   emerg_taps                 u8, quick presses of one button that call past bedtime and the
  *                              schedule (APP_EMERGENCY_TAPS_LO..HI); missing = off (0 is erased)
+ *   hook_gpio                  u8, hook-switch GPIO (internal pull-up, other side to GND).
+ *                              Missing or 0 = no hook switch (a phone from before 0.8.0)
+ *   hook_nc                    u8, 1 = NC wiring (on-hook reads high). Missing = NO wiring
+ *                              (on-hook reads low, the usual COM-to-NO-to-GND)
+ *   ring_bclk, ring_ws,        u8, MAX98357A I2S ringer pins. All three missing or 0 = no
+ *   ring_dout                  ringer. A partial set is ignored.
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -182,6 +188,11 @@ typedef struct {
     cfg_secret_t secret;
     uint8_t lang;          /* prompt_lang_t, PROMPT_LANG_EN if missing or unknown */
     uint8_t emerg_taps;    /* emergency override presses, 0 = off */
+    uint8_t hook_gpio;     /* 0 = no hook switch */
+    bool hook_nc;          /* NC wiring: on-hook reads high */
+    uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
+    uint8_t ring_ws;
+    uint8_t ring_dout;
 } app_cfg_t;
 
 /* Init NVS flash, load the namespace, seed from secrets.h if present and
@@ -304,7 +315,14 @@ esp_err_t config_set_secret(const cfg_secret_t *s, bool keep_pass);
  * NULL). Cheap: no whole-contact copy. */
 uint8_t config_slot_secret(int idx, char *email, size_t len);
 
+/* Hook switch and I2S ringer. gpio 0 = not fitted. The caller has already
+ * checked the pins (assignable, not used by a button or a light, and the
+ * three ringer pins all set or all clear). */
+void config_get_hook(uint8_t *gpio, bool *nc);
+void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout);
+esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout);
+
 /* Erase the whole namespace (all WiFi networks, Twilio, Twilio key, contacts, call length, bedtime,
- * pins, secret messages).
+ * pins, hook switch, ringer, secret messages).
  * Caller reboots. */
 esp_err_t config_factory_reset(void);

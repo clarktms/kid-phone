@@ -21,6 +21,6 @@ idf_component_register(SRCS ${app_sources}
                                    "prompts/sleep_time_es.pcm" "prompts/secret_start_es.pcm" "prompts/secret_sent_es.pcm"
                                    "${CMAKE_SOURCE_DIR}/twilio/no_answer.wav" "${CMAKE_SOURCE_DIR}/twilio/no_answer_ca.wav"
                                    "${CMAKE_SOURCE_DIR}/twilio/no_answer_es.wav"
-                       REQUIRES usb esp_timer driver g711 resampler
+                       REQUIRES usb esp_timer driver esp_driver_i2s g711 resampler
                                 esp_wifi esp_netif esp_event nvs_flash lwip mbedtls
                                 esp_http_client esp_http_server json esp_driver_uart esp_app_format esp-tls)

@@ -9,9 +9,17 @@ Toddler phone. An ESP32-S3 is USB host to a LIXADA retro telephone handset
 client over WiFi to a Twilio SIP Domain in the parent's own Twilio account.
 Pick up the handset, press a button, and the phone calls
 that family member (G.711 mu-law, 8 kHz, RTP over UDP). Four buttons out of
-the box (up to 24, on pins picked from the setup page), one per person, each
+the box (up to 24, on pins picked from the setup page; a 10-button case
+preset is on the setup page), one per person, each
 with an optional light that shows whether that person can be called right
 now (optional availability schedule in their own time zone).
+
+The same button list is who may call the phone. It registers with Twilio,
+so a number on a button can ring it, and one kid phone can call another on
+the same Twilio account by that phone's name (`kidphone-` and six hex
+digits) with no PSTN hop. A hook switch (optional) answers and hangs up;
+an optional MAX98357A speaker rings while the handset is down. With no hook
+saved, buttons work as before and any button answers a ring.
 
 A button can also record a **secret message**: the child talks into the
 handset and the phone emails the recording (a WAV file) to that button's
@@ -39,6 +47,34 @@ out of the box, more can be added, see Buttons and lights below).
    one person is enough), paste the **Account SID** and **Auth Token** from
    the Twilio Console home page, press **Connect**. Setup takes about a minute.
 4. Press **Call ...**, or plug in the handset, pick it up, and press a button.
+   With a hook switch wired and saved, lift the handset first, then press.
+
+**Being called, and calling another kid phone** (since 0.8.0): the people
+on the buttons are also the only people who can ring this phone. Anyone
+else is rejected before the call is answered. The Status card shows **This
+phone** (a name like `kidphone-a1b2c3`) and whether incoming calls are
+signed in.
+
+- To call another kid phone, type its name in a button's number box
+  (copy it from that phone's **This phone** line). Do the same the other
+  way. Save. There is no extra Twilio number and no per-minute PSTN charge
+  for that call: it stays inside the SIP domain.
+- A second household uses the **same Twilio account**. Flash their phone,
+  join their WiFi, open `http://kidphone.local/`, paste the same Account
+  SID and Auth Token, and press **Connect**. That adds their phone next to
+  yours. Then put each phone's name on a button of the other, and press
+  **Run setup again** once on each phone (the Auth Token). **Save** alone
+  updates who that phone may call; only **Run setup again** (or the first
+  **Connect**) adds a new phone to the list Twilio rings.
+- A phone already set up before 0.8.0 shows "Run setup again" until that
+  one token run turns on registration and points the Twilio number at the
+  phones. Until then it still calls out as before.
+- Trial accounts can only receive calls from numbers you have verified in
+  the Twilio console.
+
+The hook switch and the loud ringer are on the setup page's **Hook switch
+and ringer** card (see Hardware). **Use the 10-button case wiring** sets
+buttons 0-9, their lights, the hook and the ringer in one step.
 
 Later changes: names, which button calls whom, available times and phone
 numbers are saved with **Save** and need no token. The Auth Token is used
@@ -213,14 +249,23 @@ WiFi networks, Twilio connection, people, times, call length, emergency calls, b
 above. Nothing in your Twilio account is deleted. The contact buttons cannot
 reset the phone: holding them does nothing.
 
-The earpiece is **silent while the phone is idle**, whatever its state:
-there is no hook switch yet, so a handset lying on the table would otherwise
+With **no hook switch** saved, the earpiece is **silent while the phone is
+idle**, whatever its state: a handset lying on the table would otherwise
 play a tone all day. The lights are the "on" indicator. The phone only makes
 a sound in answer to a press: the call itself, a spoken sentence explaining
 why it cannot call, and a short busy tone after a failed call or a refused
 press. Then it is silent again. (`APP_IDLE_DIAL_TONE 1` in
 `src/app_config.h` brings back the old idle tones: dial tone when ready, a
 slow beep with no WiFi, fast busy when not set up.)
+
+With a **hook switch** saved, the handset down is silence. Lifting it plays
+a dial tone when the phone can call (and the no-WiFi beep or the reorder
+tone when it cannot), whatever `APP_IDLE_DIAL_TONE` is. Putting it down
+ends a call and goes quiet. An incoming ring flashes the light of the
+button that matches the caller, and plays in the earpiece only while the
+handset is already up (or, with no hook and no speaker, in the earpiece).
+The optional speaker plays the same US ring (2 s on, 4 s off) while the
+handset is down.
 
 What the lights and the earpiece tell you:
 
@@ -234,7 +279,8 @@ What the lights and the earpiece tell you:
 | off for one person | green | silent | that slot is empty, or the person is outside their available hours |
 | all off | green | silent | bedtime (a press says "It's sleep time") |
 | | blue pulsing | silent | Twilio setup running |
-| that person's light blinks | white pulsing | ringback, then the call | in a call |
+| that person's light blinks | white pulsing | ringback, then the call | in a call, or calling them |
+| the caller's light blinks (or none, if they match no button) | white pulsing | speaker rings, or the earpiece if it is already off the hook | someone is calling this phone; lift the handset, or press a button if there is no hook |
 | | | spoken sentence, then busy (480 + 620 Hz, 500 ms on/off) for 5 s | the last call failed |
 | | | spoken sentence, then busy for 2.5 s | bedtime, the button pressed has nobody set up, or the person is outside their available hours |
 | | | four rising notes, twice, then ringback | emergency calls: the button was pressed enough times in a row, the phone is calling past bedtime or their hours |
@@ -340,12 +386,45 @@ secret. A secret button's light is on when a press would record a secret.
   spare. The page only offers pins that are still free, and the phone
   refuses a duplicate or a pin outside the list. A button can only be
   removed (the last one in the list) once its person's number is cleared and
-  saved, so Twilio's list never holds a number no button can call.
+  saved, so Twilio's list never holds a number no button can call. Pins
+  saved for the hook switch or the ringer are not offered as buttons.
 
   Buttons need no resistor (internal pull-up, 30 ms software debounce).
   Lights are active high: GPIO to a 330 ohm resistor to the LED's long leg
   (anode), short leg to GND. For a solderless build use LED modules with a
   built-in resistor (signal to the GPIO, minus to GND).
+
+  **10-button case** (opt-in, **Use the 10-button case wiring** on the setup
+  page; a factory reset stays on the four-button wiring above). It uses
+  every assignable GPIO once:
+
+  | | GPIOs, in button order 0..9 |
+  |---|---|
+  | Buttons | 4, 5, 6, 7, 15, 16, 17, 18, 8, 9 |
+  | Lights | 10, 11, 12, 13, 14, 38, 39, 40, 41, 42 |
+  | Hook | 21 |
+  | Ringer BCLK, LRC, DIN | 1, 2, 47 |
+
+  On a DevKitC-1 held with the USB jacks down, the button and light pins
+  4-18 sit on the left header and 1, 2, 38-42, 47 and 21 sit on the right.
+
+- **Hook switch** (optional): a lever-arm microswitch (Omron SS-5GL or
+  similar, COM / NO / NC) pressed by the resting handset. COM and the
+  chosen contact go between a GPIO and GND. No resistor: internal pull-up,
+  the same 30 ms debounce as the buttons. **NO** (the default on the page):
+  the resting handset closes COM-NO, so the pin reads low on-hook. **NC**:
+  tick "the resting handset opens the switch"; the pin reads high on-hook.
+  GPIO 0, or nothing saved, means no hook, and buttons keep the old
+  behaviour. Lifting answers a ring (including a handset that was already
+  up). Hanging up ends any call the child started, and declines a ring.
+  The setup page's own **Call** button still places a test call with the
+  handset down.
+- **Ringer** (optional): MAX98357A I2S amp and an 8 ohm speaker. BCLK, LRC
+  (word select) and DIN to three free GPIOs; SD left open (the chip enables
+  itself); GAIN left open (9 dB); VIN to 5 V; GND to GND. The speaker rings
+  only while an inbound call is ringing (440 Hz + 480 Hz, US 2 s on / 4 s
+  off). All three pins or none. With no ringer, a ring is the blinking
+  light and, if the handset is up or there is no hook, the earpiece.
 - **BOOT button** (on the board, GPIO 0, active low, on-board pull-up): the
   parent-only button for test modes and factory reset (see Buttons). GPIO 0
   is a strapping pin, so the firmware only reads it after boot and never
@@ -428,6 +507,8 @@ All runtime config lives in NVS, namespace `kidphone` (`src/config_store.c`):
 | `sec_max_s`, `sec_cap_hr`, `sec_bed` | u16, u8, u8 | same; longest secret 10..120 s (missing = 60), secrets per hour 1..20 (missing = 5), 1 = allowed at bedtime (missing = no; erased when off) |
 | `lang` | u8 | `POST /api/settings`; language of the spoken prompts (`prompt_lang_t`): 1 = Catalan, 2 = Spanish. Missing (also every phone before 0.7.0) = English; erased when set back to English |
 | `emerg_taps` | u8 | `POST /api/settings`; emergency override, quick presses of one button that call past bedtime and the schedule, 5..50. Missing (also every phone before 0.7.3) or out of range = off; erased when turned off |
+| `hook_gpio`, `hook_nc` | u8 | `POST /api/hardware`; hook-switch GPIO (internal pull-up, other side to GND). Missing or 0 = no hook. `hook_nc` 1 = COM/NC (on-hook reads high); missing = COM/NO (on-hook reads low). Erased when the hook is turned off |
+| `ring_bclk`, `ring_ws`, `ring_dout` | u8 | same; MAX98357A I2S pins. All three set, or all erased (no ringer). GPIO 0 is never a real pin (it is BOOT) |
 
 Schedule blob (`sched_blob_t` in `config_store.c`, packed, little endian):
 `version` u8 (1), `enabled` u8, `nwin` u8, `tz` char[48] (POSIX TZ rule),
@@ -565,7 +646,8 @@ phone only has the station interface, so it is only reachable on the home LAN.
 | `POST /api/secret` | `{smtp_host, smtp_port, smtp_security, smtp_user, smtp_pass, from_name, kid_name, max_seconds, hourly_cap, bedtime_ok}`: secret message email account and limits. `smtp_pass` missing or empty keeps the saved one (spaces are removed, as app passwords are shown in groups), `clear_password: true` erases it. 400 on a bad host, port, login (must be an email address) or out-of-range limit. Device only, no token |
 | `POST /api/secret/test` | `{}`: a text-only test email to the login's own address with the saved settings; 202, the outcome in `/api/status` `secret.test` (409 if not set up, no WiFi, or an email is already being sent) |
 | `POST /api/bedtime` | `{enabled, start, end, tz, tz_name}`: times as "HH:MM" or minutes of the day (home time), `tz` a POSIX TZ rule. 400 if a time is missing or out of range, if on with equal times, or if `tz` does not parse (required when on). Device only, no token |
-| `POST /api/pins` | `{buttons:[{button, lamp} x 1..24]}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. 400 if a pin is not in the assignable list or used twice; 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
+| `POST /api/pins` | `{buttons:[{button, lamp} x 1..24]}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. 400 if a pin is not in the assignable list, used twice, or already the hook or the ringer; 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
+| `POST /api/hardware` | `{preset:"case10"}` applies the 10-button case (buttons, lights, hook GPIO 21 NO, ringer 1/2/47). Or `{hook:{gpio, nc}, ringer:{bclk, ws, dout}}` with `0` meaning off (the ringer is all three or none). 400 on a pin clash or a pin outside the assignable list; 409 if the preset would drop a button that still has a number or a secret. `GET /api/status` has `hardware` {`hook`, `ringer`, `preset10`} and `twilio.registered` (`off`, `trying`, `ok`, `failed`) |
 | `POST /api/call` | `{contact: i}` test call, same rules as button i (409 if outside their hours, or while a secret is being recorded) except bedtime, which does not apply to it (the parent testing) |
 | `POST /api/hangup` | hang up |
 | `GET /api/wifi` | `{connected, state` ("connected", "connecting", "scanning", "waiting", "no networks")`, ssid, rssi, ip, max, uptime_s, saved: [{ssid, secured, connected, in_last_scan, last_rssi, last_seen_ago_s, last_result, last_text, last_reason, last_try_ago_s}], attempts: [{ssid, rssi, result, text, reason, at_s, ago_s, improv}]}`. `attempts` = the last 8, newest first (RAM only, since boot). `result`/`last_result` is one of `connected`, `wrong_password`, `not_found`, `timeout`, `no_ip`, `dropped`, `other`; `text` is the plain-English version shown on the page; `reason` is the driver's disconnect reason (0 = none). History fields are left out when unknown: `in_last_scan` before the first scan, `last_rssi`/`last_seen_ago_s` if no scan saw it, `last_*` result fields if it was never tried, `rssi` if the scan before that attempt did not see it, `improv` unless true. The same object is `wifi` in `/api/status`. Never a password |
@@ -614,8 +696,9 @@ that stops later cannot leave the phone out of step with Twilio.
    `handset1` (older firmware) are deleted from that list; other
    `kidphone-*` credentials are other phones on the same account and kept.
 4. SIP domain with friendly name `kid-phone`, else
-   `kidphone-<6 hex>.sip.twilio.com`; credential list mapped under
-   `Auth/Calls/CredentialListMappings` (no registration). If another list
+   `kidphone-<6 hex>.sip.twilio.com` (`SipRegistration` on for a domain this
+   run creates); credential list mapped under
+   `Auth/Calls/CredentialListMappings`. If another list
    mapped on the domain (either mapping API) holds the same username, the
    progress log shows a warning: Twilio may then check the wrong password and
    answer 403 after a correct-looking login (what happened on 2026-10-10).
@@ -630,18 +713,31 @@ that stops later cannot leave the phone out of step with Twilio.
    uploaded one at a time (each about 17 KB, one buffer of the clip plus
    1 KB); one build with the function version, all three asset versions and
    `APP_PROV_FN_DEPS`; poll until completed (2 min
-   timeout); set `CALLER_ID` and `ALLOWED`; deploy; save
+   timeout); set `CALLER_ID`, this phone's `A_<6 hex>` allowlist (its own
+   contacts, replaced outright), the merged `ALLOWED` list (the shared
+   union, with numbers this phone used to publish and no longer does taken
+   out), `PHONES` (every `kidphone-*` credential, at most 10) and
+   `SIP_DOMAIN`; deploy; save
    `APP_TW_PROGRAM_VERSION` (NVS `tw_prog`). A phone whose saved value is
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
-   `twilio/voice.js` or an asset changes (3 since 0.7.0: the language
-   assets). A rerun uploads a new function and asset versions (the old ones
+   `twilio/voice.js` or an asset changes (4 since 0.8.0: registration,
+   inbound PSTN, phone-to-phone). A merged `ALLOWED` that does not fit
+   Twilio's 450 character limit is replaced by this phone's list and the
+   log says the other phone should press **Run setup again**. A rerun uploads a new function and asset versions (the old ones
    stay unused, like before). All three clips are always installed, so a
    language change on the phone needs no Twilio run.
 6. SIP domain `VoiceUrl = https://<env domain>/voice` (POST).
-7. Save account SID, SIP domain/user/password, caller ID, contacts with
+7. `SipRegistration=true` on that domain, and the same credential list
+   mapped under `Auth/Registrations/CredentialListMappings` (skipped if the
+   list SID is already in the mapping).
+8. Every voice-capable incoming number on the account gets
+   `VoiceUrl = https://<env domain>/voice` (POST). This account is for the
+   phones: a number used for something else on the same account is pointed
+   here too. A number that already has that URL is left as it is.
+9. Save account SID, SIP domain/user/password, caller ID, contacts with
    schedules, `provisioned=1`.
-8. Numbers key: `DELETE iam.twilio.com/v1/Keys/{old sid}` if one is stored
+10. Numbers key: `DELETE iam.twilio.com/v1/Keys/{old sid}` if one is stored
    (failure ignored), then `POST iam.twilio.com/v1/Keys` (`KeyType=restricted`,
    the policy above); save key sid, secret, service and environment SIDs. A
    failure is a "Warning:" step, not a failed setup, and leaves no key, so
@@ -649,7 +745,9 @@ that stops later cannot leave the phone out of step with Twilio.
 
 Numbers-only update with the token (numbers changed on a phone already set
 up with its own login, no usable key): 1, find the `kid-phone` service and
-`prod` environment, copy the live build (below), set `ALLOWED`, deploy the
+`prod` environment, copy the live build (below), set this phone's `A_<hex>`
+and the merged `ALLOWED` (not `PHONES`: listing credentials needs the
+token), deploy the
 copy, save the contacts, then replace the numbers key (phones set up by older
 firmware get one here, and a key from before 0.7.2 gets the current policy). If anything is
 missing it falls back to the full run. **Run setup again** on the page
@@ -657,7 +755,7 @@ always does the full run (fresh password, fresh key).
 
 Numbers-only update with the key (the usual case, started by **Save**): no
 account check (the key cannot read the account), `GET` the stored
-environment for its `build_sid`, copy the live build, set `ALLOWED`, deploy,
+environment for its `build_sid`, copy the live build, set `A_<hex>` and the merged `ALLOWED`, deploy,
 save the contacts. On 401 / 403 / 404 (key deleted, service or environment
 gone, a key from before 0.7.2 that may not build) the run fails
 with `needs_token`, the stored secret is dropped, and the page asks for the
@@ -822,13 +920,17 @@ message plus a hint.
 
 | State | Action | Result |
 |---|---|---|
-| idle | short press button i | call contact i (needs WiFi and Twilio setup) |
+| on hook (a hook switch is saved) | any contact button | ignored, including emergency presses and secrets |
+| off hook, or no hook saved | short press button i | call contact i (needs WiFi and Twilio setup). With a hook, lift first |
+| ringing (someone calling this phone), no hook | press any button | answer. It does not hang up |
+| ringing, hook saved | lift the handset | answer. Putting it down declines the ring |
+| in a call, hook saved | hang up (the on-hook edge) | end the call |
 | idle | short press, bedtime, slot empty or contact outside their hours | spoken prompt, then busy tone for 2.5 s, no call |
 | idle | short press while a prompt plays, or within 3 s (`APP_PRESS_COOLDOWN_MS`) after a call ended or failed | ignored (button mashing) |
 | idle | more presses of a button within 1.5 s of each other after it said why it cannot call | ignored, no prompt again (counted for emergency calls) |
 | idle | emergency calls on: the same button pressed the set number of times, each within 1.5 s of the last, person asleep or outside their hours | four rising notes twice, then the call (any prompt or busy tone stops) |
 | calling / ringing / in call, emergency calls on | more presses within 1.5 s of each other, right after the button started this call | ignored (pause, then press, to hang up) |
-| calling / ringing / in call | press any button | hang up (CANCEL before answer, BYE after); the 3 s cooldown then starts |
+| calling / outbound ringing / in call | press any button | hang up (CANCEL before answer, BYE after); the 3 s cooldown then starts |
 | in call | call reaches the call length limit (setup page, default 30 min) | BYE, then "Time's up!", then silence |
 | idle | "long press" button: press and release within 1.5 s (`APP_SECRET_HOLD_MS`) | call, on the release |
 | idle | "long press" button: hold 1.5 s | start a secret for that contact (the release then does nothing) |
@@ -988,20 +1090,38 @@ idle --press--> CALLING   DNS lookup of SIP_DOMAIN, INVITE (no auth)
                           <- 100 Trying
                 RINGING   <- 180 Ringing or 183 Session Progress (SDP: start RTP, play ringback)
                 IN_CALL   <- 200 OK (SDP) -> ACK, two-way audio
---press-->      ENDING    -> BYE (or CANCEL before the answer) <- 200 OK
+--press/hook--> ENDING    -> BYE (or CANCEL before the answer) <- 200 OK
                 IDLE      silent again
+
+idle <--REGISTER--        every 10 min (refresh at half of Expires, 600 s),
+                          digest like a call. Contact uses the public
+                          address learned from the last response. A CRLF
+                          keepalive every 20 s keeps the binding. Outbound
+                          calls still work if registration fails.
+
+idle <--INVITE-- INCOMING someone Twilio let through. 100, then 180 (no SDP).
+                          lift / button -> 200 with SDP, then ACK
+                          hang up or 90 s -> 480; their CANCEL -> 200 + 487
 ```
+
+A button number is either E.164 or `kidphone-` plus 6 hex digits (another
+phone on this account). The phone refuses to call its own name. An inbound
+INVITE is accepted only when the caller matches a contact: `X-Kidphone-From`
+first (phone-to-phone and PSTN inbound, so the flashing button is the real
+caller and not the shared Twilio number), then `P-Asserted-Identity`, then
+`From`. No match is 403, with no ring and no prompt.
 
 Also handled: remote BYE (200 OK, back to idle), OPTIONS (200 OK), in-dialog
 re-INVITE (200 OK with our SDP), 4xx/5xx/6xx finals (ACK, log, back to idle),
 INVITE retransmission per Timer A (500 ms doubling, gives up after 32 s),
 BYE/CANCEL retransmission (capped at 4 s, 32 s total), CANCEL deferred until
 the first provisional response, a 200 that crosses our CANCEL (ACK then BYE),
-digest auth with qop=auth or without qop, a 90 s no-answer timeout.
+digest auth with qop=auth or without qop, a 90 s no-answer timeout (outbound
+and inbound).
 
 ### NAT
 
-The phone sits behind a home NAT and does not REGISTER. The first INVITE
+Outbound calls do not depend on registration. The first INVITE of a call
 carries the LAN address. Twilio's 407 echoes the top Via with `received=`
 (public IP) and `rport=` (public port of the SIP socket); the retried INVITE
 uses that public IP:port in Contact and the public IP in the SDP `c=` line.
@@ -1012,21 +1132,48 @@ RTP. If media arrives from a different address than the SDP said, the phone
 switches its sending to that address. During a call a CRLF keepalive goes to
 the SIP server every 20 s so the remote BYE still gets through the NAT.
 
+Registration uses the same socket. The public address learned from a
+response is kept for the next REGISTER Contact and for the SDP of an
+inbound answer (an outbound call still starts from the LAN address, as
+above). While registered and idle, a CRLF keepalive goes out every 20 s so
+an incoming INVITE can get through the home NAT. That path, and two-way
+audio on an inbound call, still needs a real handset to confirm (see Known
+issues).
+
 ### Twilio side
 
 - Account with an approved Primary Customer Profile (Trust Hub KYC), which is
   required before Twilio will sell a phone number. One US number as caller ID
   (about $1.15/month). Vietnam (or wherever the family is) must be enabled in
   Voice geographic permissions.
-- A SIP Domain (`SIP_DOMAIN`) with a credential list containing
-  `SIP_USER` / `SIP_PASSWORD`, used for **voice call authentication**
-  (no registration needed).
-- The domain's voice URL points at a Twilio Function, source in
-  `twilio/voice.js`. It dials the E.164 user part of the SIP To URI, but only
-  if it is in the `ALLOWED` environment variable (comma separated), so leaked
-  SIP credentials cannot run up toll calls (otherwise it says "Sorry, this
-  phone can't call that number." and hangs up). `CALLER_ID` is the Twilio
-  number. The `<Dial>` (30 s timeout) has the Function itself as its
+- A SIP Domain (`SIP_DOMAIN`) with a credential list containing one
+  `kidphone-<6 hex>` user per phone, used for **voice call authentication
+  and for SIP registration** (registration itself is free). Both households
+  share this one account: Twilio will not dial a SIP domain on a different
+  account (error 32214).
+- The domain's voice URL, and each voice number's voice URL, point at one
+  Twilio Function, source in `twilio/voice.js`. Three kinds of call land
+  there:
+  - The phone INVITEs `sip:+E164@<domain>`. The Function dials that number
+    only if it is on **this phone's** list (`A_<6 hex>` if that variable
+    exists, even when empty; otherwise the shared `ALLOWED` union).
+    Otherwise it says "Sorry, this phone can't call that number." and hangs
+    up. No `answerOnBridge` (see below).
+  - The phone INVITEs `sip:kidphone-XXXXXX@<domain>`. Same allow check, then
+    `<Dial><Sip>` that user with `X-Kidphone-From` set to the caller. No
+    PSTN leg, and no `answerOnBridge`, so the calling phone's NAT path stays
+    the one that already works.
+  - Someone calls the Twilio number (`To` is not a `sip:` URI). If their
+    number is on a phone's list, `<Dial answerOnBridge="true">` rings those
+    phones in `PHONES` (at most 10) with `X-Kidphone-From` set to the caller.
+    The PSTN leg is not answered, and should not be billed, until a phone
+    sends 200 OK. Anyone else gets `<Reject>` and the phone never rings.
+    `answerOnBridge` is only used here, where the phone is the callee. It is
+    not used on a call the phone itself started: with it, Twilio sent early
+    media and then a 200 OK, and behind a home NAT all audio stopped at the
+    answer (2026-10-10).
+  `CALLER_ID` is the Twilio number on calls the phone places. The `<Dial>`
+  (30 s timeout) on those calls has the Function itself as its
   `action`, so Twilio asks it again when the dial ends, with
   `DialCallStatus`, while the phone's leg is still up:
   - `no-answer` or `busy` (declined): `<Play>` the public asset
@@ -1041,10 +1188,10 @@ the SIP server every 20 s so the remote BYE still gets through the NAT.
     once. The phone sees a call cut off within 5 s and says "The phone can't
     make calls right now. Ask a grown-up to check the phone."
   - `completed`: `<Hangup>`.
-- **Do not use `answerOnBridge`.** With it, Twilio sends early media (183)
-  and then a 200 OK, and behind a home NAT all audio stopped at the answer.
-  Without it the media stream only starts at the 200 OK and works in both
-  directions. The phone plays its own ringback meanwhile.
+- Outbound and phone-to-phone dials do not set `answerOnBridge`. The phone
+  plays its own ringback until media starts at the 200 OK. The PSTN-inbound
+  dial does set it, as described above. Confirm on hardware that the
+  answered inbound call still has audio both ways.
 - `TEST_MODE=echo` makes the function answer the phone itself: it speaks,
   records 8 s, and plays the recording back. That tests both audio directions
   with no second phone. Set it back to `off` afterwards (environment variable
@@ -1063,6 +1210,23 @@ the SIP server every 20 s so the remote BYE still gets through the NAT.
   English. A call program older than 0.7.0 ignores the header (English).
 - All of the above except buying the number, KYC and geo permissions is now
   done by the phone itself (see Twilio provisioning).
+
+### What it costs
+
+Prices below are Twilio's published US voice rates as of the August and
+October 2026 pricing pages. Other countries differ; use the pricing page
+for the number you bought. Nothing here adds a second vendor.
+
+| | About |
+|---|---|
+| The Twilio number | about $1.15 a month, same as before |
+| SIP registration | $0 |
+| A call the phone places to a real phone number | the PSTN rate (US local about $0.0140/min) plus the SIP interface ($0.004/min) |
+| Someone calling the Twilio number, once a child answers | inbound PSTN (US local about $0.0085/min) plus one SIP leg ($0.004/min), about $0.0125/min. Rejected callers are not answered |
+| One kid phone calling another | two SIP legs, about $0.008/min, no PSTN |
+
+A trial account still only completes calls to and from numbers verified in
+the console.
 
 ## Reading the log
 
@@ -1218,12 +1382,23 @@ after the SIP leg is answered, which is why they show up as a short call.
   not create builds; that run stores a key with the new policy.
 - Bring-up logging is off by default: `APP_SIP_LOG_FULL 0`, and the USB host
   debug tags plus the HPRT port probe are behind `APP_USB_DEBUG` (default 0).
+- **Incoming calls, the hook and the ringer need a real phone (0.8.0).**
+  The firmware registers, filters callers and builds the TwiML, but these
+  have not been heard on hardware yet: a REGISTER that Twilio accepts
+  through a home NAT, an inbound INVITE that arrives, two-way audio after
+  `answerOnBridge`, `X-Kidphone-From` lighting the right button (if Twilio
+  strips that header the phone falls through to `From` and may decline the
+  call), phone-to-phone audio both ways, NO and NC hook wiring, answering
+  with a button when no hook is saved, and the I2S ring cadence. Outbound
+  PSTN is the path that already worked and was left alone.
 
 ## Layout
 
 ```
-src/main.c            app entry, button task (contact buttons: call / hang up / secret long press or dedicated / press runs and the emergency override; applies pin changes live; BOOT: test modes / factory reset), factory reset, effective audio mode
-src/pins.c/.h         button and light pins: assignable list, defaults, validation, GPIO setup
+src/main.c            app entry, button task (contact buttons: call / hang up / answer / secret long press or dedicated / press runs and the emergency override; hook switch; applies pin changes live; BOOT: test modes / factory reset), factory reset, effective audio mode
+src/pins.c/.h         button and light pins: assignable list, defaults, 10-button preset, validation, GPIO setup
+src/call_allow.c/.h   contact targets (E.164 or kidphone-name), inbound caller match, allowlist merge (host-testable)
+src/ringer.c/.h       optional MAX98357A I2S ringer (inbound ring only)
 src/contact_leds.c/.h one light per contact (available / off / blinking while called or recording a secret)
 src/secret.c/.h       secret messages: recording steps, mic to PSRAM at 16 kHz, the one queued secret, send task with retries
 src/smtp.c/.h         SMTP client (465 TLS or 587 STARTTLS, mbedtls + certificate bundle, AUTH PLAIN / LOGIN)
@@ -1238,7 +1413,7 @@ src/setup_page.html   the setup page (embedded in flash)
 src/twilio_provision.c/.h Twilio self-provisioning task
 src/status_led.c/.h   onboard WS2812 status light
 src/wifi.c/.h         WiFi manager: up to 5 saved networks, strongest visible first, backoff, scan, Improv try
-src/sip.c/.h          minimal SIP UA over UDP: INVITE + digest auth, CANCEL, BYE, NAT handling, call state
+src/sip.c/.h          minimal SIP UA over UDP: REGISTER, inbound INVITE, outbound INVITE + digest auth, CANCEL, BYE, NAT handling, call state
 src/rtp.c/.h          PCMU RTP sender/receiver tasks, jitter buffer, stream buffer to the audio task
 src/usb_audio.c/.h    USB host + UAC driver: hot-plug, descriptor log, format choice, volume/mute
 src/audio_engine.c/.h audio task (core 1): mic jitter ring, modes A-D and CALL, prompt playback, emergency tone, stats
@@ -1246,7 +1421,7 @@ src/prompts.c/.h      spoken prompt tables (one per language), language setting 
 src/prompts/*.pcm     the spoken prompts, 16 kHz mono s16le, made by scripts/gen_prompts.py (<name>.pcm English, <name>_ca.pcm, <name>_es.pcm)
 src/app_config.h      all tunables (assignable and default button and LED GPIOs, block size, volumes, buffers, SIP/RTP ports and timers)
 src/secrets.h         optional developer override (gitignored; template secrets.h.example)
-twilio/voice.js       Twilio Function behind the SIP Domain voice URL (allowlist, echo test, no-answer sentence in the INVITE's language); embedded and uploaded by provisioning
+twilio/voice.js       Twilio Function behind the SIP domain and the phone number (per-phone allowlist, phone-to-phone, inbound PSTN with answerOnBridge, echo test, no-answer sentence in the INVITE's language); embedded and uploaded by provisioning
 twilio/no_answer*.wav "They didn't answer the phone." for Twilio's <Play> in English, Catalan (_ca) and Spanish (_es) (8 kHz mu-law, about 17 KB each, made by scripts/gen_prompts.py); embedded and uploaded as public assets
 scripts/gen_prompts.py regenerates src/prompts/*.pcm (and twilio/no_answer.wav) with Piper TTS (offline, developer only); pass clip names to regenerate only those
 web/                  browser flasher page + ESP Web Tools manifest (scripts/build_web_bin.sh builds the image)

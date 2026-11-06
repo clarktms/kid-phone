@@ -42,6 +42,21 @@
 #define APP_DEFAULT_BUTTONS     4
 #define APP_BUTTON_GPIOS        {4, 5, 6, 7}
 #define APP_CONTACT_LED_GPIOS   {15, 16, 17, 18}
+/* Optional 10-button case (Clark's printed case: buttons 0-9, each with a
+ * light). Not the factory default — the setup page applies it. The DevKitC-1
+ * left header (USB ports down) breaks out, top to bottom, 4 5 6 7 15 16 17
+ * 18 8 9 10 11 12 13 14. The right header breaks out 1 2 42 41 40 39 38 47
+ * 21. Buttons take the first ten left-header pins, lights the rest of the
+ * left header plus five on the right, and the four pins that remain are the
+ * hook switch and the MAX98357A ringer (BCLK, LRC, DIN). That is all 24
+ * assignable pins, each used once; test/host_test.c checks it. */
+#define APP_PRESET_10_BUTTONS   10
+#define APP_PRESET_10_BUTTON_GPIOS {4, 5, 6, 7, 15, 16, 17, 18, 8, 9}
+#define APP_PRESET_10_LED_GPIOS    {10, 11, 12, 13, 14, 38, 39, 40, 41, 42}
+#define APP_PRESET_10_HOOK_GPIO    21
+#define APP_PRESET_10_I2S_BCLK     1
+#define APP_PRESET_10_I2S_WS       2
+#define APP_PRESET_10_I2S_DOUT     47
 #define APP_BUTTON_DEBOUNCE_MS  30
 #define APP_BUTTON_POLL_MS      5
 /* Contact buttons with secret messages off (the default) only call and hang
@@ -110,15 +125,16 @@
 /* Mic volume, only applied if the device exposes a mic volume control. */
 #define APP_MIC_VOLUME_PCT      80
 
-/* Idle earpiece sound. 0 (default): the earpiece is silent whenever the phone
- * is idle, in every state (ready, no WiFi, not set up), because there is no
- * hook switch yet and a handset on the table would play a tone all day. Sound
- * only follows a press: the spoken prompt, the short busy tone after a failed
- * call or refused press, ringback and the call itself, then silence again.
- * The contact lights show whether the phone can call. 1: the old idle status
- * tones (dial tone when ready, slow beep with no WiFi, reorder when not set
- * up); meant to come back as "dial tone only off-hook" once a hook switch
- * exists. */
+/* Idle earpiece sound when no hook switch is configured. 0 (default): the
+ * earpiece is silent whenever the phone is idle, in every state (ready, no
+ * WiFi, not set up), so a handset on the table does not play a tone all day.
+ * Sound only follows a press: the spoken prompt, the short busy tone after a
+ * failed call or refused press, ringback and the call itself, then silence
+ * again. The contact lights show whether the phone can call. 1: the old idle
+ * status tones (dial tone when ready, slow beep with no WiFi, reorder when
+ * not set up).
+ * With a hook switch saved, this flag is not used for the off-hook idle
+ * sound: off-hook and ready plays the dial tone, on-hook is silence. */
 #define APP_IDLE_DIAL_TONE      0
 
 /* Tone start, stop and cadence edges ramp over this long (no clicks). */
@@ -191,7 +207,15 @@
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
 #define APP_SIP_LOCAL_PORT      5060
 #define APP_SIP_SERVER_PORT     5060
-#define APP_SIP_USER_AGENT      "kid_phone/0.7"
+#define APP_SIP_USER_AGENT      "kid_phone/0.8"
+/* How long a REGISTER binding asks to live. Twilio allows 60..3600 s and
+ * may answer with a shorter Expires; the phone refreshes at half of whatever
+ * came back. A CRLF keepalive (APP_SIP_KEEPALIVE_MS) keeps the home NAT
+ * mapping open between refreshes so an inbound INVITE can arrive. */
+#define APP_SIP_REG_EXPIRES_S   600
+/* Inbound ring gives up locally after this long if the caller never cancels
+ * (Twilio's own <Dial> timeout is shorter). */
+#define APP_SIP_IN_RING_MS      90000
 
 /* RFC 3261 timers. T1 = first retransmit interval, doubling each time;
  * non-INVITE retransmits cap at T2; transactions give up after 64*T1. */
@@ -308,8 +332,23 @@
  * build that is live and do not change it.
  *   2  (2026-10-18): Dial action, spoken "They didn't answer the phone."
  *   3  (2026-11-02, 0.7.0): no-answer clip and say() lines in the phone's
- *      language (X-Kidphone-Lang header, no-answer-ca / no-answer-es assets) */
-#define APP_TW_PROGRAM_VERSION  3
+ *      language (X-Kidphone-Lang header, no-answer-ca / no-answer-es assets)
+ *   4  (2026-11-06, 0.8.0): SIP registration, inbound PSTN to the phones that
+ *      list the caller, phone-to-phone by SIP user (no PSTN hop) */
+#define APP_TW_PROGRAM_VERSION  4
+/* Header on a Twilio <Dial><Sip> that names the real caller (another kid
+ * phone, or the PSTN number). The From Twilio shows the callee is often the
+ * shared caller-id number, which would light the wrong button. Must match
+ * FROM_HEADER in twilio/voice.js. */
+#define APP_SIP_FROM_HEADER     "X-Kidphone-From"
+/* Per-phone allowlist variable: "A_" plus the 6 hex digits of the SIP user
+ * (A_a1b2c3). The shared ALLOWED variable is the union, for a phone that has
+ * not published its own list yet. Must match voice.js. */
+#define APP_TW_ALLOW_PREFIX     "A_"
+#define APP_TW_PHONES_VAR       "PHONES"
+#define APP_TW_SIP_DOMAIN_VAR   "SIP_DOMAIN"
+/* Twilio <Dial> rings at most this many SIP endpoints at once. */
+#define APP_TW_MAX_PHONES       10
 
 /* ---------------------------------------------------------------------------
  * Secret messages: a recording from the handset mic, emailed by the phone

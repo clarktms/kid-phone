@@ -136,7 +136,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
-    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below to update it. The phone can then be called, call other kid phones, and tell your child when nobody answers, in the phone's language.</div>
+    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below to update it. Update every kid phone to this version first: a phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</div>
     <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons. Put that phone's name on a button here. Then press <b>Run setup again</b> on both, once, with the Auth Token.</p>
   </section>
 
@@ -307,6 +307,11 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label for="token">Auth Token</label>
     <input id="token" type="password" spellcheck="false" autocapitalize="off">
     <p class="hint">Used once, then forgotten: the phone never stores it. Instead the phone keeps a limited Twilio key that can only update the list of numbers it may call, so changing names, times or phone numbers later does not need the token.</p>
+    <label class="check"><input type="checkbox" id="tw-dedicated"> This Twilio account is only for these phones</label>
+    <p class="hint">Leave this off if the account also runs other voice apps. Setup then only takes numbers whose voice address is empty, Twilio's demo, or already this phone. Tick it to point every voice number here and clear a voice app on those numbers. Text messaging is left alone. This applies when you press Connect or Run setup.</p>
+    <label class="check"><input type="checkbox" id="tw-stir" checked> Allow calls that have no caller-ID attestation</label>
+    <p class="hint">Landlines often have no STIR/SHAKEN A or B mark. Leave this on so those calls can still ring. Calls Twilio marks as failed are always refused. Untick it to allow only Passed A and Passed B. This applies when you press Connect or Run setup.</p>
+    <p class="hint">Update every kid phone to this version before you press Connect or Run setup. A phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</p>
     <button type="button" id="b-connect">Connect</button>
     <button type="button" class="secondary hidden" id="b-tw-cancel">Cancel</button>
   </section>
@@ -493,6 +498,7 @@ let pendingContacts = null; /* contacts waiting for the Auth Token ("numbers" mo
  * form is never reloaded over the edits. */
 let pendingRun = null;
 let mmDirty = false; /* call length edited, not saved yet */
+let policyShown = false;
 let langDirty = false; /* voice language picked, not saved yet */
 let emDirty = false; /* emergency presses edited, not saved yet */
 let bedDirty = false, bedSig = null; /* bedtime edited, not saved yet / what the form was loaded from */
@@ -861,6 +867,11 @@ function render() {
     "Needs your Auth Token each time (press Run setup again once to fix)", t.numbers_key ? "good" : "bad");
   show("old-login", t.provisioned && !t.login_current);
   show("old-program", t.provisioned && t.login_current && t.program_current === false);
+  if (!policyShown && $("tw-dedicated")) {
+    $("tw-dedicated").checked = !!t.dedicated;
+    $("tw-stir").checked = t.stir_allow_c !== false;
+    policyShown = true;
+  }
   $("fw").textContent = "Firmware " + st.firmware;
   const set = st.settings || {};
   const mm = $("maxmin");
@@ -1233,7 +1244,8 @@ $("b-connect").addEventListener("click", async () => {
     if (f.error) { alert(f.error); return; }
     contacts = f.contacts;
   }
-  const body = {account_sid: $("sid").value.trim(), auth_token: $("token").value.trim(), contacts, full: mode !== "numbers"};
+  const body = {account_sid: $("sid").value.trim(), auth_token: $("token").value.trim(), contacts, full: mode !== "numbers",
+    dedicated: $("tw-dedicated").checked, stir_allow_c: $("tw-stir").checked};
   $("b-connect").disabled = true;
   const before = savedContacts();
   let r;

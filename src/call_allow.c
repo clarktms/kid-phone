@@ -86,6 +86,60 @@ static bool parse_pstn(const char *p, char *out, size_t out_len)
     return true;
 }
 
+bool call_sip_uri_user(const char *header, char *out, size_t out_len)
+{
+    if (out_len) {
+        out[0] = '\0';
+    }
+    if (!header || out_len == 0) {
+        return false;
+    }
+    const char *p = skip_space(header);
+    const char *uri = NULL;
+    const char *lt = strchr(p, '<');
+    if (lt) {
+        /* Angle brackets win, and a sip: inside the display name is ignored.
+         * A bracket that is not a SIP URI is not a user. */
+        const char *u = lt + 1;
+        while (*u == ' ' || *u == '\t') {
+            u++;
+        }
+        if (strncasecmp(u, "sips:", 5) == 0) {
+            uri = u + 5;
+        } else if (strncasecmp(u, "sip:", 4) == 0) {
+            uri = u + 4;
+        } else {
+            return false;
+        }
+    } else if (strncasecmp(p, "sips:", 5) == 0) {
+        uri = p + 5;
+    } else if (strncasecmp(p, "sip:", 4) == 0) {
+        uri = p + 4;
+    } else {
+        return false;
+    }
+    char user[64];
+    size_t i = 0;
+    while (uri[i] && uri[i] != '@' && uri[i] != ';' && uri[i] != '>' && !isspace((unsigned char)uri[i]) &&
+           i + 1 < sizeof(user)) {
+        user[i] = uri[i];
+        i++;
+    }
+    user[i] = '\0';
+    /* Percent-encoded '+' (%2B) from an X- header Twilio echoed back. */
+    if (user[0] == '%' && user[1] == '2' && (user[2] == 'B' || user[2] == 'b')) {
+        char dec[64];
+        dec[0] = '+';
+        copy_out(dec + 1, sizeof(dec) - 1, user + 3);
+        copy_out(user, sizeof(user), dec);
+    }
+    if (!user[0]) {
+        return false;
+    }
+    copy_out(out, out_len, user);
+    return true;
+}
+
 call_target_kind_t call_target_parse(const char *in, char *out, size_t out_len)
 {
     if (out_len) {
@@ -98,35 +152,11 @@ call_target_kind_t call_target_parse(const char *in, char *out, size_t out_len)
     if (!*p) {
         return CALL_TARGET_NONE;
     }
-    /* A sip: URI (From / P-Asserted-Identity) uses the user part. */
-    const char *sip = NULL;
-    if (strncasecmp(p, "sip:", 4) == 0) {
-        sip = p + 4;
-    } else {
-        const char *lt = strstr(p, "<sip:");
-        if (!lt) {
-            lt = strstr(p, "<SIP:");
-        }
-        if (lt) {
-            sip = lt + 5;
-        }
-    }
     char user[64];
-    if (sip) {
-        size_t i = 0;
-        while (sip[i] && sip[i] != '@' && sip[i] != ';' && sip[i] != '>' && i + 1 < sizeof(user)) {
-            user[i] = sip[i];
-            i++;
-        }
-        user[i] = '\0';
-        /* Percent-encoded '+' (%2B) from an X- header Twilio echoed back. */
-        if ((user[0] == '%' && user[1] == '2' && (user[2] == 'B' || user[2] == 'b'))) {
-            char dec[64];
-            dec[0] = '+';
-            copy_out(dec + 1, sizeof(dec) - 1, user + 3);
-            copy_out(user, sizeof(user), dec);
-        }
+    if (call_sip_uri_user(p, user, sizeof(user))) {
         p = user;
+    } else if (strchr(p, '<') || strncasecmp(p, "sip:", 4) == 0 || strncasecmp(p, "sips:", 5) == 0) {
+        return CALL_TARGET_BAD;
     }
     if (parse_peer(p, out, out_len)) {
         return CALL_TARGET_PEER;
@@ -231,18 +261,20 @@ static bool token_in(char tok[][20], int n, const char *s)
     return false;
 }
 
-bool call_allow_merge(const char *shared, const char *drop, const char *keep, char *out, size_t out_len)
+bool call_allow_merge(const char *shared, const char *drop, const char *keep, const char *also_keep, char *out,
+                      size_t out_len)
 {
-    char sh[48][20], dr[48][20], kp[48][20], result[64][20];
+    char sh[48][20], dr[48][20], kp[48][20], extra[48][20], result[64][20];
     int ns = split_tokens(shared, sh, 48);
     int nd = split_tokens(drop, dr, 48);
     int nk = split_tokens(keep, kp, 48);
+    int ne = split_tokens(also_keep, extra, 48);
     int nr = 0;
     if (out_len) {
         out[0] = '\0';
     }
     for (int i = 0; i < ns; i++) {
-        bool removed = token_in(dr, nd, sh[i]) && !token_in(kp, nk, sh[i]);
+        bool removed = token_in(dr, nd, sh[i]) && !token_in(kp, nk, sh[i]) && !token_in(extra, ne, sh[i]);
         if (removed || token_in(result, nr, sh[i])) {
             continue;
         }
@@ -280,6 +312,119 @@ bool call_allow_merge(const char *shared, const char *drop, const char *keep, ch
         out[used] = '\0';
     }
     return true;
+}
+
+bool call_invite_retransmit(bool inbound, bool got_provisional, int final_code)
+{
+    return !inbound && !got_provisional && final_code == 0;
+}
+
+static bool cidr_has(const uint8_t ip[4], const uint8_t base[4], int prefix)
+{
+    if (!ip || !base || prefix < 0 || prefix > 32) {
+        return false;
+    }
+    int bits = prefix;
+    for (int i = 0; i < 4 && bits > 0; i++) {
+        int take = bits > 8 ? 8 : bits;
+        uint8_t mask = (uint8_t)(take == 8 ? 0xff : (0xffu << (8 - take)));
+        if ((ip[i] & mask) != (base[i] & mask)) {
+            return false;
+        }
+        bits -= take;
+    }
+    return true;
+}
+
+bool call_twilio_signaling_ip(const uint8_t ip[4])
+{
+    /* Public internet SIP signaling, one /30 per region. From Twilio's
+     * Elastic SIP Trunking IP list (the same addresses Programmable Voice
+     * uses). Not the Interconnect set. */
+    static const uint8_t bases[][4] = {
+        {54, 172, 60, 0},       /* Virginia */
+        {54, 244, 51, 0},       /* Oregon */
+        {54, 171, 127, 192},    /* Ireland */
+        {35, 156, 191, 128},    /* Frankfurt */
+        {54, 65, 63, 192},      /* Tokyo */
+        {54, 169, 127, 128},    /* Singapore */
+        {54, 252, 254, 64},     /* Sydney */
+        {177, 71, 206, 192},    /* São Paulo */
+    };
+    if (!ip) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {
+        if (cidr_has(ip, bases[i], 30)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool call_twilio_media_ip(const uint8_t ip[4])
+{
+    static const uint8_t base[4] = {168, 86, 128, 0}; /* 168.86.128.0/18 */
+    return ip && cidr_has(ip, base, 18);
+}
+
+bool call_rtp_source_ok(const uint8_t offer[4], const uint8_t source[4])
+{
+    if (!offer || !source) {
+        return false;
+    }
+    if (memcmp(offer, source, 4) == 0) {
+        return true;
+    }
+    return call_twilio_media_ip(offer) && call_twilio_media_ip(source);
+}
+
+bool call_inbound_listed(bool has_own, const char *own_list, const char *caller)
+{
+    if (!has_own) {
+        return false;
+    }
+    char nums[48][20];
+    int n = split_tokens(own_list, nums, 48);
+    return call_allow_match(caller, nums, n) >= 0;
+}
+
+bool call_stir_accept(const char *verstat, bool allow_c)
+{
+    if (!verstat || !verstat[0]) {
+        return allow_c;
+    }
+    if (strncmp(verstat, "TN-Validation-Failed", 20) == 0) {
+        return false;
+    }
+    if (strcmp(verstat, "TN-Validation-Passed-A") == 0 || strcmp(verstat, "TN-Validation-Passed-B") == 0) {
+        return true;
+    }
+    if (strcmp(verstat, "TN-Validation-Passed-C") == 0 || strcmp(verstat, "No-TN-Validation") == 0) {
+        return allow_c;
+    }
+    return false;
+}
+
+bool call_voice_url_claimable(const char *voice_url, const char *our_url)
+{
+    if (!voice_url || !voice_url[0]) {
+        return true;
+    }
+    if (our_url && our_url[0] && strcmp(voice_url, our_url) == 0) {
+        return true;
+    }
+    const char *p = voice_url;
+    if (strncmp(p, "https://", 8) == 0) {
+        p += 8;
+    } else if (strncmp(p, "http://", 7) == 0) {
+        p += 7;
+    }
+    if (strncasecmp(p, "demo.twilio.com", 15) != 0) {
+        return false;
+    }
+    char n = p[15];
+    return n == '/' || n == '\0' || n == ':' || n == '?';
 }
 
 bool hook_level_on_hook(int level, bool nc)

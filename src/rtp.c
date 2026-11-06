@@ -15,6 +15,7 @@
 #include "lwip/sockets.h"
 
 #include "app_config.h"
+#include "call_allow.h"
 
 static const char *TAG = "rtp";
 
@@ -34,7 +35,8 @@ static _Atomic bool s_active;      /* accept rx, drain tx */
 static _Atomic bool s_tx_enabled;  /* remote known, send */
 static _Atomic bool s_rx_seen;     /* a PCMU packet arrived this session */
 static portMUX_TYPE s_remote_mux = portMUX_INITIALIZER_UNLOCKED;
-static struct sockaddr_in s_remote; /* where tx goes: SDP address, then the rx source */
+static struct sockaddr_in s_remote; /* where tx goes */
+static uint32_t s_offer_addr;        /* SDP address, network order; 0 until set */
 
 /* TX header state, only touched by the sender task after session begin. */
 static _Atomic uint32_t s_session_gen;
@@ -220,6 +222,7 @@ void rtp_session_begin(void)
     atomic_store(&s_rx_seen, false);
     taskENTER_CRITICAL(&s_remote_mux);
     memset(&s_remote, 0, sizeof(s_remote));
+    s_offer_addr = 0;
     taskEXIT_CRITICAL(&s_remote_mux);
     taskENTER_CRITICAL(&s_jb_mux);
     jb_reset_locked();
@@ -244,6 +247,7 @@ void rtp_set_remote(const char *ip, uint16_t port)
     }
     bool changed;
     taskENTER_CRITICAL(&s_remote_mux);
+    s_offer_addr = a.sin_addr.s_addr;
     changed = s_remote.sin_addr.s_addr != a.sin_addr.s_addr || s_remote.sin_port != a.sin_port;
     if (changed) {
         s_remote = a;
@@ -394,20 +398,38 @@ static void rx_task(void *arg)
                     uint16_t seq = (uint16_t)((buf[2] << 8) | buf[3]);
                     uint32_t ssrc = ((uint32_t)buf[8] << 24) | ((uint32_t)buf[9] << 16) |
                                     ((uint32_t)buf[10] << 8) | buf[11];
-                    /* Symmetric RTP: always send back to where media comes from. */
+                    /* Send back to the source only when it is the SDP address
+                     * (the port may change) or both are in Twilio's media
+                     * range. Anything else is dropped, and nothing is sent
+                     * until rtp_set_remote has an offer. A packet that arrives
+                     * first must not pick the destination. */
+                    uint32_t offer = 0;
                     bool latch = false;
+                    bool accept = false;
                     taskENTER_CRITICAL(&s_remote_mux);
-                    if (s_remote.sin_addr.s_addr != from.sin_addr.s_addr || s_remote.sin_port != from.sin_port) {
-                        s_remote = from;
-                        latch = true;
+                    offer = s_offer_addr;
+                    if (offer != 0 && s_remote.sin_port != 0) {
+                        uint8_t ob[4], sb[4];
+                        memcpy(ob, &offer, 4);
+                        memcpy(sb, &from.sin_addr.s_addr, 4);
+                        if (call_rtp_source_ok(ob, sb)) {
+                            accept = true;
+                            if (s_remote.sin_addr.s_addr != from.sin_addr.s_addr || s_remote.sin_port != from.sin_port) {
+                                s_remote = from;
+                                latch = true;
+                            }
+                        }
                     }
                     taskEXIT_CRITICAL(&s_remote_mux);
+                    if (!accept) {
+                        s_rx_other++;
+                        continue;
+                    }
                     if (latch) {
                         char ip[16];
                         inet_ntoa_r(from.sin_addr, ip, sizeof(ip));
-                        ESP_LOGW(TAG, "media arrives from %s:%u (not the SDP address), sending there",
+                        ESP_LOGW(TAG, "media arrives from %s:%u (SDP address or Twilio media), sending there",
                                  ip, ntohs(from.sin_port));
-                        atomic_store(&s_tx_enabled, true);
                     }
                     uint32_t g = atomic_load(&s_session_gen);
                     if (g != rx_gen) {

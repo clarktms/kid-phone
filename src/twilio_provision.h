@@ -31,8 +31,12 @@
  * quick path needs is missing in Twilio it falls back to the full setup.
  * Both paths replace the restricted numbers key, so it always has the
  * current permissions. */
+/* dedicated: point every voice number at the phones and clear
+ * VoiceApplicationSid. stir_allow_c: inbound PSTN with attestation C, or
+ * with no attestation, may ring. Both are ignored on a numbers-only run
+ * that does not fall through to the full setup. */
 bool twilio_provision_start(const char *account_sid, const char *auth_token, const cfg_contact_t *contacts,
-                            bool numbers_only);
+                            bool numbers_only, bool dedicated, bool stir_allow_c);
 
 /* Numbers-only update with the stored restricted key, no token. Returns
  * false if no key is stored, a run is in progress or the contacts are

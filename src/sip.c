@@ -25,6 +25,7 @@
 #include "config_store.h"
 #include "prompts.h"
 #include "rtp.h"
+#include "schedule.h"
 #include "wifi.h"
 
 static const char *TAG = "sip";
@@ -526,6 +527,12 @@ typedef struct {
     int64_t ok_next_ms;
     uint32_t ok_interval;
     int64_t ok_start_ms;
+
+    /* SDP offer held until an inbound dialog is ACKed. Sending earlier lets
+     * a spoofed INVITE aim RTP at an address that never has to ACK. */
+    char offer_ip[16];
+    unsigned offer_port;
+    bool offer_set;
 } call_t;
 
 static call_t C;
@@ -1164,12 +1171,14 @@ static void start_call(int contact)
 }
 
 static void inbound_decline(void);
+static void end_inbound_local(const char *why);
 static void inbound_answer(void);
 static void inbound_invite(const msg_t *m, const struct sockaddr_in *from);
 static void inbound_cancel(const msg_t *m, const struct sockaddr_in *from);
 static void inbound_reinvite(const msg_t *m, const struct sockaddr_in *from);
 static bool reg_take_response(const msg_t *m);
 static void reg_poll(int64_t now);
+static bool reg_load_account(void);
 
 static void hangup(const char *why)
 {
@@ -1249,11 +1258,25 @@ static void apply_sdp(const msg_t *m, const char *what)
     if (strcmp(ip, "0.0.0.0") == 0) {
         return; /* on hold */
     }
+    /* Outbound: send as soon as 183/200 arrives so the NAT pinhole opens.
+     * Inbound: remember the offer and start sending only once the ACK
+     * arrives (the ACK has to carry our To-tag, which a spoofed INVITE
+     * never sees). */
+    if (C.inbound && !C.acked) {
+        copy_n(C.offer_ip, sizeof(C.offer_ip), ip, strlen(ip));
+        C.offer_port = port;
+        C.offer_set = true;
+        ESP_LOGI(TAG, "%s: holding media until the call is ACKed", what);
+        return;
+    }
     rtp_set_remote(ip, (uint16_t)port);
 }
 
-/* Learn our NAT public address from received= / rport= of the top Via. */
-static void learn_nat(const msg_t *m)
+/* Learn our NAT public address from received= / rport= of the top Via.
+ * s_nat_* is the address REGISTER publishes. update_call also copies it
+ * into s_pub_*, which an outbound INVITE uses. A REGISTER response must
+ * not do that: it would rewrite the public address of a call already up. */
+static void learn_nat(const msg_t *m, bool update_call)
 {
     const char *via = hdr_get(m, "Via", 'v', 0);
     if (!via) {
@@ -1265,20 +1288,30 @@ static void learn_nat(const msg_t *m)
     param_get(top, "rport", rport, sizeof(rport));
     struct in_addr tmp;
     bool changed = false;
-    if (rcv[0] && inet_aton(rcv, &tmp) && strcmp(rcv, s_pub_ip) != 0) {
-        strcpy(s_pub_ip, rcv);
-        changed = true;
+    if (rcv[0] && inet_aton(rcv, &tmp)) {
+        if (strcmp(rcv, s_nat_ip) != 0) {
+            strlcpy(s_nat_ip, rcv, sizeof(s_nat_ip));
+            changed = true;
+        }
+        if (update_call && strcmp(rcv, s_pub_ip) != 0) {
+            strcpy(s_pub_ip, rcv);
+            changed = true;
+        }
     }
     int rp = atoi(rport);
-    if (rp > 0 && rp < 65536 && rp != s_pub_port) {
-        s_pub_port = (uint16_t)rp;
-        changed = true;
+    if (rp > 0 && rp < 65536) {
+        if ((uint16_t)rp != s_nat_port) {
+            s_nat_port = (uint16_t)rp;
+            changed = true;
+        }
+        if (update_call && (uint16_t)rp != s_pub_port) {
+            s_pub_port = (uint16_t)rp;
+            changed = true;
+        }
     }
     if (changed) {
-        strlcpy(s_nat_ip, s_pub_ip, sizeof(s_nat_ip));
-        s_nat_port = s_pub_port;
-        ESP_LOGI(TAG, "NAT: public address %s, SIP port %u (local %s:%d); used in Contact and SDP c=",
-                 s_pub_ip, s_pub_port, s_local_ip, APP_SIP_LOCAL_PORT);
+        ESP_LOGI(TAG, "NAT: public address %s, SIP port %u (local %s:%d)%s", s_nat_ip, s_nat_port, s_local_ip,
+                 APP_SIP_LOCAL_PORT, update_call ? "; used in this call's Contact and SDP" : "; REGISTER only");
     }
 }
 
@@ -1450,16 +1483,50 @@ static void on_response(const msg_t *m)
         method++;
     }
 
-    if (C.active) {
-        learn_nat(m);
-    }
     if (strcmp(branch, C.inv_branch) == 0 && strcasecmp(method, "INVITE") == 0) {
+        /* Only an outbound INVITE response may move this call's public
+         * address. REGISTER responses update s_nat_* and leave s_pub_* alone. */
+        if (C.active && !C.inbound) {
+            learn_nat(m, true);
+        }
         on_invite_response(m);
     } else if (C.nit_active && strcmp(branch, C.nit_branch) == 0 && strcasecmp(method, C.nit_method) == 0) {
         on_nit_response(m);
     } else {
         ESP_LOGD(TAG, "stray response (%s), ignored", method);
     }
+}
+
+/* Twilio's published signaling ranges, plus the registrar address from the
+ * last DNS lookup. A single A record is not enough: another edge in the
+ * same region sends the INVITE. */
+static bool twilio_signal_from(const struct sockaddr_in *from)
+{
+    uint8_t ip[4];
+    memcpy(ip, &from->sin_addr.s_addr, 4);
+    if (call_twilio_signaling_ip(ip)) {
+        return true;
+    }
+    return s_server.sin_port != 0 && s_server.sin_addr.s_addr == from->sin_addr.s_addr;
+}
+
+static bool ruri_for_us(const char *ruri)
+{
+    if (!s_user[0]) {
+        (void)reg_load_account();
+    }
+    char user[40];
+    if (!call_sip_uri_user(ruri, user, sizeof(user))) {
+        return false;
+    }
+    return s_user[0] && strcasecmp(user, s_user) == 0;
+}
+
+static void log_refused_source(const struct sockaddr_in *from, const char *what)
+{
+    char ip[16];
+    inet_ntoa_r(from->sin_addr, ip, sizeof(ip));
+    ESP_LOGW(TAG, "%s from %s refused (not a Twilio signaling address)", what, ip);
 }
 
 static void on_request(const msg_t *m, const struct sockaddr_in *from)
@@ -1469,24 +1536,32 @@ static void on_request(const msg_t *m, const struct sockaddr_in *from)
     const call_state_t st = sip_call_state();
 
     if (strcmp(m->method, "ACK") == 0) {
-        if (C.inbound && ours) {
+        if (C.inbound && ours && twilio_signal_from(from)) {
             C.acked = true;
             C.ok_len = 0; /* stop retransmitting the 200 */
+            if (C.offer_set && C.offer_ip[0] && C.offer_port > 0 && C.offer_port < 65536) {
+                rtp_set_remote(C.offer_ip, (uint16_t)C.offer_port);
+            }
         }
         return;
     }
     if (strcmp(m->method, "OPTIONS") == 0) {
         respond(m, 200, "OK", "Allow: " ALLOW_METHODS "\r\nAccept: application/sdp\r\n", NULL, from);
     } else if (strcmp(m->method, "BYE") == 0) {
-        if (ours) {
+        if (ours && twilio_signal_from(from)) {
             respond(m, 200, "OK", NULL, NULL, from);
             C.remote_bye = true;
             end_call(st == CALL_IN_CALL ? "remote hung up" : "remote BYE");
+        } else if (ours) {
+            log_refused_source(from, "BYE");
         } else {
             respond(m, 481, "Call/Transaction Does Not Exist", NULL, NULL, from);
         }
     } else if (strcmp(m->method, "INVITE") == 0) {
-        if (ours && st == CALL_IN_CALL && !C.inbound) {
+        if (!twilio_signal_from(from)) {
+            log_refused_source(from, "INVITE");
+            respond(m, 403, "Forbidden", NULL, NULL, from);
+        } else if (ours && st == CALL_IN_CALL && !C.inbound) {
             /* Re-INVITE (session refresh or media change): answer with our SDP. */
             apply_sdp(m, "re-INVITE");
             char sdp[512], extra[160];
@@ -1507,13 +1582,20 @@ static void on_request(const msg_t *m, const struct sockaddr_in *from)
             apply_sdp(m, "re-INVITE");
             inbound_reinvite(m, from);
         } else if (st == CALL_IDLE) {
-            inbound_invite(m, from);
+            if (!ruri_for_us(m->ruri)) {
+                ESP_LOGW(TAG, "INVITE Request-URI is not this phone");
+                respond(m, 404, "Not Found", NULL, NULL, from);
+            } else {
+                inbound_invite(m, from);
+            }
         } else {
             respond(m, 486, "Busy Here", NULL, NULL, from);
         }
     } else if (strcmp(m->method, "CANCEL") == 0) {
-        if (C.inbound && ours && st == CALL_INCOMING) {
+        if (C.inbound && ours && st == CALL_INCOMING && twilio_signal_from(from)) {
             inbound_cancel(m, from);
+        } else if (C.inbound && ours && st == CALL_INCOMING) {
+            log_refused_source(from, "CANCEL");
         } else {
             respond(m, 481, "Call/Transaction Does Not Exist", NULL, NULL, from);
         }
@@ -1550,9 +1632,25 @@ static bool check_network(int64_t now, call_state_t st)
         return false;
     }
     C.end_kind = END_NETWORK;
-    C.failed = C.answer_ms == 0;
-    end_call(why);
+    if (!C.inbound) {
+        C.failed = C.answer_ms == 0;
+    }
+    end_inbound_local(why);
     return true;
+}
+
+/* Local teardown of an inbound dialog tells Twilio. 480 while still
+ * ringing, BYE once we have answered. Then the phone is idle. */
+static void end_inbound_local(const char *why)
+{
+    if (C.inbound && sip_call_state() == CALL_INCOMING) {
+        inbound_decline();
+        return;
+    }
+    if (C.inbound && C.answer_ms && !C.remote_bye && !C.nit_active) {
+        start_bye();
+    }
+    end_call(why);
 }
 
 static void run_timers(void)
@@ -1567,15 +1665,17 @@ static void run_timers(void)
         return;
     }
 
-    /* INVITE: Timer A retransmits until any response, Timer B gives up. */
-    if (!C.inv_provisional && C.inv_final == 0) {
+    /* INVITE client transaction only. An inbound dialog has inv_start_ms
+     * and inv_final left at 0, and must not be torn down by Timer B or
+     * have an empty INVITE retransmitted. */
+    if (call_invite_retransmit(C.inbound, C.inv_provisional, C.inv_final)) {
         if (now - C.inv_start_ms >= APP_SIP_TIMEOUT_MS) {
             C.failed = true;
             end_call("no response to INVITE (Timer B)");
             return;
         }
-        if (now >= C.inv_next_ms) {
-            send_to(C.inv_msg, C.inv_len, &s_server, false, " (retransmit)");
+        if (C.inv_len > 0 && now >= C.inv_next_ms) {
+            send_to(C.inv_msg, C.inv_len, &C.peer, false, " (retransmit)");
             C.inv_interval *= 2;
             C.inv_next_ms = now + C.inv_interval;
         }
@@ -1603,7 +1703,7 @@ static void run_timers(void)
             return;
         }
         if (now >= C.nit_next_ms) {
-            send_to(C.nit_msg, C.nit_len, &s_server, false, " (retransmit)");
+            send_to(C.nit_msg, C.nit_len, &C.peer, false, " (retransmit)");
             C.nit_interval = C.nit_interval * 2 > APP_SIP_T2_MS ? APP_SIP_T2_MS : C.nit_interval * 2;
             C.nit_next_ms = now + C.nit_interval;
         }
@@ -1622,7 +1722,7 @@ static void run_timers(void)
     if (C.inbound && C.ok_len && !C.acked && (st == CALL_IN_CALL || st == CALL_ENDING)) {
         if (now - C.ok_start_ms >= APP_SIP_TIMEOUT_MS) {
             ESP_LOGW(TAG, "no ACK to our 200");
-            end_call("no ACK");
+            end_inbound_local("no ACK");
             return;
         }
         if (now >= C.ok_next_ms) {
@@ -1796,7 +1896,7 @@ static bool reg_take_response(const msg_t *m)
     if (!R.call_id[0] || !cid || strcmp(cid, R.call_id) != 0 || !cseq || !strstr(cseq, "REGISTER")) {
         return false;
     }
-    learn_nat(m);
+    learn_nat(m, false);
     const int code = m->code;
     if (code == 401 || code == 407) {
         bool stale = false;
@@ -1845,11 +1945,21 @@ static bool reg_take_response(const msg_t *m)
     return true;
 }
 
-static void reg_poll(int64_t now)
+static void reg_keepalive(void)
 {
-    if (sip_call_state() != CALL_IDLE) {
+    if (!s_server.sin_port) {
         return;
     }
+    static const char crlf[] = "\r\n\r\n";
+    sendto(s_sock, crlf, 4, 0, (const struct sockaddr *)&s_server, sizeof(s_server));
+}
+
+static void reg_poll(int64_t now)
+{
+    /* Refresh and the registrar keepalive keep running during a call.
+     * They do not DNS-resolve (that would replace s_server) and a REGISTER
+     * response updates only s_nat_*, not the live call's s_pub_*. */
+    const bool busy = sip_call_state() != CALL_IDLE;
     if (R.state == SIP_REG_TRYING) {
         if (now - R.start_ms >= APP_SIP_TIMEOUT_MS) {
             int wait = 10000;
@@ -1866,6 +1976,18 @@ static void reg_poll(int64_t now)
         }
         return;
     }
+    if (busy) {
+        if (R.state == SIP_REG_OK && s_server.sin_port && s_user[0] && s_domain[0]) {
+            if (now >= R.keepalive_ms) {
+                R.keepalive_ms = now + APP_SIP_KEEPALIVE_MS;
+                reg_keepalive();
+            }
+            if (now >= R.refresh_ms) {
+                send_register(false);
+            }
+        }
+        return;
+    }
     if ((R.state == SIP_REG_OK || R.state == SIP_REG_FAILED) && config_generation() != R.cfg_gen) {
         R.refresh_ms = 0;
         R.next_ms = now;
@@ -1873,8 +1995,7 @@ static void reg_poll(int64_t now)
     if (R.state == SIP_REG_OK && now < R.refresh_ms) {
         if (s_server.sin_port && now >= R.keepalive_ms) {
             R.keepalive_ms = now + APP_SIP_KEEPALIVE_MS;
-            static const char crlf[] = "\r\n\r\n";
-            sendto(s_sock, crlf, 4, 0, (const struct sockaddr *)&s_server, sizeof(s_server));
+            reg_keepalive();
         }
         return;
     }
@@ -1931,6 +2052,10 @@ static void inbound_send(int code, const char *reason, const char *extra, const 
     send_to(buf, (int)s.len, &C.peer, true, NULL);
 }
 
+/* X-Kidphone-From is set by our Function (digest username, or the
+ * STIR-checked PSTN number), not copied from a header the caller sent.
+ * on_request has already required a Twilio signaling source. Media is not
+ * sent until ACK, so a spoofed INVITE that never sees our To-tag gets no RTP. */
 static int match_inbound(const msg_t *m, char *who, size_t who_len)
 {
     const char *x = hdr_get(m, APP_SIP_FROM_HEADER, 0, 0);
@@ -2047,6 +2172,14 @@ static void mask_who(const char *who, char *out, size_t n)
 
 static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
 {
+    /* Bedtime declines before any ring state, so the ringer stays quiet
+     * and the caller hears nothing from this phone. Contact hours are
+     * unchanged: a parent calling outside a contact's window still rings. */
+    if (schedule_bedtime_active()) {
+        ESP_LOGI(TAG, "inbound during bedtime, declining");
+        respond(m, 480, "Temporarily Unavailable", NULL, NULL, from);
+        return;
+    }
     char who[24];
     const int slot = match_inbound(m, who, sizeof(who));
     char shown[24];
@@ -2062,8 +2195,8 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
     }
     atomic_store(&s_contact, slot);
     inbound_use_nat();
-    apply_sdp(m, "inbound offer");
     rtp_session_begin();
+    apply_sdp(m, "inbound offer");
     char why[40];
     snprintf(why, sizeof(why), "inbound button %d", slot + 1);
     set_state(CALL_INCOMING, why);

@@ -12,9 +12,17 @@
 //      rejected without answering.
 //
 // Allowlists: A_<6 hex> is that phone's own list (the SIP user is
-// kidphone-<6 hex>). ALLOWED is the union, used for a phone that has not
-// published A_ yet. PHONES is every kidphone-* credential. SIP_DOMAIN is the
-// SIP domain host. CALLER_ID is the Twilio number.
+// kidphone-<6 hex>). If that variable is absent, an inbound call does not
+// ring that phone. ALLOWED is the union, used only when the calling phone
+// has not published A_ yet (outbound). PHONES is every kidphone-* credential,
+// at most 10. SIP_DOMAIN is the SIP domain host. CALLER_ID is the Twilio
+// number. STIR_ALLOW_C is "0" to refuse attestation C and missing
+// attestation; anything else (including unset) allows them. Failed
+// attestation is always refused.
+//
+// The SIP user, STIR and "missing list" rules match src/call_allow.c, which
+// the host test checks. A SIP URI is the angle-bracket URI, or the whole
+// value when that value itself starts with sip:. A display name is not searched.
 //
 // The <Dial> posts back here when it ends (DialCallStatus set). If nobody
 // picked up, the calling phone's leg is still open, so the child hears
@@ -68,14 +76,44 @@ function hexOf(user) {
   return m ? m[1].toLowerCase() : '';
 }
 
-// This phone's list if it has published one, otherwise the shared union.
-function allowFor(context, user) {
+// This phone's own list, or null when A_<hex> was never published.
+// An empty list is published and matches nobody. Inbound uses null as
+// "do not ring". Outbound may fall back to ALLOWED.
+function ownList(context, user) {
   const hex = hexOf(user);
-  const key = hex ? 'A_' + hex : '';
-  if (key && Object.prototype.hasOwnProperty.call(context, key)) {
-    return listOf(context[key]);
+  if (!hex) return null;
+  const key = 'A_' + hex;
+  if (Object.prototype.hasOwnProperty.call(context, key)) return listOf(context[key]);
+  return null;
+}
+
+function eventField(event, name) {
+  if (event[name] != null && event[name] !== '') return String(event[name]);
+  const want = name.toLowerCase();
+  const key = Object.keys(event).find((k) => k.toLowerCase() === want);
+  return key ? String(event[key] || '') : '';
+}
+
+// User of the angle-bracket SIP URI, or of a value that is itself a sip: URI.
+function angleUser(value) {
+  const s = String(value || '').trim();
+  const lt = s.indexOf('<');
+  let uri = '';
+  if (lt >= 0) {
+    const u = s.slice(lt + 1).trim();
+    const low = u.toLowerCase();
+    if (low.startsWith('sips:')) uri = u.slice(5);
+    else if (low.startsWith('sip:')) uri = u.slice(4);
+    else return '';
+  } else {
+    const low = s.toLowerCase();
+    if (low.startsWith('sips:')) uri = s.slice(5);
+    else if (low.startsWith('sip:')) uri = s.slice(4);
+    else return '';
   }
-  return listOf(context.ALLOWED);
+  let user = uri.split(/[@;>\s]/, 1)[0];
+  if (user.slice(0, 3).toLowerCase() === '%2b') user = '+' + user.slice(3);
+  return user;
 }
 
 function canon(s) {
@@ -83,15 +121,10 @@ function canon(s) {
   if (!s) return '';
   const peer = /^kidphone-([0-9a-f]{6})$/i.exec(s);
   if (peer) return 'kidphone-' + peer[1].toLowerCase();
-  const sip = /sip:([^@>;\s]+)/i.exec(s);
-  if (sip) {
-    let user = sip[1];
-    if (user.slice(0, 3).toLowerCase() === '%2b') user = '+' + user.slice(3);
-    return canon(user);
-  }
+  const fromSip = angleUser(s);
+  if (fromSip) return canon(fromSip);
   let t = s.replace(/[^\d+]/g, '');
   if (t.startsWith('00')) t = '+' + t.slice(2);
-  if (/^\d{8,15}$/.test(t)) t = '+' + t;
   if (/^\+\d{8,15}$/.test(t) && t[1] !== '0') return t;
   return '';
 }
@@ -102,8 +135,24 @@ function listHas(list, id) {
 }
 
 function sipUserOf(uri) {
-  const m = /sip:(kidphone-[0-9a-f]{6})@/i.exec(String(uri || ''));
-  return m ? 'kidphone-' + m[1].slice('kidphone-'.length).toLowerCase() : '';
+  const m = /^kidphone-([0-9a-f]{6})$/i.exec(angleUser(uri));
+  return m ? 'kidphone-' + m[1].toLowerCase() : '';
+}
+
+// Failed attestation never rings. C and "no attestation" are the setup
+// choice (landlines often have neither A nor B). Anything else is refused.
+function stirOk(verstat, allowC) {
+  const v = String(verstat || '');
+  if (!v) return !!allowC;
+  if (v.indexOf('TN-Validation-Failed') === 0) return false;
+  if (v === 'TN-Validation-Passed-A' || v === 'TN-Validation-Passed-B') return true;
+  if (v === 'TN-Validation-Passed-C' || v === 'No-TN-Validation') return !!allowC;
+  return false;
+}
+
+function stirAllowC(context) {
+  if (context.STIR_ALLOW_C == null || context.STIR_ALLOW_C === '') return true;
+  return String(context.STIR_ALLOW_C) !== '0';
 }
 
 // X-Kidphone-From on the INVITE Twilio sends the callee, so the flashing
@@ -151,25 +200,37 @@ exports.handler = function (context, event, callback) {
   // A call that arrived on the SIP domain. PSTN calls to the Twilio number
   // have an E.164 To, not a sip: URI.
   if (to.toLowerCase().startsWith('sip:')) {
-    const caller = sipUserOf(event.From);
-    const allowed = allowFor(context, caller);
-    const peer = sipUserOf(to);
+    // SipUsername is the digest username Twilio passes when the credential
+    // list authenticated the INVITE. The From user has to be that same
+    // name. A missing username, or a display name that merely contains one,
+    // does not authorize the call.
+    const authUser = canon(eventField(event, 'SipUsername'));
+    const fromUser = canon(angleUser(event.From) || event.From);
+    const own = hexOf(authUser) ? ownList(context, authUser) : null;
+    const allowed = own === null ? listOf(context.ALLOWED) : own;
     const action = base + '/voice' + (lang === 'en' ? '' : '?lang=' + lang);
+    if (!hexOf(authUser) || !fromUser || fromUser !== authUser) {
+      console.log('kid_phone reject sip identity', eventField(event, 'SipUsername'), fromUser);
+      twiml.say({ language: L.say }, L.cantCall);
+      twiml.hangup();
+      return callback(null, twiml);
+    }
+    const peer = sipUserOf(to);
     if (peer) {
-      console.log('kid_phone peer', caller, '->', peer, lang);
-      if (!domain || !caller || peer === caller || !listHas(allowed, peer)) {
+      console.log('kid_phone peer', authUser, '->', peer, lang);
+      if (!domain || peer === authUser || !listHas(allowed, peer)) {
         twiml.say({ language: L.say }, L.cantCall);
         twiml.hangup();
         return callback(null, twiml);
       }
       // No answerOnBridge: this is the calling phone's leg (see the header).
+      // X-Kidphone-From is the digest username, never a header the INVITE carried.
       const dial = twiml.dial({ callerId: context.CALLER_ID, timeout: 30, action: action, method: 'POST' });
-      dial.sip(peerUri(peer, domain, caller));
+      dial.sip(peerUri(peer, domain, authUser));
       return callback(null, twiml);
     }
-    const m = /^sip:(\+?\d+)@/i.exec(to);
-    const dest = m ? canon(m[1]) : '';
-    console.log('kid_phone call', event.From, '->', dest, lang);
+    const dest = canon(angleUser(to));
+    console.log('kid_phone call', authUser, '->', dest, lang);
     if (!dest || !listHas(allowed, dest)) {
       twiml.say({ language: L.say }, L.cantCall);
       twiml.hangup();
@@ -181,11 +242,21 @@ exports.handler = function (context, event, callback) {
   }
 
   // PSTN -> the Twilio number. Reject unknown callers before answer.
+  // A phone with no A_<hex> of its own is not rung (the shared union is
+  // not a fallback here). X-Kidphone-From is the STIR-checked number.
   const fromNum = canon(event.From);
-  const phones = listOf(context.PHONES).filter((p) => hexOf(p));
-  const ring = phones.filter((p) => listHas(allowFor(context, p), fromNum));
+  if (!fromNum || !stirOk(event.StirVerstat, stirAllowC(context))) {
+    console.log('kid_phone inbound stir reject', event.StirVerstat || '(none)', fromNum);
+    twiml.reject({ reason: 'rejected' });
+    return callback(null, twiml);
+  }
+  const phones = listOf(context.PHONES).filter((p) => hexOf(p)).slice(0, 10);
+  const ring = phones.filter((p) => {
+    const list = ownList(context, p);
+    return list !== null && listHas(list, fromNum);
+  });
   console.log('kid_phone inbound', fromNum, 'rings', ring.join(',') || '(none)');
-  if (!fromNum || !domain || !ring.length) {
+  if (!domain || !ring.length) {
     twiml.reject({ reason: 'rejected' });
     return callback(null, twiml);
   }

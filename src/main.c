@@ -84,7 +84,7 @@ static _Atomic int s_hook_on = -1;
 /* 0 = hook applies, 1 = a test call was asked for and has not started,
  * 2 = that call is up and the hook must not end it. */
 static _Atomic int s_hook_exempt = 0;
-static _Atomic int64_t s_hook_exempt_since = 0;
+static _Atomic uint32_t s_hook_exempt_seq = 0;
 
 /* Busy tone until then: after a failed call (APP_BUSY_TONE_MS) or a button
  * that cannot call (APP_SHORT_BUSY_MS), counted from the end of the prompt
@@ -193,7 +193,10 @@ app_mode_t app_mode_get(void)
 
 void app_hook_exempt_this_call(void)
 {
-    atomic_store(&s_hook_exempt_since, now_ms());
+    /* Held until this attempt records a result. DNS for the first INVITE
+     * often takes longer than a couple of seconds, and the call state stays
+     * idle until that lookup finishes. */
+    atomic_store(&s_hook_exempt_seq, sip_result_seq());
     atomic_store(&s_hook_exempt, 1);
 }
 
@@ -790,9 +793,11 @@ static void hook_configure(button_t *hook)
     ESP_LOGI(TAG, "hook switch GPIO %u (%s), now %s", g, nc ? "NC" : "NO", on ? "on-hook" : "off-hook");
 }
 
-/* Lift answers a ring. Setting the handset down ends a call the hook owns.
- * Repeated every 200 ms in case the edge was missed, without filling the
- * SIP command queue. A test call from the setup page is left alone. */
+/* A lift (the off-hook edge) answers a ring. A handset that is already off
+ * the hook when the INVITE arrives keeps ringing in the earpiece; a button
+ * answers it. Setting the handset down ends a call the hook owns. The
+ * on-hook check repeats every 200 ms in case that edge was missed. A test
+ * call from the setup page is left alone until it finishes. */
 static void hook_enforce(button_t *hook)
 {
     if (hook->gpio >= 0) {
@@ -802,6 +807,10 @@ static void hook_enforce(button_t *hook)
             const bool on = hook_level_on_hook(hook->stable, s_hook_nc);
             atomic_store(&s_hook_on, on ? 1 : 0);
             ESP_LOGI(TAG, "hook %s", on ? "on" : "off");
+            if (!on && sip_call_state() == CALL_INCOMING) {
+                ESP_LOGI(TAG, "hook off: answer");
+                sip_call_answer();
+            }
         }
     }
     const int on = atomic_load(&s_hook_on);
@@ -810,7 +819,7 @@ static void hook_enforce(button_t *hook)
     if (exempt == 1 && cs != CALL_IDLE) {
         atomic_store(&s_hook_exempt, 2);
         exempt = 2;
-    } else if (exempt == 1 && now_ms() - atomic_load(&s_hook_exempt_since) > 2000) {
+    } else if (exempt == 1 && sip_result_seq() != atomic_load(&s_hook_exempt_seq)) {
         atomic_store(&s_hook_exempt, 0);
         exempt = 0;
     } else if (exempt == 2 && cs == CALL_IDLE) {
@@ -824,11 +833,7 @@ static void hook_enforce(button_t *hook)
     if (now_ms() - cmd_ms < 200) {
         return;
     }
-    if (!on && cs == CALL_INCOMING) {
-        cmd_ms = now_ms();
-        ESP_LOGI(TAG, "hook off: answer");
-        sip_call_answer();
-    } else if (on && cs != CALL_INCOMING && !exempt) {
+    if (on && cs != CALL_INCOMING && !exempt) {
         cmd_ms = now_ms();
         ESP_LOGI(TAG, "hook on: hang up");
         sip_call_hangup();

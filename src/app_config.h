@@ -207,7 +207,7 @@
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
 #define APP_SIP_LOCAL_PORT      5060
 #define APP_SIP_SERVER_PORT     5060
-#define APP_SIP_USER_AGENT      "kid_phone/0.8"
+#define APP_SIP_USER_AGENT      "kid_phone/0.8.1"
 /* How long a REGISTER binding asks to live. Twilio allows 60..3600 s and
  * may answer with a shorter Expires; the phone refreshes at half of whatever
  * came back. A CRLF keepalive (APP_SIP_KEEPALIVE_MS) keeps the home NAT
@@ -334,8 +334,10 @@
  *   3  (2026-11-02, 0.7.0): no-answer clip and say() lines in the phone's
  *      language (X-Kidphone-Lang header, no-answer-ca / no-answer-es assets)
  *   4  (2026-11-06, 0.8.0): SIP registration, inbound PSTN to the phones that
- *      list the caller, phone-to-phone by SIP user (no PSTN hop) */
-#define APP_TW_PROGRAM_VERSION  4
+ *      list the caller, phone-to-phone by SIP user (no PSTN hop)
+ *   5  (2026-11-06, 0.8.1): digest username (SipUsername) authorizes the SIP
+ *      leg, inbound fails closed without A_<hex>, STIR/SHAKEN check */
+#define APP_TW_PROGRAM_VERSION  5
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the
  * shared caller-id number, which would light the wrong button. Must match
@@ -347,6 +349,9 @@
 #define APP_TW_ALLOW_PREFIX     "A_"
 #define APP_TW_PHONES_VAR       "PHONES"
 #define APP_TW_SIP_DOMAIN_VAR   "SIP_DOMAIN"
+/* "0" refuses attestation C and missing attestation. Unset or "1" allows
+ * them (landlines). Must match stirAllowC in twilio/voice.js. */
+#define APP_TW_STIR_VAR         "STIR_ALLOW_C"
 /* Twilio <Dial> rings at most this many SIP endpoints at once. */
 #define APP_TW_MAX_PHONES       10
 

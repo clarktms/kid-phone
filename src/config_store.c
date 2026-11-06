@@ -306,6 +306,15 @@ static void load(void)
     get_str(h, "tw_svc", s_cfg.svc_sid, sizeof(s_cfg.svc_sid));
     get_str(h, "tw_env", s_cfg.env_sid, sizeof(s_cfg.env_sid));
     nvs_get_u8(h, "tw_prog", &s_cfg.call_program);
+    s_cfg.stir_allow_c = true; /* landlines with no A/B attestation still ring until told otherwise */
+    uint8_t policy = 0;
+    if (nvs_get_u8(h, "stir_c", &policy) == ESP_OK) {
+        s_cfg.stir_allow_c = policy != 0;
+    }
+    policy = 0;
+    if (nvs_get_u8(h, "tw_ded", &policy) == ESP_OK) {
+        s_cfg.tw_dedicated = policy == 1;
+    }
     uint16_t mc = 0;
     if (nvs_get_u16(h, "max_call_min", &mc) == ESP_OK && mc >= APP_CALL_MAX_MIN_LO && mc <= APP_CALL_MAX_MIN_HI) {
         s_cfg.max_call_min = mc;
@@ -853,6 +862,32 @@ esp_err_t config_set_call_program(uint8_t version)
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "saving the call program version failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    lock();
+    err = nvs_set_u8(h, "tw_ded", dedicated ? 1 : 0);
+    err |= nvs_set_u8(h, "stir_c", stir_allow_c ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err == ESP_OK) {
+        s_cfg.tw_dedicated = dedicated;
+        s_cfg.stir_allow_c = stir_allow_c;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the call policy failed: %s", esp_err_to_name(err));
     }
     return err;
 }

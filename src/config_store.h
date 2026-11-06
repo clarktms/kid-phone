@@ -193,6 +193,8 @@ typedef struct {
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;
+    bool tw_dedicated;     /* tw_ded: claim every voice number and clear VoiceApplicationSid */
+    bool stir_allow_c;     /* stir_c: allow attestation C and missing attestation. Default on */
 } app_cfg_t;
 
 /* Init NVS flash, load the namespace, seed from secrets.h if present and
@@ -263,6 +265,10 @@ esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, con
 
 /* Record which call program (APP_TW_PROGRAM_VERSION) a full setup deployed. */
 esp_err_t config_set_call_program(uint8_t version);
+
+/* Remember whether this Twilio account is only for these phones, and whether
+ * inbound PSTN with attestation C (or none) may ring. */
+esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c);
 
 /* True if a complete key (sid, secret, service, environment) is stored. */
 bool config_has_twilio_key(void);

@@ -63,12 +63,17 @@ signed in.
   join their WiFi, open `http://kidphone.local/`, paste the same Account
   SID and Auth Token, and press **Connect**. That adds their phone next to
   yours. Then put each phone's name on a button of the other, and press
-  **Run setup again** once on each phone (the Auth Token). **Save** alone
-  updates who that phone may call; only **Run setup again** (or the first
-  **Connect**) adds a new phone to the list Twilio rings.
+  **Run setup again** once on each phone (the Auth Token). **Save** updates
+  who that phone may call, and adds this phone to the ring list when fewer
+  than 10 phones are listed (it does not remove another phone). **Run setup
+  again** rebuilds that list from every login, and only the first 10 ring.
 - A phone already set up before 0.8.0 shows "Run setup again" until that
   one token run turns on registration and points the Twilio number at the
   phones. Until then it still calls out as before.
+- Update every phone to this version before any of them runs setup. A phone
+  still on 0.7.x that runs setup uploads the old call program, and incoming
+  calls stop until a phone on this version runs setup again. This firmware
+  cannot stop that older phone from doing it.
 - Trial accounts can only receive calls from numbers you have verified in
   the Twilio console.
 
@@ -487,7 +492,9 @@ All runtime config lives in NVS, namespace `kidphone` (`src/config_store.c`):
 | `w0_ssid`/`w0_pass` .. `w4_ssid`/`w4_pass` | str | up to 5 saved WiFi networks, oldest first, packed from slot 0 (empty password = open network). Improv Serial (only after the connection works) and `POST /api/wifi/add` / `remove` |
 | `wifi_ssid`, `wifi_pass` | str | legacy (older firmware kept its one network here). At boot it is moved into the list once (into the first free slot; with a full list the oldest is dropped), committed, and only then the old keys are erased, so a power cut never loses it |
 | `sip_domain`, `sip_user`, `sip_pass` | str | Twilio provisioning |
-| `caller_id` | str | provisioning (the Twilio number, E.164) |
+| `caller_id` | str | provisioning (the Twilio number, E.164). A later setup keeps this number when it is still on the account |
+| `tw_ded` | u8 | provisioning; 1 = this account is only for these phones (every voice number is pointed here and VoiceApplicationSid cleared). Missing = off |
+| `stir_c` | u8 | provisioning; 1 = inbound calls with STIR attestation C, or none, may ring. Missing = on (landlines). 0 = only Passed A and Passed B. Failed attestation is always refused |
 | `tw_sid` | str | provisioning (Account SID, not a secret; prefills the page and enables the numbers-only update) |
 | `c0_name`/`c0_num` .. `c23_name`/`c23_num` | str | provisioning or `POST /api/contacts`; slot i = button i, empty number = unused. Slots 0-3 are the keys older firmware wrote, so they load unchanged. Since 0.5.0 an empty value is erased instead of written (missing = empty, also for older firmware), so unused slots take no NVS space |
 | `c0_sch` .. `c23_sch` | blob, 111 bytes | same; availability schedule, missing = always available (erased when off with no times) |
@@ -687,8 +694,9 @@ contacts the moment the deployment with the new `ALLOWED` is live, so a run
 that stops later cannot leave the phone out of step with Twilio.
 
 1. `GET Accounts/{SID}.json`: verify credentials, account active (trial noted).
-2. `GET IncomingPhoneNumbers.json`: first number with voice = caller ID, else
-   "Buy a phone number in Twilio first".
+2. `GET IncomingPhoneNumbers.json`: caller ID is the number already saved on
+   the phone when that number is still on the account, otherwise the first
+   number with voice. If neither exists: "Buy a phone number in Twilio first".
 3. Credential list `kid-phone`, credential `kidphone-<last 3 bytes of the
    WiFi STA MAC in hex>` (e.g. `kidphone-a1b2c3`, unique per phone) with a
    fresh random 32-char password (existing passwords cannot be read back, so
@@ -716,25 +724,29 @@ that stops later cannot leave the phone out of step with Twilio.
    timeout); set `CALLER_ID`, this phone's `A_<6 hex>` allowlist (its own
    contacts, replaced outright), the merged `ALLOWED` list (the shared
    union, with numbers this phone used to publish and no longer does taken
-   out), `PHONES` (every `kidphone-*` credential, at most 10) and
-   `SIP_DOMAIN`; deploy; save
+   out, unless another phone's own `A_<hex>` still lists them), `PHONES`
+   (every `kidphone-*` credential, this phone first, at most 10) and
+   `SIP_DOMAIN`, and `STIR_ALLOW_C` (`1` or `0`); deploy; save
    `APP_TW_PROGRAM_VERSION` (NVS `tw_prog`). A phone whose saved value is
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
-   `twilio/voice.js` or an asset changes (4 since 0.8.0: registration,
-   inbound PSTN, phone-to-phone). A merged `ALLOWED` that does not fit
-   Twilio's 450 character limit is replaced by this phone's list and the
-   log says the other phone should press **Run setup again**. A rerun uploads a new function and asset versions (the old ones
+   `twilio/voice.js` or an asset changes (5 since 0.8.1: digest username,
+   inbound fail-closed without `A_<hex>`, STIR/SHAKEN). A merged `ALLOWED`
+   that does not fit Twilio's 450 character limit is left unchanged and the
+   log says so. A rerun uploads a new function and asset versions (the old ones
    stay unused, like before). All three clips are always installed, so a
    language change on the phone needs no Twilio run.
 6. SIP domain `VoiceUrl = https://<env domain>/voice` (POST).
 7. `SipRegistration=true` on that domain, and the same credential list
    mapped under `Auth/Registrations/CredentialListMappings` (skipped if the
    list SID is already in the mapping).
-8. Every voice-capable incoming number on the account gets
-   `VoiceUrl = https://<env domain>/voice` (POST). This account is for the
-   phones: a number used for something else on the same account is pointed
-   here too. A number that already has that URL is left as it is.
+8. Voice numbers. By default only a number whose Voice URL is empty, on
+   `demo.twilio.com`, or already `https://<env domain>/voice` is pointed at
+   the phones. The setup page's **This Twilio account is only for these
+   phones** (off unless ticked, remembered in NVS `tw_ded`) points every
+   voice number here and sends an empty `VoiceApplicationSid` to clear a
+   voice app. `SmsUrl` is never changed. If a change fails, the log names
+   which numbers moved and which did not, and setup does not report success.
 9. Save account SID, SIP domain/user/password, caller ID, contacts with
    schedules, `provisioned=1`.
 10. Numbers key: `DELETE iam.twilio.com/v1/Keys/{old sid}` if one is stored
@@ -746,8 +758,9 @@ that stops later cannot leave the phone out of step with Twilio.
 Numbers-only update with the token (numbers changed on a phone already set
 up with its own login, no usable key): 1, find the `kid-phone` service and
 `prod` environment, copy the live build (below), set this phone's `A_<hex>`
-and the merged `ALLOWED` (not `PHONES`: listing credentials needs the
-token), deploy the
+and the merged `ALLOWED` (the full `PHONES` list is not rebuilt, because
+listing credentials needs the token; this phone is appended when the list
+has room and nobody already listed is removed), deploy the
 copy, save the contacts, then replace the numbers key (phones set up by older
 firmware get one here, and a key from before 0.7.2 gets the current policy). If anything is
 missing it falls back to the full run. **Run setup again** on the page
@@ -1126,19 +1139,25 @@ carries the LAN address. Twilio's 407 echoes the top Via with `received=`
 (public IP) and `rport=` (public port of the SIP socket); the retried INVITE
 uses that public IP:port in Contact and the public IP in the SDP `c=` line.
 The SDP `m=` line keeps the local RTP port (10000). RTP is symmetric: one
-socket sends and receives, sending starts as soon as a 183 or 200 with SDP
-arrives so the NAT pinhole opens, and Twilio latches onto the source of that
-RTP. If media arrives from a different address than the SDP said, the phone
-switches its sending to that address. During a call a CRLF keepalive goes to
-the SIP server every 20 s so the remote BYE still gets through the NAT.
+socket sends and receives. On a call this phone places, sending starts as
+soon as a 183 or 200 with SDP arrives so the NAT pinhole opens. On a call
+this phone receives, the offer is remembered and sending starts only after
+the ACK (a spoofed INVITE never sees the To-tag that ACK has to carry).
+Media is accepted from the SDP address, and the port may change. It is also
+accepted from another address in Twilio's published media range
+`168.86.128.0/18` when the offer itself is in that range, because Twilio
+often sends from a sibling of the address in the SDP. A packet from any
+other address is dropped, and a packet that arrives before the offer does
+not choose where this phone sends. During a call a CRLF keepalive goes to
+the SIP peer every 20 s so the remote BYE still gets through the NAT.
 
-Registration uses the same socket. The public address learned from a
-response is kept for the next REGISTER Contact and for the SDP of an
-inbound answer (an outbound call still starts from the LAN address, as
-above). While registered and idle, a CRLF keepalive goes out every 20 s so
-an incoming INVITE can get through the home NAT. That path, and two-way
-audio on an inbound call, still needs a real handset to confirm (see Known
-issues).
+Registration uses the same socket. A REGISTER response updates only the
+address the next REGISTER publishes (`s_nat_*`). It does not change the
+public address of a call already up (`s_pub_*`); that still comes from the
+outbound INVITE's own response, and an outbound call still starts from the
+LAN address. REGISTER refresh and the registrar CRLF keepalive keep running
+during a call, without a fresh DNS lookup. That path, and two-way audio on
+an inbound call, still needs a real handset to confirm (see Known issues).
 
 ### Twilio side
 
@@ -1154,20 +1173,30 @@ issues).
 - The domain's voice URL, and each voice number's voice URL, point at one
   Twilio Function, source in `twilio/voice.js`. Three kinds of call land
   there:
-  - The phone INVITEs `sip:+E164@<domain>`. The Function dials that number
-    only if it is on **this phone's** list (`A_<6 hex>` if that variable
-    exists, even when empty; otherwise the shared `ALLOWED` union).
+  - The phone INVITEs `sip:+E164@<domain>`. Twilio passes the digest
+    username as `SipUsername`. The Function dials only when that username is
+    `kidphone-` plus 6 hex digits, the user in the angle-bracket `From` URI
+    is the same name, and the destination is on **this phone's** list
+    (`A_<6 hex>` when that variable exists, even if empty; the shared
+    `ALLOWED` union only when this phone has not published `A_<hex>` yet).
     Otherwise it says "Sorry, this phone can't call that number." and hangs
-    up. No `answerOnBridge` (see below).
-  - The phone INVITEs `sip:kidphone-XXXXXX@<domain>`. Same allow check, then
-    `<Dial><Sip>` that user with `X-Kidphone-From` set to the caller. No
-    PSTN leg, and no `answerOnBridge`, so the calling phone's NAT path stays
-    the one that already works.
-  - Someone calls the Twilio number (`To` is not a `sip:` URI). If their
-    number is on a phone's list, `<Dial answerOnBridge="true">` rings those
-    phones in `PHONES` (at most 10) with `X-Kidphone-From` set to the caller.
-    The PSTN leg is not answered, and should not be billed, until a phone
-    sends 200 OK. Anyone else gets `<Reject>` and the phone never rings.
+    up. A bare national number is not promoted to E.164. No `answerOnBridge`
+    (see below).
+  - The phone INVITEs `sip:kidphone-XXXXXX@<domain>`. Same identity and
+    allow check, then `<Dial><Sip>` that user with `X-Kidphone-From` set to
+    the digest username (not a header the INVITE carried). No PSTN leg, and
+    no `answerOnBridge`, so the calling phone's NAT path stays the one that
+    already works.
+  - Someone calls the Twilio number (`To` is not a `sip:` URI). Failed
+    STIR/SHAKEN attestation is rejected. Passed A and Passed B are accepted.
+    Passed C, no attestation, and a missing `StirVerstat` ring only when
+    `STIR_ALLOW_C` is not `0` (the setup page leaves this on, because
+    landlines often have no A/B mark). A phone whose `A_<hex>` variable is
+    absent is not rung. `<Dial answerOnBridge="true">` rings the matching
+    phones in `PHONES` (at most 10) with `X-Kidphone-From` set to that
+    checked number. The PSTN leg is not answered, and should not be billed,
+    until a phone sends 200 OK. Anyone else gets `<Reject>` and the phone
+    never rings.
     `answerOnBridge` is only used here, where the phone is the callee. It is
     not used on a call the phone itself started: with it, Twilio sent early
     media and then a 200 OK, and behind a home NAT all audio stopped at the
@@ -1382,6 +1411,11 @@ after the SIP leg is answered, which is why they show up as a short call.
   not create builds; that run stores a key with the new policy.
 - Bring-up logging is off by default: `APP_SIP_LOG_FULL 0`, and the USB host
   debug tags plus the HPRT port probe are behind `APP_USB_DEBUG` (default 0).
+- **An older phone that runs setup overwrites the call program.** Firmware
+  0.7.x uploads its own `voice.js` and rewrites `CALLER_ID`. This version
+  cannot stop that. Update the other phone first, then run setup here.
+  Caller ID is remembered, so this phone's own setup does not pick a
+  different number each time.
 - **Incoming calls, the hook and the ringer need a real phone (0.8.0).**
   The firmware registers, filters callers and builds the TwiML, but these
   have not been heard on hardware yet: a REGISTER that Twilio accepts

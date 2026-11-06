@@ -346,6 +346,8 @@ static esp_err_t h_status(httpd_req_t *req)
     case SIP_REG_OFF: break;
     }
     cJSON_AddStringToObject(t, "registered", reg);
+    cJSON_AddBoolToObject(t, "dedicated", c->tw_dedicated);
+    cJSON_AddBoolToObject(t, "stir_allow_c", c->stir_allow_c);
     /* One slot per wired button (and any slot further on that still has a
      * number or a secret mode, which config_set_pins never leaves behind). */
     int nslots = c->pins.count;
@@ -679,6 +681,10 @@ static esp_err_t h_provision(httpd_req_t *req)
     trim_copy(json_str(j, "account_sid"), sid, sizeof(sid));
     trim_copy(json_str(j, "auth_token"), token, sizeof(token));
     const bool force_full = cJSON_IsTrue(cJSON_GetObjectItem(j, "full"));
+    const bool dedicated = cJSON_IsTrue(cJSON_GetObjectItem(j, "dedicated"));
+    const cJSON *stir = cJSON_GetObjectItem(j, "stir_allow_c");
+    const bool stir_sent = cJSON_IsBool(stir);
+    const bool stir_value = stir_sent && cJSON_IsTrue(stir);
     const char *err = NULL;
     const cJSON *arr = cJSON_GetObjectItem(j, "contacts");
     if (arr) {
@@ -724,10 +730,11 @@ static esp_err_t h_provision(httpd_req_t *req)
     twilio_sip_username(want_user, sizeof(want_user));
     bool quick = !force_full && c->provisioned && strcmp(c->sip_user, want_user) == 0 &&
                  strcmp(c->account_sid, sid) == 0;
+    const bool stir_allow_c = stir_sent ? stir_value : c->stir_allow_c;
     config_wipe(c);
     free(c);
 
-    bool started = !err && twilio_provision_start(sid, token, ct, quick);
+    bool started = !err && twilio_provision_start(sid, token, ct, quick, dedicated, stir_allow_c);
     mbedtls_platform_zeroize(token, sizeof(token));
     free(ct);
     if (err) {

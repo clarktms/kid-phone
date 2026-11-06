@@ -42,6 +42,13 @@ static void test_targets(void)
     expect(call_target_parse("%2B15551230000", out, sizeof(out)) == CALL_TARGET_BAD, "bare percent");
     expect(call_target_parse("sip:%2B15551230000@dom", out, sizeof(out)) == CALL_TARGET_PSTN, "encoded plus");
     expect(strcmp(out, "+15551230000") == 0, "encoded plus canon");
+    expect(call_target_parse("15551234567", out, sizeof(out)) == CALL_TARGET_BAD, "bare digits refused");
+    expect(call_target_parse("\"Mom sip:kidphone-aabbcc\" <sip:+15551110000@dom>", out, sizeof(out)) == CALL_TARGET_PSTN,
+           "display name ignored");
+    expect(strcmp(out, "+15551110000") == 0, "bracket user wins");
+    expect(call_sip_uri_user("\"Mom sip:kidphone-aabbcc\" <sip:kidphone-DDEEFF@dom>", out, sizeof(out)), "uri user");
+    expect(strcmp(out, "kidphone-DDEEFF") == 0, "uri user raw");
+    expect(!call_sip_uri_user("Mom sip:kidphone-aabbcc@dom", out, sizeof(out)), "no bare search");
     expect(call_target_is_self("kidphone-aabbcc", "kidphone-AABBCC"), "self");
     expect(!call_target_is_self("kidphone-aabbcc", "kidphone-ddeeff"), "not self");
     expect(!call_target_is_self("+15551230000", "kidphone-aabbcc"), "number is not self");
@@ -71,21 +78,74 @@ static void test_match(void)
 static void test_merge(void)
 {
     char out[128];
-    expect(call_allow_merge("+15551110000,+15552220000", "+15551110000,+15552220000", "+15551110000", out, sizeof(out)),
+    expect(call_allow_merge("+15551110000,+15552220000", "+15551110000,+15552220000", "+15551110000", NULL, out,
+                           sizeof(out)),
            "merge ok");
     expect(strcmp(out, "+15551110000") == 0, "dropped our old number");
-    expect(call_allow_merge("+15551110000,kidphone-ddeeff", "", "kidphone-aabbcc", out, sizeof(out)), "merge add");
+    expect(call_allow_merge("+15551110000,kidphone-ddeeff", "", "kidphone-aabbcc", NULL, out, sizeof(out)), "merge add");
     expect(strcmp(out, "+15551110000,kidphone-ddeeff,kidphone-aabbcc") == 0, "union keeps the other phone");
-    /* A number both phones had stays when we drop it from our old list but
-     * the other phone's copy is not in `drop` — here the shared value still
-     * has it only because we didn't list it in drop. If it was only ours, it
-     * goes. If the other phone also published it, it remains in shared and
-     * is not in drop, so it stays. */
-    expect(call_allow_merge("+15551110000,+15553330000", "+15551110000", "", out, sizeof(out)), "drop one");
+    expect(call_allow_merge("+15551110000,+15553330000", "+15551110000", "", NULL, out, sizeof(out)), "drop one");
     expect(strcmp(out, "+15553330000") == 0, "other phone's number stays");
-    expect(call_allow_merge("", "", "", out, sizeof(out)) && out[0] == '\0', "empty merge");
-    expect(!call_allow_merge("+15551110000,+15552220000", "", "", out, 8), "too small");
+    /* The other phone's own A_ list still names a number we dropped. */
+    expect(call_allow_merge("+15551110000,+15553330000", "+15551110000", "", "+15551110000", out, sizeof(out)),
+           "kept by other phone");
+    expect(strcmp(out, "+15551110000,+15553330000") == 0, "other A_ list wins");
+    expect(call_allow_merge("", "", "", NULL, out, sizeof(out)) && out[0] == '\0', "empty merge");
+    expect(!call_allow_merge("+15551110000,+15552220000", "", "", NULL, out, 8), "too small");
     expect(out[0] == '\0', "too small clears");
+}
+
+static void test_identity(void)
+{
+    expect(!call_invite_retransmit(true, false, 0), "inbound timer off");
+    expect(call_invite_retransmit(false, false, 0), "outbound timer on");
+    expect(!call_invite_retransmit(false, true, 0), "provisional stops timer");
+    expect(!call_invite_retransmit(false, false, 180), "final stops timer");
+
+    const uint8_t va[] = {54, 172, 60, 1};
+    const uint8_t va_out[] = {54, 172, 60, 4};
+    const uint8_t sp[] = {177, 71, 206, 195};
+    const uint8_t sp_out[] = {177, 71, 206, 196};
+    const uint8_t lan[] = {192, 168, 1, 20};
+    expect(call_twilio_signaling_ip(va), "virginia edge");
+    expect(!call_twilio_signaling_ip(va_out), "past the /30");
+    expect(call_twilio_signaling_ip(sp), "sao paulo edge");
+    expect(!call_twilio_signaling_ip(sp_out), "past sao paulo");
+    expect(!call_twilio_signaling_ip(lan), "lan is not signaling");
+
+    const uint8_t med[] = {168, 86, 191, 9};
+    const uint8_t med2[] = {168, 86, 128, 1};
+    const uint8_t med_out[] = {168, 86, 192, 1};
+    const uint8_t offer[] = {168, 86, 140, 4};
+    expect(call_twilio_media_ip(med) && call_twilio_media_ip(med2), "media range");
+    expect(!call_twilio_media_ip(med_out), "past /18");
+    expect(call_rtp_source_ok(offer, offer), "same address");
+    expect(call_rtp_source_ok(offer, med), "sibling media");
+    expect(!call_rtp_source_ok(offer, lan), "lan cannot retarget");
+    expect(call_rtp_source_ok(lan, lan), "same address as the offer");
+
+    expect(!call_inbound_listed(false, "+15551110000", "+15551110000"), "missing A_ fails closed");
+    expect(call_inbound_listed(true, "+15551110000", "+1 555 111 0000"), "own list matches");
+    expect(!call_inbound_listed(true, "", "+15551110000"), "empty own list rings nobody");
+    expect(!call_inbound_listed(true, "+15551110000", "+15552220000"), "not on own list");
+
+    expect(call_stir_accept("TN-Validation-Passed-A", false), "stir A");
+    expect(call_stir_accept("TN-Validation-Passed-B", false), "stir B");
+    expect(!call_stir_accept("TN-Validation-Passed-C", false), "stir C refused");
+    expect(call_stir_accept("TN-Validation-Passed-C", true), "stir C allowed");
+    expect(!call_stir_accept("TN-Validation-Failed-A", true), "stir failed");
+    expect(!call_stir_accept("TN-Validation-Failed", true), "stir failed prefix");
+    expect(!call_stir_accept("No-TN-Validation", false), "no attestation refused");
+    expect(call_stir_accept("No-TN-Validation", true), "no attestation allowed");
+    expect(!call_stir_accept("", false) && call_stir_accept(NULL, true), "missing follows the choice");
+    expect(!call_stir_accept("something-else", true), "unknown stir refused");
+
+    expect(call_voice_url_claimable("", "https://x.twil.io/voice"), "empty voice url");
+    expect(call_voice_url_claimable("https://demo.twilio.com/welcome/voice/", "https://x.twil.io/voice"), "demo https");
+    expect(call_voice_url_claimable("http://demo.twilio.com/docs/voice.xml", "https://x.twil.io/voice"), "demo http");
+    expect(call_voice_url_claimable("https://x.twil.io/voice", "https://x.twil.io/voice"), "already ours");
+    expect(!call_voice_url_claimable("https://handler.twilio.com/twiml/EH123", "https://x.twil.io/voice"),
+           "other app left alone");
 }
 
 static void test_hook(void)
@@ -147,6 +207,7 @@ int main(void)
     test_targets();
     test_match();
     test_merge();
+    test_identity();
     test_hook();
     test_preset();
     if (g_fail) {

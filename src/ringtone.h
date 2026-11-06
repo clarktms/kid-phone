@@ -9,9 +9,10 @@
  * saved id plays that sound when that contact calls. ring_resolve() is that
  * rule, with no flash and no SIP, so the host test can pin it.
  *
- * Custom sounds are PCM in the ringtones partition (ring_store.c). A parent
- * uploads a WAV or MP3 they have the right to use; this file turns it into
- * 16 kHz mono 16-bit, at most RING_MAX_SECONDS long.
+ * Custom sounds live in the ringtones partition (ring_store.c). A parent
+ * uploads a WAV or MP3 they have the right to use. WAV is stored as 16 kHz
+ * mono PCM, capped at RING_WAV_MAX_SAMPLES. MP3 is stored compressed and
+ * decoded while it rings. Either file can be up to RING_FILE_MAX bytes.
  */
 #pragma once
 
@@ -21,14 +22,18 @@
 
 #define RING_RATE           16000
 #define RING_CUSTOM_SLOTS   4
-#define RING_MAX_SECONDS    8
-#define RING_MAX_SAMPLES    (RING_RATE * RING_MAX_SECONDS)
-#define RING_UPLOAD_MAX     (1536 * 1024)
-/* One MP3 decode buffer: 8 seconds at the highest rate we accept. */
-#define RING_MP3_SCRATCH    (48000 * RING_MAX_SECONDS)
+/* One file, MP3 or WAV. 1 MiB is about a minute of MP3 at the bitrate of a
+ * 30 s, 470 KB file, and it is the cap for a WAV before it is converted. */
+#define RING_FILE_MAX       0x100000u
+#define RING_UPLOAD_MAX     RING_FILE_MAX
+/* WAV is stored as 16 kHz mono PCM, so the same byte cap is just over 32 s. */
+#define RING_WAV_MAX_SAMPLES (RING_FILE_MAX / 2u)
+#define RING_WAV_MAX_SECONDS (RING_WAV_MAX_SAMPLES / RING_RATE)
 #define RING_VOL_DEFAULT    24
 #define RING_VOL_MAX        100
-#define RING_PREVIEW_MS     5000
+#define RING_PREVIEW_MS     15000
+#define RING_KIND_PCM       1
+#define RING_KIND_MP3       2
 
 /* 0 is the classic US ring, the sound the phone made before ringtones.
  * Ids 1..RING_TONE_COUNT-1 are the other built-ins. Custom slots are
@@ -49,13 +54,19 @@ enum {
 };
 
 /* The app partition ends at 8 MB (0x10000 + 0x7F0000). Custom sounds live
- * in the next 1 MB, which `pio run -t upload` does not write. */
+ * in the next 5 MB, which `pio run -t upload` does not write. 0.8.2 used
+ * the first 1 MB of that region with a smaller stride; those bytes still
+ * sit at the same address, and the phone moves them on first boot. */
 #define RING_PART_OFFSET    0x800000u
-#define RING_PART_SIZE      0x100000u
+#define RING_PART_SIZE      0x500000u
+#define RING_V1_PART_SIZE   0x100000u
 #define RING_APP_END        (0x10000u + 0x7F0000u)
 #define RING_TOC_BYTES      0x1000u
-#define RING_SLOT_STRIDE    0x3F000u
+#define RING_SLOT_STRIDE    0x100000u
+#define RING_V1_SLOT_STRIDE 0x3F000u
 #define RING_PART_SUBTYPE   0x40
+/* Flash is 16 MB. The free tail after ringtones is left alone. */
+#define RING_FLASH_END      0x1000000u
 
 typedef struct ring_gen {
     int tone;
@@ -83,14 +94,19 @@ int ring_resolve(int contact_tone, int global_tone);
 
 bool ring_layout_ok(void);
 
+/* How many 16 kHz samples a source of src_samples at src_rate becomes.
+ * Matches the resampler: the first index that falls off the end of the source. */
+uint32_t ring_out_samples(uint32_t src_samples, uint32_t src_rate);
+
 void ring_gen_begin(ring_gen_t *g, int tone);
 /* One 16 kHz sample at the historical loudness (volume RING_VOL_DEFAULT). */
 int16_t ring_gen_sample(ring_gen_t *g);
 int16_t ring_apply_volume(int16_t sample, int volume);
 
 /* WAV (PCM 8- or 16-bit, mono or stereo, 8–48 kHz) or MP3 into 16 kHz mono.
- * scratch is required for MP3 (RING_MP3_SCRATCH samples) and ignored for WAV.
- * *truncated is set when the file was longer than max_out. */
+ * scratch is unused (kept so older callers still compile). *truncated is set
+ * when the file was longer than max_out. MP3 output is for tests; the phone
+ * stores an MP3 compressed and decodes it while ringing. */
 bool ring_decode(const uint8_t *in, size_t len, int16_t *out, uint32_t max_out,
                  int16_t *scratch, uint32_t scratch_n, uint32_t *nsamples, bool *truncated,
                  char *err, size_t err_len);
@@ -99,3 +115,26 @@ bool ring_decode(const uint8_t *in, size_t len, int16_t *out, uint32_t max_out,
 bool ring_mp3_to_mono(const uint8_t *in, size_t len, int16_t *mono, uint32_t max_mono,
                       uint32_t *nsamples, uint32_t *rate_hz, bool *truncated,
                       char *err, size_t err_len);
+
+/* Count source samples. Does not keep PCM. Fails if no frame decodes, or the
+ * rate is outside 8–48 kHz, or the rate changes mid-file. */
+bool ring_mp3_probe(const uint8_t *in, size_t len, uint32_t *src_samples, uint32_t *rate_hz,
+                    char *err, size_t err_len);
+
+/* Whole MP3 to 16 kHz mono, at most max_out samples. */
+bool ring_mp3_decode_16k(const uint8_t *in, size_t len, int16_t *out, uint32_t max_out,
+                         uint32_t *nsamples, bool *truncated, char *err, size_t err_len);
+
+typedef int (*ring_mp3_read_fn)(void *ctx, uint32_t offset, void *dst, uint32_t n);
+
+typedef struct ring_mp3_play ring_mp3_play_t;
+
+ring_mp3_play_t *ring_mp3_play_new(void);
+void ring_mp3_play_free(ring_mp3_play_t *p);
+/* src_samples / src_rate describe one pass. pull() loops until the caller stops. */
+bool ring_mp3_play_start(ring_mp3_play_t *p, ring_mp3_read_fn read, void *ctx, uint32_t file_len,
+                         uint32_t src_samples, uint32_t src_rate);
+void ring_mp3_play_fade(ring_mp3_play_t *p, bool on);
+uint32_t ring_mp3_play_length(const ring_mp3_play_t *p);
+/* 16 kHz mono. Loops. False only after the decoder cannot continue. */
+bool ring_mp3_play_pull(ring_mp3_play_t *p, int16_t *dst, uint32_t n);

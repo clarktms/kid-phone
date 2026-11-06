@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.8.2. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.8.3. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -113,7 +113,7 @@ stays the default. The other built-in sounds are original tones made for
 this phone: a UK-style double ring, short beeps, a marimba phrase, and
 three short jingles (Bouncy, Sunny, Zigzag). They are not songs, TV themes,
 or sounds from other phones. **Preview** plays the chosen sound on the
-speaker for a few seconds. It does not play during a call.
+speaker for about 15 seconds, or until **Stop**. It does not play during a call.
 
 Every button has its own **Ringtone when they call**. **Default** plays the
 phone ringtone. Any other choice is what you hear when that person calls.
@@ -121,11 +121,16 @@ An inbound call uses the button that person matches. Save the people (the
 **Save** under Who the phone calls) to keep those choices. Save the phone
 ringtone and the volume on the Ringtone card. They are separate.
 
-**Your own sounds.** Four slots. Upload a WAV or an MP3, up to about 1.5 MB.
-The phone keeps the first 8 seconds, as 16 kHz mono, and loops it while the
-call rings. Only upload audio you have the right to use: something you
-recorded, or a tone you made. Do not upload a song, a show theme, or a
-ringtone from another phone. A name is optional. **Remove** deletes that
+**Your own sounds.** Four slots. Upload a WAV or an MP3 of up to 1 MB.
+Only upload audio you have the right to use: something you recorded, or a
+tone you made. Do not upload a song, a show theme, or a ringtone from
+another phone. An MP3 is stored as the file you uploaded and played back
+from that file, so 1 MB is about a minute at the size of a 30-second,
+470 KB recording, and a longer quiet encoding can run past a minute. A
+WAV is converted to 16 kHz mono and the same 1 MB holds about 32 seconds;
+anything longer is cut, and the page says so. The sound loops until the
+call is answered or the caller hangs up. **Preview** on a slot plays about
+15 seconds, or until **Stop**. A name is optional. **Remove** deletes that
 slot. An empty slot falls back to the phone ringtone, and if that is empty
 too, to the classic ring. These files live in their own area of the flash.
 A USB software update leaves them in place. Holding BOOT for 10 seconds, or
@@ -418,11 +423,11 @@ What is still there after that flash, because it lives in NVS namespace
   Twilio.
 
 Uploaded sounds are not in that list. They are not in NVS. They sit in a
-1 MB `ringtones` partition that starts at 8 MB (`0x800000`), which is where
-the application ends. `pio run -t upload` does not write that region, so
-the files stay. The choice of which sound plays is the NVS above. Both
-have to remain: the files without the choice, or the choice without the
-files, is not a finished setup.
+5 MB `ringtones` partition that starts at 8 MB (`0x800000`), which is where
+the application ends, and runs through 13 MB. `pio run -t upload` does not
+write that region, so the files stay. The choice of which sound plays is
+the NVS above. Both have to remain: the files without the choice, or the
+choice without the files, is not a finished setup.
 
 The Auth Token is not in that list because the phone never stores it.
 
@@ -447,11 +452,18 @@ A USB update from 0.8.0 to 0.8.1 is this case: the phone keeps working for
 outbound calls with the login it already has, and the page asks for
 **Run setup again** so the new call program (digest username, per-phone
 allowlist, caller attestation) is what Twilio runs. 0.8.2 adds ringtones
-and does not change that call program. A phone already set up on 0.8.1
-does not need **Run setup again** for the ringtone update. The classic
-ring, the people on the buttons, and the rest of the saved settings stay.
-Uploaded sounds stay too, because that update does not write their part
-of the flash.
+and does not change that call program. 0.8.3 makes the ringtone area
+larger (1 MB to 5 MB) at the same address and does not change the call
+program either. A phone already set up on 0.8.1 or 0.8.2 does not need
+**Run setup again** for 0.8.3, and it does not need a full-chip erase.
+`pio run -t upload` writes the new partition table with the app. The
+table describes a bigger area; it does not erase NVS and it does not
+write the bytes at 8 MB, so WiFi, Twilio, the button ringtones and the
+uploaded files stay. On first boot, a sound saved by 0.8.2 (the short
+ones) is copied into the larger slots. Use this USB flash for the update.
+The browser installer still clears NVS, and ticking **Erase device**
+there deletes the uploaded files. The classic ring, the people on the
+buttons, and the rest of the saved settings stay across the USB flash.
 
 ### Factory reset
 
@@ -786,10 +798,13 @@ ending at the 8 MB mark) since 0.7.0, up from 3 MB, because each prompt
 language adds about 1 MB of PCM; the app is about 4.8 MB with three
 languages. `nvs` and `phy_init` did not move, so `pio run -t upload` from
 0.6.x keeps every NVS setting (it writes the new partition table with the
-bootloader and app). Since 0.8.2 a `ringtones` partition (subtype 0x40,
-1 MB) starts at `0x800000`, in the second half of the 16 MB flash. That
-region is not part of the image `pio run -t upload` writes, so custom
-sounds survive it. No OTA partitions.
+bootloader and app). Since 0.8.2 a `ringtones` partition (subtype 0x40)
+starts at `0x800000`, in the second half of the 16 MB flash. 0.8.3 grows
+it in place from 1 MB to 5 MB (`0x500000`, ending at `0xD00000`). The app
+partition does not move, and 3 MB at the end of the 16 MB flash stays
+free. There is still no OTA slot. That region is not part of the image
+`pio run -t upload` writes, so growing the table does not erase custom
+sounds or NVS. No full-chip erase is required for this update.
 
 `sdkconfig.defaults` adds, among others, `CONFIG_LWIP_MAX_SOCKETS=16`,
 `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` and `CONFIG_LWIP_SNTP_MAX_SERVERS=2`

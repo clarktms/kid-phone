@@ -136,11 +136,25 @@ int ring_resolve(int contact_tone, int global_tone)
 
 bool ring_layout_ok(void)
 {
-    return RING_APP_END == RING_PART_OFFSET &&
-           RING_TOC_BYTES + (uint32_t)RING_CUSTOM_SLOTS * RING_SLOT_STRIDE <= RING_PART_SIZE &&
-           (uint32_t)RING_MAX_SAMPLES * 2u <= RING_SLOT_STRIDE && (RING_SLOT_STRIDE % 4096u) == 0 &&
-           (RING_PART_OFFSET % 65536u) == 0 && RING_TONE_CUSTOM >= RING_TONE_COUNT &&
+    const uint32_t slots = RING_TOC_BYTES + (uint32_t)RING_CUSTOM_SLOTS * RING_SLOT_STRIDE;
+    const uint32_t v1 = RING_TOC_BYTES + (uint32_t)RING_CUSTOM_SLOTS * RING_V1_SLOT_STRIDE;
+    return RING_APP_END == RING_PART_OFFSET && RING_PART_OFFSET == 0x800000u &&
+           slots <= RING_PART_SIZE && v1 <= RING_V1_PART_SIZE && RING_V1_PART_SIZE < RING_PART_SIZE &&
+           RING_PART_OFFSET + RING_PART_SIZE < RING_FLASH_END &&
+           RING_FLASH_END - (RING_PART_OFFSET + RING_PART_SIZE) >= 0x200000u &&
+           RING_FILE_MAX <= RING_SLOT_STRIDE && RING_WAV_MAX_SAMPLES * 2u <= RING_SLOT_STRIDE &&
+           RING_WAV_MAX_SECONDS >= 30 && (RING_SLOT_STRIDE % 4096u) == 0 &&
+           (RING_V1_SLOT_STRIDE % 4096u) == 0 && (RING_PART_OFFSET % 65536u) == 0 &&
+           (RING_PART_SIZE % 65536u) == 0 && RING_TONE_CUSTOM >= RING_TONE_COUNT &&
            RING_TONE_FOLLOW > RING_TONE_CUSTOM + RING_CUSTOM_SLOTS;
+}
+
+uint32_t ring_out_samples(uint32_t src_samples, uint32_t src_rate)
+{
+    if (src_samples == 0 || src_rate == 0) {
+        return 0;
+    }
+    return (uint32_t)(((uint64_t)src_samples * RING_RATE + src_rate - 1u) / src_rate);
 }
 
 int16_t ring_apply_volume(int16_t sample, int volume)
@@ -361,30 +375,6 @@ static void fade_edges(int16_t *pcm, uint32_t n)
     }
 }
 
-static bool resample_mono(const int16_t *src, uint32_t src_n, uint32_t src_rate, int16_t *out, uint32_t max_out,
-                          uint32_t *out_n, bool *truncated)
-{
-    uint32_t i = 0;
-    for (; i < max_out; i++) {
-        const uint32_t idx = (uint32_t)(((uint64_t)i * src_rate) / RING_RATE);
-        if (idx >= src_n) {
-            break;
-        }
-        const uint32_t frac = (uint32_t)(((uint64_t)i * src_rate) % RING_RATE);
-        const int32_t s0 = src[idx];
-        const int32_t s1 = idx + 1 < src_n ? src[idx + 1] : s0;
-        out[i] = clamp16(s0 + (s1 - s0) * (int32_t)frac / (int32_t)RING_RATE);
-    }
-    *out_n = i;
-    if (i == max_out) {
-        const uint32_t next = (uint32_t)(((uint64_t)max_out * src_rate) / RING_RATE);
-        if (next < src_n) {
-            *truncated = true;
-        }
-    }
-    return i > 0;
-}
-
 static bool decode_wav(const uint8_t *in, size_t len, int16_t *out, uint32_t max_out, uint32_t *nsamples,
                        bool *truncated, char *err, size_t err_len)
 {
@@ -484,6 +474,8 @@ bool ring_decode(const uint8_t *in, size_t len, int16_t *out, uint32_t max_out, 
     if (truncated) {
         *truncated = false;
     }
+    (void)scratch;
+    (void)scratch_n;
     if (!in || !out || !nsamples || !truncated || max_out == 0 || len == 0) {
         fail(err, err_len, "Upload a WAV or an MP3.");
         return false;
@@ -492,22 +484,7 @@ bool ring_decode(const uint8_t *in, size_t len, int16_t *out, uint32_t max_out, 
     if (len >= 12 && memcmp(in, "RIFF", 4) == 0) {
         ok = decode_wav(in, len, out, max_out, nsamples, truncated, err, err_len);
     } else if (looks_mp3(in, len)) {
-        if (!scratch || scratch_n == 0) {
-            fail(err, err_len, "The phone could not read that MP3.");
-            return false;
-        }
-        uint32_t mono_n = 0, rate = 0;
-        bool more = false;
-        if (!ring_mp3_to_mono(in, len, scratch, scratch_n, &mono_n, &rate, &more, err, err_len)) {
-            return false;
-        }
-        if (more) {
-            *truncated = true;
-        }
-        ok = resample_mono(scratch, mono_n, rate, out, max_out, nsamples, truncated);
-        if (!ok) {
-            fail(err, err_len, "That MP3 had no sound.");
-        }
+        ok = ring_mp3_decode_16k(in, len, out, max_out, nsamples, truncated, err, err_len);
     } else {
         fail(err, err_len, "Upload a WAV or an MP3.");
         ok = false;

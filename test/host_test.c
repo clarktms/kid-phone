@@ -4,11 +4,13 @@
  *       && /tmp/kidphone_host_test
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "app_config.h"
 #include "call_allow.h"
 #include "ringtone.h"
+#include "ring_sine_mp3.h"
 
 static int g_fail;
 
@@ -241,9 +243,29 @@ static size_t make_wav(uint8_t *out, unsigned rate, int ch, int bits, const int1
     return 44 + data_n;
 }
 
+typedef struct {
+    const uint8_t *p;
+    uint32_t n;
+} mem_src_t;
+
+static int mem_src_read_test(void *ctx, uint32_t offset, void *dst, uint32_t n)
+{
+    mem_src_t *m = ctx;
+    if ((uint64_t)offset + n > m->n) {
+        return -1;
+    }
+    memcpy(dst, m->p + offset, n);
+    return (int)n;
+}
+
 static void test_ringtones(void)
 {
-    expect(ring_layout_ok(), "ringtone partition sits after the app");
+    expect(ring_layout_ok(), "ringtone partition sits after the app and leaves flash free");
+    expect(RING_FILE_MAX >= 1024u * 1024u, "each sound can be at least 1 MB");
+    expect(RING_WAV_MAX_SECONDS >= 30, "a WAV can be at least 30 seconds");
+    expect(RING_PART_OFFSET == 0x800000u && RING_V1_PART_SIZE < RING_PART_SIZE, "the larger partition still starts at 8 MB");
+    expect(ring_out_samples(800, 16000) == 800, "16 kHz length is unchanged");
+    expect(ring_out_samples(44100, 44100) == 16000, "one second at 44.1 kHz is 16000 samples");
     expect(ring_builtin_count() == RING_TONE_COUNT && RING_TONE_COUNT == 7, "seven built-in tones");
     for (int i = 0; i < RING_TONE_COUNT; i++) {
         expect(ring_tone_name(i) && ring_tone_name(i)[0], "built-in has a name");
@@ -354,6 +376,49 @@ static void test_ringtones(void)
     memcpy(id3, "ID3", 3);
     int16_t scratch[64];
     expect(!ring_decode(id3, sizeof(id3), out, 50, scratch, 64, &got, &trunc, err, sizeof(err)), "a broken MP3 is refused");
+
+    uint32_t src_n = 0, rate = 0;
+    expect(ring_mp3_probe(k_mp3, k_mp3_len, &src_n, &rate, err, sizeof(err)), "a real MP3 probes");
+    expect(rate == 44100 && src_n > 44100 / 8 && src_n < 44100, "the MP3 is a short 44.1 kHz clip");
+    const uint32_t out_n = ring_out_samples(src_n, rate);
+    expect(out_n > RING_RATE / 8 && out_n < RING_RATE, "decoded length is under a second");
+
+    ring_mp3_play_t *play = ring_mp3_play_new();
+    mem_src_t mem = {k_mp3, k_mp3_len};
+    expect(play && ring_mp3_play_start(play, mem_src_read_test, &mem, k_mp3_len, src_n, rate), "playback starts");
+    int16_t *decoded = calloc(out_n + 200, sizeof(int16_t));
+    expect(decoded && ring_mp3_play_pull(play, decoded, out_n + 200), "playback loops past the end");
+    int energy = 0;
+    if (decoded && out_n > 400) {
+        for (uint32_t i = 800; i < 1000 && i < out_n; i++) {
+            energy += decoded[i] != 0;
+        }
+    }
+    expect(energy > 50, "the MP3 is audible after the encoder gap");
+    ring_mp3_play_t *again = ring_mp3_play_new();
+    mem_src_t mem2 = {k_mp3, k_mp3_len};
+    int16_t head[200];
+    expect(again && ring_mp3_play_start(again, mem_src_read_test, &mem2, k_mp3_len, src_n, rate) &&
+               ring_mp3_play_pull(again, head, 200),
+           "a second pass starts cleanly");
+    expect(decoded && memcmp(decoded + out_n, head, 200 * sizeof(int16_t)) == 0, "the loop restarts from the beginning");
+    ring_mp3_play_free(play);
+    ring_mp3_play_free(again);
+    free(decoded);
+
+    uint8_t *wrapped = calloc(1, 16u + k_mp3_len);
+    expect(wrapped != NULL, "id3 buffer");
+    if (wrapped) {
+        memcpy(wrapped, "ID3", 3);
+        wrapped[3] = 3;
+        wrapped[9] = 6; /* 6 bytes of padding, then the file */
+        memcpy(wrapped + 16, k_mp3, k_mp3_len);
+    }
+    uint32_t src2 = 0, rate2 = 0;
+    expect(wrapped && ring_mp3_probe(wrapped, 16u + k_mp3_len, &src2, &rate2, err, sizeof(err)) && src2 == src_n && rate2 == rate,
+           "an ID3 tag is skipped");
+    free(wrapped);
+    expect(!ring_mp3_probe((const uint8_t *)"not-audio", 9, &src2, &rate2, err, sizeof(err)), "random bytes are not an MP3");
 }
 
 int main(void)

@@ -3,10 +3,13 @@
 # partition grew from 0x300000 to 0x7F0000 in 0.7.0 for the Catalan and
 # Spanish prompts (about 1 MB of PCM per language); it ends at the 8 MB mark.
 # ringtones starts there, in the second 8 MB of the N16R8's 16 MB flash.
-# `pio run -t upload` writes the bootloader, this table and the app. It does
-# not write 0x800000, so custom sounds survive that update. Subtype 0x40 is
-# the phone's own layout (ring_store.c), not a FAT or SPIFFS image.
+# 0.8.2 used 1 MB. 0.8.3 grows it in place to 5 MB (through 0xD00000).
+# The app partition does not move. `pio run -t upload` writes the bootloader,
+# this table and the app. It does not write 0x800000, so custom sounds and
+# NVS survive that update: no full-chip erase and no setup again.
+# 3 MB at the end of the 16 MB flash stays free. There is still no OTA slot.
+# Subtype 0x40 is the phone's own layout (ring_store.c), not FAT or SPIFFS.
 nvs,      data, nvs,     0x9000,  0x6000,
 phy_init, data, phy,     0xf000,  0x1000,
 factory,  app,  factory, 0x10000, 0x7F0000,
-ringtones, data, 0x40,   0x800000, 0x100000,
+ringtones, data, 0x40,   0x800000, 0x500000,

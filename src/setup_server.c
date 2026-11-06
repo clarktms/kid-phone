@@ -398,7 +398,8 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rg, "tone", c->ring_tone);
     cJSON_AddNumberToObject(rg, "volume", c->ring_vol);
     cJSON_AddNumberToObject(rg, "volume_default", RING_VOL_DEFAULT);
-    cJSON_AddNumberToObject(rg, "max_seconds", RING_MAX_SECONDS);
+    cJSON_AddNumberToObject(rg, "max_seconds", RING_WAV_MAX_SECONDS);
+    cJSON_AddNumberToObject(rg, "max_bytes", RING_FILE_MAX);
     cJSON *builtins = cJSON_AddArrayToObject(rg, "builtins");
     for (int i = 0; i < ring_builtin_count(); i++) {
         cJSON *t = cJSON_CreateObject();
@@ -408,15 +409,15 @@ static esp_err_t h_status(httpd_req_t *req)
     }
     cJSON *custom = cJSON_AddArrayToObject(rg, "custom");
     for (int i = 0; i < RING_CUSTOM_SLOTS; i++) {
-        char name[24];
-        uint32_t samples = 0;
-        ring_store_get(i, name, sizeof(name), &samples);
+        ring_slot_info_t info;
+        ring_store_info(i, &info);
         cJSON *t = cJSON_CreateObject();
         cJSON_AddNumberToObject(t, "slot", i + 1);
         cJSON_AddNumberToObject(t, "id", ring_custom_id(i));
-        cJSON_AddStringToObject(t, "name", name);
-        cJSON_AddNumberToObject(t, "seconds", (double)samples / (double)RING_RATE);
-        cJSON_AddBoolToObject(t, "empty", samples == 0);
+        cJSON_AddStringToObject(t, "name", info.name);
+        const double seconds = info.rate ? (double)info.samples / (double)info.rate : 0;
+        cJSON_AddNumberToObject(t, "seconds", seconds);
+        cJSON_AddBoolToObject(t, "empty", info.kind == 0);
         cJSON_AddItemToArray(custom, t);
     }
     cfg_pins_t pre;
@@ -1765,7 +1766,7 @@ static esp_err_t h_ringer_preview(httpd_req_t *req)
 static uint8_t *read_upload(httpd_req_t *req, char *err, size_t err_len)
 {
     if (req->content_len == 0 || req->content_len > RING_UPLOAD_MAX) {
-        snprintf(err, err_len, "That file is too big. Use a WAV or MP3 of at most 8 seconds.");
+        snprintf(err, err_len, "That file is too big. Each sound can be up to 1 MB.");
         return NULL;
     }
     uint8_t *b = heap_caps_malloc(req->content_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1804,44 +1805,52 @@ static esp_err_t h_ringtone_upload(httpd_req_t *req)
         return send_msg(req, "400 Bad Request", false, err);
     }
     ringer_preview_stop();
-    const bool is_wav = req->content_len >= 12 && memcmp(raw, "RIFF", 4) == 0;
-    int16_t *pcm = heap_caps_malloc(RING_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    int16_t *scratch = NULL;
-    if (!is_wav) {
-        scratch = heap_caps_malloc(RING_MP3_SCRATCH * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
-    if (!pcm || (!is_wav && !scratch)) {
-        free(raw);
-        free(pcm);
-        free(scratch);
-        return send_msg(req, "500 Internal Server Error", false, "The phone could not hold that file. Try a shorter one.");
-    }
-    uint32_t nsamples = 0;
-    bool truncated = false;
-    const bool ok = ring_decode(raw, req->content_len, pcm, RING_MAX_SAMPLES, scratch, RING_MP3_SCRATCH, &nsamples,
-                                &truncated, err, sizeof(err));
-    mbedtls_platform_zeroize(raw, req->content_len);
-    free(raw);
-    if (scratch) {
-        mbedtls_platform_zeroize(scratch, RING_MP3_SCRATCH * sizeof(int16_t));
-        free(scratch);
-    }
-    if (!ok) {
-        mbedtls_platform_zeroize(pcm, RING_MAX_SAMPLES * sizeof(int16_t));
-        free(pcm);
-        return send_msg(req, "400 Bad Request", false, err[0] ? err : "That file could not be used.");
-    }
     char name[24];
     query_name(req, slot, name, sizeof(name));
-    const esp_err_t saved = ring_store_write(slot, name, pcm, nsamples);
-    mbedtls_platform_zeroize(pcm, RING_MAX_SAMPLES * sizeof(int16_t));
-    free(pcm);
+    const bool is_wav = req->content_len >= 12 && memcmp(raw, "RIFF", 4) == 0;
+    esp_err_t saved = ESP_FAIL;
+    bool truncated = false;
+    unsigned saved_seconds = 0;
+    if (is_wav) {
+        int16_t *pcm = heap_caps_malloc(RING_WAV_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!pcm) {
+            mbedtls_platform_zeroize(raw, req->content_len);
+            free(raw);
+            return send_msg(req, "500 Internal Server Error", false, "The phone could not hold that file. Try a shorter one.");
+        }
+        uint32_t nsamples = 0;
+        const bool ok = ring_decode(raw, req->content_len, pcm, RING_WAV_MAX_SAMPLES, NULL, 0, &nsamples, &truncated, err,
+                                    sizeof(err));
+        mbedtls_platform_zeroize(raw, req->content_len);
+        free(raw);
+        if (!ok) {
+            mbedtls_platform_zeroize(pcm, RING_WAV_MAX_SAMPLES * sizeof(int16_t));
+            free(pcm);
+            return send_msg(req, "400 Bad Request", false, err[0] ? err : "That file could not be used.");
+        }
+        saved = ring_store_write_pcm(slot, name, pcm, nsamples);
+        saved_seconds = (unsigned)((nsamples + RING_RATE - 1u) / RING_RATE);
+        mbedtls_platform_zeroize(pcm, RING_WAV_MAX_SAMPLES * sizeof(int16_t));
+        free(pcm);
+    } else {
+        uint32_t src_n = 0;
+        uint32_t rate = 0;
+        const bool ok = ring_mp3_probe(raw, req->content_len, &src_n, &rate, err, sizeof(err));
+        if (!ok) {
+            mbedtls_platform_zeroize(raw, req->content_len);
+            free(raw);
+            return send_msg(req, "400 Bad Request", false, err[0] ? err : "That file could not be used.");
+        }
+        saved = ring_store_write_mp3(slot, name, raw, (uint32_t)req->content_len, src_n, rate);
+        mbedtls_platform_zeroize(raw, req->content_len);
+        free(raw);
+    }
     if (saved != ESP_OK) {
         return send_msg(req, "500 Internal Server Error", false, "Could not store that sound. Try again.");
     }
     char msg[96];
     if (truncated) {
-        snprintf(msg, sizeof(msg), "Saved the first %d seconds.", RING_MAX_SECONDS);
+        snprintf(msg, sizeof(msg), "Saved the first %u seconds.", saved_seconds);
     } else {
         snprintf(msg, sizeof(msg), "Saved.");
     }

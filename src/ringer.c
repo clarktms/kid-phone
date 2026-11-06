@@ -1,6 +1,7 @@
 #include "ringer.h"
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "driver/gpio.h"
@@ -27,6 +28,13 @@ static uint32_t s_applied_gen;
 static _Atomic int s_configured;
 static _Atomic int s_preview_tone;
 static _Atomic uint32_t s_preview_until;
+static ring_mp3_play_t *s_mp3;
+
+static int read_slot(void *ctx, uint32_t offset, void *dst, uint32_t n)
+{
+    const int slot = (int)(intptr_t)ctx;
+    return ring_store_read_bytes(slot, offset, dst, n) ? (int)n : -1;
+}
 
 static void close_i2s(void)
 {
@@ -109,6 +117,36 @@ static int tone_playable(int tone, int *slot, uint32_t *samples)
     return RING_TONE_CLASSIC;
 }
 
+static void render_block(int16_t *mono, int kind, int slot, uint32_t slot_n, uint32_t *pos, ring_gen_t *gen)
+{
+    if (kind == RING_KIND_MP3) {
+        if (!s_mp3 || !ring_mp3_play_pull(s_mp3, mono, RING_FRAMES)) {
+            memset(mono, 0, RING_FRAMES * sizeof(mono[0]));
+        }
+        return;
+    }
+    if (slot >= 0) {
+        if (!ring_store_read(slot, *pos, mono, RING_FRAMES)) {
+            memset(mono, 0, RING_FRAMES * sizeof(mono[0]));
+        }
+        *pos += RING_FRAMES;
+        if (slot_n) {
+            *pos %= slot_n;
+        }
+        return;
+    }
+    for (int i = 0; i < RING_FRAMES; i++) {
+        mono[i] = ring_gen_sample(gen);
+    }
+}
+
+static void fade_out(int16_t *mono)
+{
+    for (int i = 0; i < RING_FRAMES; i++) {
+        mono[i] = (int16_t)((int32_t)mono[i] * (RING_FRAMES - i) / RING_FRAMES);
+    }
+}
+
 static void ringer_task(void *arg)
 {
     (void)arg;
@@ -117,6 +155,7 @@ static void ringer_task(void *arg)
     ring_gen_t gen;
     int playing = -2;
     int slot = -1;
+    int kind = 0;
     uint32_t slot_n = 0;
     uint32_t pos = 0;
     while (1) {
@@ -148,11 +187,14 @@ static void ringer_task(void *arg)
         }
 
         const int volume = config_ring_volume();
-        if (tone < 0) {
+        /* One quiet ramp when the call is answered or the preview ends,
+         * then silence. The ramp is this task only; answering does not wait. */
+        const bool stopping = tone < 0 && playing != -2;
+        if (tone < 0 && !stopping) {
             playing = -2;
             memset(buf, 0, sizeof(buf));
         } else {
-            if (tone != playing) {
+            if (!stopping && tone != playing) {
                 const int contact = sip_call_contact_index();
                 int use_slot = -1;
                 uint32_t use_n = 0;
@@ -161,25 +203,31 @@ static void ringer_task(void *arg)
                 slot = use_slot;
                 slot_n = use_n;
                 pos = 0;
-                if (slot < 0) {
+                kind = 0;
+                if (slot >= 0) {
+                    ring_slot_info_t info;
+                    if (ring_store_info(slot, &info) && info.kind == RING_KIND_MP3 && s_mp3 &&
+                        ring_mp3_play_start(s_mp3, read_slot, (void *)(intptr_t)slot, info.bytes, info.samples, info.rate)) {
+                        kind = RING_KIND_MP3;
+                    } else if (ring_store_info(slot, &info) && info.kind == RING_KIND_PCM) {
+                        kind = RING_KIND_PCM;
+                    } else {
+                        slot = -1;
+                        ring_gen_begin(&gen, RING_TONE_CLASSIC);
+                    }
+                } else {
                     ring_gen_begin(&gen, play);
                 }
                 if (st == CALL_INCOMING) {
                     ESP_LOGI(TAG, "ringtone %d for button %d", play, contact + 1);
                 }
             }
-            if (slot >= 0) {
-                if (!ring_store_read(slot, pos, mono, RING_FRAMES)) {
-                    memset(mono, 0, sizeof(mono));
-                }
-                pos += RING_FRAMES;
-                if (slot_n) {
-                    pos %= slot_n;
-                }
-            } else {
-                for (int i = 0; i < RING_FRAMES; i++) {
-                    mono[i] = ring_gen_sample(&gen);
-                }
+            render_block(mono, kind, slot, slot_n, &pos, &gen);
+            if (stopping) {
+                fade_out(mono);
+                playing = -2;
+                slot = -1;
+                kind = 0;
             }
             for (int i = 0; i < RING_FRAMES; i++) {
                 const int16_t s = ring_apply_volume(mono[i], volume);
@@ -243,7 +291,10 @@ void ringer_preview_stop(void)
 void ringer_start(void)
 {
     ring_store_init();
+    s_mp3 = ring_mp3_play_new();
     s_lock = xSemaphoreCreateMutex();
-    xTaskCreatePinnedToCore(ringer_task, "ringer", 8192, NULL, 3, NULL, 0);
+    /* Decode runs here. minimp3's scratch is on the heap; the stack still
+     * has to hold the decoder's call chain. */
+    xTaskCreatePinnedToCore(ringer_task, "ringer", 16384, NULL, 3, NULL, 0);
     ESP_LOGI(TAG, "ringer task started");
 }

@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.8.3. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.0. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -133,8 +133,9 @@ call is answered or the caller hangs up. **Preview** on a slot plays about
 15 seconds, or until **Stop**. A name is optional. **Remove** deletes that
 slot. An empty slot falls back to the phone ringtone, and if that is empty
 too, to the classic ring. These files live in their own area of the flash.
-A USB software update leaves them in place. Holding BOOT for 10 seconds, or
-Factory reset, deletes them. See Updating your phone.
+A USB software update and an update from the setup page leave them in place.
+The one USB flash that moves a phone onto 0.9.0 copies them on the first boot.
+Holding BOOT for 10 seconds, or Factory reset, deletes them. See Updating your phone.
 
 The board's **BOOT** button is for you, not the child. A short press cycles
 test tones. Holding it for 10 seconds erases every setting (see Updating
@@ -162,8 +163,9 @@ Hardware.
 
 Installing from that page clears the phone's saved settings, including on
 a phone that was already set up. WiFi is typed again on the next screen,
-and Twilio is connected again on the setup page. A USB flash from a
-development machine can keep the settings; see Updating your phone.
+and Twilio is connected again on the setup page. To update a phone that
+is already set up, use **Update firmware** on its setup page, or a USB
+flash. See Updating your phone.
 
 ### Twilio
 
@@ -361,32 +363,58 @@ restarts). The phone does not email anyone about it.
 
 ## Updating your phone
 
-There is no over-the-air update. The flash layout has one application
-partition and no OTA slot (`partitions.csv`). You put new software on the
-board from a computer, either the browser installer or a USB flash. The
-two do not treat saved settings the same way.
+There are three ways to put software on the phone. They do not treat saved
+settings the same way.
 
-### From the browser installer
+| Way | When | Settings | Uploaded sounds |
+|---|---|---|---|
+| Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
+| USB, `pio run -t upload` | Any update, and the one-time move onto 0.9.0 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot |
+| Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
+
+### From the setup page (ordinary update)
+
+On a phone already running 0.9.0, open `http://kidphone.local/` and use
+**Update firmware**. Choose the `firmware.bin` PlatformIO built
+(`.pio/build/esp32s3/firmware.bin`). That is the application only. The
+browser installer image is a different file, and the page rejects it.
+
+The page is the same setup page as the rest of the settings (it answers
+only for `kidphone.local` or the phone's own address). It refuses the
+upload during a call, checks that the file is firmware for this phone,
+writes it into the inactive slot, and restarts. The new software is
+confirmed after it has booted and joined Wi-Fi. If it crashes or never
+comes up on Wi-Fi, the phone boots the previous version on its own. The
+status card shows the running version, which slot (`app0` or `app1`), and
+why the phone last restarted.
+
+This write does not touch Wi-Fi, Twilio, the people on the buttons,
+bedtime, or the uploaded sounds.
+
+### From the browser installer (wipes settings)
 
 Open the installer page again in Chrome or Edge, plug in **COM**, and
-press **Install Kid Phone**. The image that page writes starts at the
-beginning of the flash and runs through the end of the application. The
-gap where settings are stored (`nvs` and `phy_init`, 0x9000 through
-0x10000) is filled with empty bytes when that image is built
-(`scripts/build_web_bin.sh`, `esptool merge_bin`). So a browser install
-clears the saved settings whether or not **Erase device** is ticked.
-Ticking erase is right for a first install. Unticking it does not keep
-WiFi, Twilio, buttons, bedtime, the hook, the ringer, or which ringtone
-was chosen. Uploaded sounds sit past the end of that image (at 8 MB).
-Leaving **Erase device** unticked leaves those files on the chip, but the
-choices are gone with the other settings, so you pick them again. Ticking
-**Erase device** wipes the files too.
+press **Install Kid Phone**. The page says that this wipes settings. The
+image starts at the beginning of the flash and runs through the end of
+the application. The gap where settings are stored (`nvs` and `phy_init`,
+0x9000 through 0x10000) is filled with empty bytes when that image is
+built (`scripts/build_web_bin.sh`, `esptool merge_bin`). So a browser
+install clears the saved settings whether or not **Erase device** is
+ticked. Ticking erase is right for a first install. Unticking it does not
+keep WiFi, Twilio, buttons, bedtime, the hook, the ringer, or which
+ringtone was chosen.
+
+Uploaded sounds sit past the end of that image. Leaving **Erase device**
+unticked leaves those files on the chip, but the choices are gone with
+the other settings, so you pick them again. Ticking **Erase device**
+wipes the files too.
 
 After it finishes, the page asks for WiFi again. Then open
 `http://kidphone.local/` and press **Connect** with the Account SID and
 Auth Token, the same as a first setup. The people on the buttons, the
 pins, bedtime and the rest are entered again. Update every kid phone to
-this version before any of them runs that setup.
+this version before any of them runs that setup. To update a phone and
+keep it set up, use the setup page or USB instead of this installer.
 
 ### From USB, keeping settings
 
@@ -422,12 +450,12 @@ What is still there after that flash, because it lives in NVS namespace
 - The "already set up" flag, and which call program was last installed in
   Twilio.
 
-Uploaded sounds are not in that list. They are not in NVS. They sit in a
-5 MB `ringtones` partition that starts at 8 MB (`0x800000`), which is where
-the application ends, and runs through 13 MB. `pio run -t upload` does not
-write that region, so the files stay. The choice of which sound plays is
-the NVS above. Both have to remain: the files without the choice, or the
-choice without the files, is not a finished setup.
+Uploaded sounds are not in that list. They are not in NVS. From 0.9.0 they
+sit in a `ringtones` partition at `0xB60000` (through the end of the 16 MB
+flash), four files of up to 1 MB. `pio run -t upload` and a setup-page
+update write an application slot only, so the files stay. The choice of
+which sound plays is the NVS above. Both have to remain: the files without
+the choice, or the choice without the files, is not a finished setup.
 
 The Auth Token is not in that list because the phone never stores it.
 
@@ -454,16 +482,63 @@ outbound calls with the login it already has, and the page asks for
 allowlist, caller attestation) is what Twilio runs. 0.8.2 adds ringtones
 and does not change that call program. 0.8.3 makes the ringtone area
 larger (1 MB to 5 MB) at the same address and does not change the call
-program either. A phone already set up on 0.8.1 or 0.8.2 does not need
-**Run setup again** for 0.8.3, and it does not need a full-chip erase.
-`pio run -t upload` writes the new partition table with the app. The
-table describes a bigger area; it does not erase NVS and it does not
-write the bytes at 8 MB, so WiFi, Twilio, the button ringtones and the
-uploaded files stay. On first boot, a sound saved by 0.8.2 (the short
-ones) is copied into the larger slots. Use this USB flash for the update.
-The browser installer still clears NVS, and ticking **Erase device**
-there deletes the uploaded files. The classic ring, the people on the
-buttons, and the rest of the saved settings stay across the USB flash.
+program either.
+
+0.9.0 does not change the call program either (`APP_TW_PROGRAM_VERSION`
+stays 5). A phone already set up on 0.8.1 or later does not need
+**Run setup again** for 0.9.0. It does need **one USB flash**, because
+0.8.x has a single application slot and cannot install the second slot
+over Wi-Fi. Use `pio run -t upload` and do not erase the chip. Do not use
+the browser installer for this step if the settings should stay. That
+flash writes the new bootloader (so a bad update can roll back), the new
+partition table, and app0. app0 ends before the old ringtone bytes at
+8 MB, and NVS is still at 0x9000, so Wi-Fi, Twilio, the button ringtone
+choices and the uploaded files stay on the chip. On first boot the phone
+copies those files into the ringtone partition at the end of the flash.
+Leave the phone powered for that boot. After this, later updates are
+**Update firmware** on the setup page, or USB again.
+
+### Save and restore settings
+
+The setup page can download every saved setting as a JSON file, and put
+that file back. Wi-Fi names, the Twilio login name, who each button calls,
+each button's ringtone choice, bedtime, volume, pins, the hook and the
+ringer are in the file. Uploaded ringtone audio is not. Passwords (Wi-Fi,
+the SIP password, the numbers-key secret, the mail password) are left out
+unless **Include passwords** is ticked, and the page says the file then
+contains passwords. The Twilio Auth Token is never stored, so it is never
+in the file. A restore during a call is refused.
+
+### If the phone loses the network
+
+Wi-Fi already reconnects on its own: it scans, tries the saved networks
+strongest first, and waits 10 seconds, doubling up to 60 seconds, and
+never gives up. A working connection is kept (no roaming while it is up).
+When Wi-Fi returns, or the phone's address changes, it registers with
+Twilio again immediately. A registration that fails or expires is retried
+with a backoff, and a healthy registration is refreshed at half its
+lifetime.
+
+The button loop and the SIP task feed a 30 second watchdog. If either one
+stops running, the phone restarts, including during a call: a stuck loop
+is not a healthy call. A call that is proceeding does not trip it. If a
+phone that has Wi-Fi saved stays disconnected for 30 minutes and no call
+is up, it restarts. A phone with no saved network (first setup) does not.
+The status card shows why the phone last restarted.
+
+While the phone is not in a call and not recording a secret, the contact
+lights show the connection:
+
+| Connection | Handset | Contact lights |
+|---|---|---|
+| No Wi-Fi | either | All blink together, quickly |
+| Wi-Fi, not signed in to Twilio | either | All blink together, slowly |
+| Signed in | On the hook, or no hook switch | Who can be called (off at bedtime, off when that person is outside their hours) |
+| Signed in | Off the hook, before a button is pressed | All steady on |
+
+During a call the button being called blinks, as before. The onboard
+colour LED is unchanged (blue setup, green ready, red blink for no Wi-Fi,
+white while a call is up).
 
 ### Factory reset
 
@@ -492,8 +567,9 @@ The setup page then stops working, because the phone is on no WiFi. Plug
 **COM** into a computer, open the installer, and start from WiFi again.
 
 To avoid a wipe: do not hold BOOT for 10 seconds, and do not use
-**Factory reset**. To move to newer firmware and keep settings, use the
-USB flash above, not the browser installer.
+**Factory reset**. To move to newer firmware and keep settings, use
+**Update firmware** on the setup page, or the USB flash above. The
+browser installer wipes settings.
 
 A developer build that contains `src/secrets.h` seeds WiFi and SIP from
 that file when NVS is empty, including after a factory reset. The
@@ -792,19 +868,19 @@ If the upload cannot connect, hold BOOT, tap RST, release BOOT, and retry.
 Ctrl-C quits the monitor. After editing `sdkconfig.defaults`, delete
 `sdkconfig.esp32s3` so the change is picked up.
 
-Partitions (`partitions.csv`): `nvs` 0x9000 (24 KB), `phy_init` 0xf000,
-one `factory` app at 0x10000. The app partition is 0x7F0000 (about 8 MB,
-ending at the 8 MB mark) since 0.7.0, up from 3 MB, because each prompt
-language adds about 1 MB of PCM; the app is about 4.8 MB with three
-languages. `nvs` and `phy_init` did not move, so `pio run -t upload` from
-0.6.x keeps every NVS setting (it writes the new partition table with the
-bootloader and app). Since 0.8.2 a `ringtones` partition (subtype 0x40)
-starts at `0x800000`, in the second half of the 16 MB flash. 0.8.3 grows
-it in place from 1 MB to 5 MB (`0x500000`, ending at `0xD00000`). The app
-partition does not move, and 3 MB at the end of the 16 MB flash stays
-free. There is still no OTA slot. That region is not part of the image
-`pio run -t upload` writes, so growing the table does not erase custom
-sounds or NVS. No full-chip erase is required for this update.
+Partitions (`partitions.csv`): `nvs` 0x9000 (24 KB) and `phy_init` 0xf000
+have not moved since before 0.7.0, so `pio run -t upload` from 0.6.x
+keeps every NVS setting. 0.9.0 adds `otadata` at 0x10000 (8 KB), `app0`
+at 0x20000 and `app1` at 0x5C0000, each 0x5A0000 (5.625 MB; the image is
+about 4.8 MB with three prompt languages). `ringtones` (subtype 0x40)
+is at 0xB60000 and fills the rest of the 16 MB flash, still four 1 MB
+slots. app0 ends at 0x5C0000, before the 0.8.x ringtone bytes at
+0x800000, so the one USB flash that installs this table does not erase
+them. First boot copies them to 0xB60000. app1 covers 0x800000, so that
+copy has to finish before an OTA. `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
+is on: an OTA image is confirmed after Wi-Fi comes up, and a failed boot
+returns to the other slot. The task watchdog is 30 seconds and panics
+(`CONFIG_ESP_TASK_WDT_TIMEOUT_S`, `CONFIG_ESP_TASK_WDT_PANIC`).
 
 `sdkconfig.defaults` adds, among others, `CONFIG_LWIP_MAX_SOCKETS=16`,
 `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` and `CONFIG_LWIP_SNTP_MAX_SERVERS=2`
@@ -1308,8 +1384,12 @@ The setup page can do the same factory reset (`POST /api/factory_reset`,
 
 The onboard RGB light is the phone's status (table above). Each contact light
 is on while that person can be called, off when the slot is empty or they are
-outside their hours, and blinks while they are being called. When the phone
-cannot call anyone (no WiFi, or Twilio not set up) every contact light is off.
+outside their hours, and blinks while they are being called. With no call up,
+the same lights show the connection: a quick blink of every light when Wi-Fi
+is down, a slow blink when Wi-Fi is up but Twilio is not signed in, and the
+usual pattern when signed in. Off the hook, before a button is pressed, every
+light is steady on when the phone is signed in. The table is under Updating
+your phone.
 
 What the earpiece plays:
 
@@ -1773,7 +1853,10 @@ src/ringer.c/.h       optional MAX98357A I2S ringer (the matched contact's tone)
 src/ringtone.c/.h     built-in tones and WAV/MP3 decode (host-testable)
 src/ring_mp3.c        minimp3 (public domain) decoder
 src/ring_store.c/.h   uploaded sounds in the ringtones partition
-src/contact_leds.c/.h one light per contact (available / off / blinking while called or recording a secret)
+src/contact_leds.c/.h one light per contact (available / off / blinking while called or recording a secret; connection pattern when idle)
+src/health.c/.h       task watchdog, 30-minute offline restart, last-restart text, OTA confirm after Wi-Fi
+src/ota_update.c/.h   setup-page firmware.bin upload into the inactive OTA slot
+src/settings_backup.c/.h settings JSON export and import (passwords opt-in)
 src/secret.c/.h       secret messages: recording steps, mic to PSRAM at 16 kHz, the one queued secret, send task with retries
 src/smtp.c/.h         SMTP client (465 TLS or 587 STARTTLS, mbedtls + certificate bundle, AUTH PLAIN / LOGIN)
 src/mime.c/.h         email writer: multipart, base64 streamed from the buffer, RFC 2047 headers (host-testable)
@@ -1809,7 +1892,7 @@ components/resampler/ integer-ratio FIR decimator/interpolator (reusable)
 (`esp-web-tools@10.2.1`, loaded from unpkg; no other third-party requests).
 `scripts/build_web_bin.sh` merges bootloader (0x0), partition table (0x8000),
 otadata (only if `partitions.csv` has one) and the app (offset read from
-`partitions.csv`, currently 0x10000) into `web/firmware/kid_phone.bin`, with
+`partitions.csv`, app0 at 0x20000) into `web/firmware/kid_phone.bin`, with
 flash mode/freq/size read from `sdkconfig.esp32s3` (dio, 80m, 16MB), and
 writes the version into `web/manifest.json`.
 
@@ -1820,17 +1903,17 @@ scripts/build_web_bin.sh --version 0.4.0    # set the manifest version
 ```
 
 Updating a phone from the browser always erases saved settings. The merged
-image runs from offset 0 through the end of the app, and `esptool merge_bin`
-fills the gap between the partition table and the app (0x9000 to 0x10000,
+image runs from offset 0 through the end of app0, and `esptool merge_bin`
+fills the gap between the partition table and otadata (0x9000 to 0x10000,
 `nvs` and `phy_init`) with 0xFF, whether or not the erase option is ticked.
 WiFi comes back through Improv; Twilio, contacts, pins, bedtime, the hook,
 the ringer and which ringtone was chosen are entered again on the setup
 page. Uploaded sounds are past the end of this image. They remain if the
 chip was not erased, and they are wiped when **Erase device** is ticked.
-There is no OTA
-partition, so there is no in-place update that keeps settings from the
-browser. To keep settings, update over USB with `pio run -t upload` (see
-Updating your phone). The parent-facing steps are in that section. The
+The browser image is not an OTA update. To keep settings, use **Update
+firmware** on the setup page (the PlatformIO `firmware.bin`) or
+`pio run -t upload` (see Updating your phone). The parent-facing steps
+are in that section. The
 0.7.0 image is about twice the size of 0.6.0's (about 4.7 MB), so the
 browser install takes longer.
 

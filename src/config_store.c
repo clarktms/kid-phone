@@ -620,6 +620,45 @@ esp_err_t config_wifi_remove(const char *ssid)
     return err;
 }
 
+esp_err_t config_replace_wifi(const cfg_wifi_t *list, int n)
+{
+    if (!list || n < 1 || n > CFG_MAX_WIFI) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < n; i++) {
+        if (!wifi_args_ok(list[i].ssid, list[i].pass)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        for (int j = 0; j < i; j++) {
+            if (strcmp(list[i].ssid, list[j].ssid) == 0) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    lock();
+    mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
+    memcpy(s_wifi, list, sizeof(s_wifi[0]) * (size_t)n);
+    s_nwifi = n;
+    err = wifi_save_locked(h);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "replacing WiFi list failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "WiFi list replaced (%d network%s)", n, n == 1 ? "" : "s");
+    return ESP_OK;
+}
+
 /* secrets.h.example placeholders are not real values. */
 static bool __attribute__((unused)) is_placeholder(const char *v)
 {
@@ -831,7 +870,47 @@ esp_err_t config_set_contacts(const cfg_contact_t *contacts)
 /* Set (non-empty) or erase (empty) one string key. */
 static esp_err_t put_str(nvs_handle_t h, const char *key, const char *val)
 {
-    return val[0] ? nvs_set_str(h, key, val) : erase_key(h, key);
+    return val && val[0] ? nvs_set_str(h, key, val) : erase_key(h, key);
+}
+
+esp_err_t config_set_account(const char *account_sid, const char *sip_domain, const char *sip_user,
+                             const char *sip_pass, const char *caller_id, bool provisioned)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    lock();
+    copy_str(s_cfg.account_sid, sizeof(s_cfg.account_sid), account_sid);
+    copy_str(s_cfg.sip_domain, sizeof(s_cfg.sip_domain), sip_domain);
+    copy_str(s_cfg.sip_user, sizeof(s_cfg.sip_user), sip_user);
+    if (sip_pass) {
+        copy_str(s_cfg.sip_pass, sizeof(s_cfg.sip_pass), sip_pass);
+    }
+    copy_str(s_cfg.caller_id, sizeof(s_cfg.caller_id), caller_id);
+    err |= put_str(h, "tw_sid", s_cfg.account_sid);
+    err |= put_str(h, "sip_domain", s_cfg.sip_domain);
+    err |= put_str(h, "sip_user", s_cfg.sip_user);
+    if (sip_pass) {
+        err |= put_str(h, "sip_pass", s_cfg.sip_pass);
+    }
+    err |= put_str(h, "caller_id", s_cfg.caller_id);
+    err |= nvs_set_u8(h, "provisioned", provisioned ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err == ESP_OK) {
+        s_cfg.provisioned = provisioned;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving Twilio identity failed");
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, const char *svc_sid,
@@ -1353,4 +1432,38 @@ esp_err_t config_factory_reset(void)
     unlock();
     ESP_LOGW(TAG, "factory reset: config erased (%s)", esp_err_to_name(err));
     return err;
+}
+
+void config_set_boot_why(const char *why)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    if (why && why[0]) {
+        nvs_set_str(h, "boot_why", why);
+    } else {
+        erase_key(h, "boot_why");
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+void config_take_boot_why(char *out, size_t len)
+{
+    if (!out || len == 0) {
+        return;
+    }
+    out[0] = '\0';
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    size_t n = len;
+    if (nvs_get_str(h, "boot_why", out, &n) != ESP_OK) {
+        out[0] = '\0';
+    }
+    erase_key(h, "boot_why");
+    nvs_commit(h);
+    nvs_close(h);
 }

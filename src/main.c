@@ -54,6 +54,8 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "health.h"
+#include "hook.h"
 #include "audio_engine.h"
 #include "call_allow.h"
 #include "config_store.h"
@@ -567,7 +569,7 @@ void app_factory_reset(const char *source)
 {
     factory_reset_erase(source);
     vTaskDelay(pdMS_TO_TICKS(300));
-    esp_restart();
+    health_restart("factory");
 }
 
 /* Debounced active-low input, polled every APP_BUTTON_POLL_MS. Returns +1 on
@@ -702,12 +704,13 @@ static void boot_button_poll(button_t *b)
     factory_reset_erase("BOOT button held");
     int waited = 0, released_ms = 0;
     while (released_ms < APP_BUTTON_DEBOUNCE_MS && waited < APP_BOOT_RELEASE_WAIT_MS) {
+        health_feed();
         released_ms = gpio_get_level(b->gpio) ? released_ms + APP_BUTTON_POLL_MS : 0;
         waited += APP_BUTTON_POLL_MS;
         vTaskDelay(pdMS_TO_TICKS(APP_BUTTON_POLL_MS));
     }
     vTaskDelay(pdMS_TO_TICKS(300));
-    esp_restart();
+    health_restart("factory");
 }
 
 /* Contact buttons from the pins pins_apply() made live; slots whose button
@@ -749,6 +752,11 @@ static uint64_t hardware_keep(void)
 /* Hook GPIO: input, internal pull-up, other side to GND. nc selects which
  * contact the resting handset closes. gpio 0 removes the switch. */
 static bool s_hook_nc;
+
+int hook_state(void)
+{
+    return atomic_load(&s_hook_on);
+}
 
 static void hook_configure(button_t *hook)
 {
@@ -847,6 +855,7 @@ static void hook_enforce(button_t *hook)
 static void button_task(void *arg)
 {
     (void)arg;
+    health_subscribe();
     /* Slots up to CFG_MAX_CONTACTS: static, not on this small stack. */
     static button_t btn[CFG_MAX_CONTACTS];
     /* Secret mode per slot (config_slot_secret, reread on every config
@@ -875,6 +884,7 @@ static void button_task(void *arg)
     button_t boot = {.gpio = APP_BOOT_GPIO, .stable = 1, .last_raw = 1};
     uint32_t result_seen = sip_result_seq();
     while (1) {
+        health_feed();
         check_call_result(&result_seen);
         /* Pins saved on the setup page: apply them live, every 100 ms at most. */
         if (++gen_poll >= 100 / APP_BUTTON_POLL_MS) {
@@ -929,6 +939,7 @@ void app_main(void)
              APP_BOOT_GPIO, APP_FACTORY_RESET_MS);
 
     config_store_init();
+    health_init();
     /* Prompt language before anything can speak or call (sip.c sends it). */
     prompt_set_lang((prompt_lang_t)config_lang());
     /* Buttons and lights as saved (or the default wiring), before any task

@@ -23,6 +23,7 @@
 #include "app_config.h"
 #include "call_allow.h"
 #include "config_store.h"
+#include "health.h"
 #include "prompts.h"
 #include "rtp.h"
 #include "schedule.h"
@@ -1127,6 +1128,7 @@ static void start_call(int contact)
     struct addrinfo *res = NULL;
     char port[8];
     snprintf(port, sizeof(port), "%d", APP_SIP_SERVER_PORT);
+    health_feed();
     int err = getaddrinfo(s_domain, port, &hints, &res);
     if (err != 0 || !res) {
         ESP_LOGE(TAG, "DNS lookup of %s failed (%d)", s_domain, err);
@@ -1764,6 +1766,8 @@ typedef struct {
     bool contact_public;
     bool nat_retried;
     uint32_t cfg_gen;
+    char bound_ip[16];
+    bool saw_down;
 } reg_t;
 
 static reg_t R;
@@ -1812,6 +1816,7 @@ static bool reg_resolve(void)
     if (!wifi_is_connected() || !wifi_get_ip(s_local_ip, sizeof(s_local_ip))) {
         return false;
     }
+    health_feed();
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM};
     struct addrinfo *res = NULL;
     char port[8];
@@ -1928,6 +1933,8 @@ static bool reg_take_response(const msg_t *m)
         }
         reg_set(SIP_REG_OK);
         R.fails = 0;
+        strlcpy(R.bound_ip, s_local_ip, sizeof(R.bound_ip));
+        R.saw_down = false;
         R.refresh_ms = now_ms() + (int64_t)sec * 500;
         R.keepalive_ms = now_ms() + APP_SIP_KEEPALIVE_MS;
         R.call_id[0] = '\0';
@@ -1975,6 +1982,21 @@ static void reg_poll(int64_t now)
             R.next_ms = now + R.interval;
         }
         return;
+    }
+    /* Wi-Fi came back, or the phone is on a new address. Register again
+     * now instead of waiting out the refresh. During a call, check_network
+     * ends it; the register waits until the phone is idle. */
+    char ip[16];
+    const bool up = wifi_is_connected() && wifi_get_ip(ip, sizeof(ip));
+    if (!up) {
+        R.saw_down = true;
+    } else if (!busy && (R.state == SIP_REG_OK || R.state == SIP_REG_FAILED) &&
+               (R.saw_down || (R.bound_ip[0] && strcmp(ip, R.bound_ip) != 0))) {
+        ESP_LOGI(TAG, "Wi-Fi is back or the address changed, registering again");
+        R.saw_down = false;
+        R.refresh_ms = 0;
+        R.next_ms = now;
+        R.bound_ip[0] = '\0';
     }
     if (busy) {
         if (R.state == SIP_REG_OK && s_server.sin_port && s_user[0] && s_domain[0]) {
@@ -2263,7 +2285,9 @@ static void inbound_reinvite(const msg_t *m, const struct sockaddr_in *from)
 static void sip_task(void *arg)
 {
     (void)arg;
+    health_subscribe();
     while (1) {
+        health_feed();
         struct sockaddr_in from;
         socklen_t fl = sizeof(from);
         int n = recvfrom(s_sock, s_rx, RX_BUF_BYTES, 0, (struct sockaddr *)&from, &fl);

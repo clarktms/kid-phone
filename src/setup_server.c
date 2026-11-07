@@ -6,6 +6,7 @@
 #include "cJSON.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -16,7 +17,9 @@
 #include "app_config.h"
 #include "call_allow.h"
 #include "config_store.h"
+#include "health.h"
 #include "modes.h"
+#include "ota_update.h"
 #include "pins.h"
 #include "prompts.h"
 #include "ring_store.h"
@@ -24,6 +27,7 @@
 #include "ringtone.h"
 #include "schedule.h"
 #include "secret.h"
+#include "settings_backup.h"
 #include "sip.h"
 #include "smtp.h"
 #include "twilio_provision.h"
@@ -326,6 +330,11 @@ static esp_err_t h_status(httpd_req_t *req)
     config_get(c);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    cJSON_AddStringToObject(o, "firmware_slot", running ? running->label : "");
+    cJSON *boot = cJSON_AddObjectToObject(o, "boot");
+    cJSON_AddStringToObject(boot, "code", health_boot_code());
+    cJSON_AddStringToObject(boot, "text", health_boot_text());
 
     wifi_json(cJSON_AddObjectToObject(o, "wifi"));
 
@@ -1874,6 +1883,126 @@ static esp_err_t h_ringtone_delete(httpd_req_t *req)
 }
 
 /* ---------------------------------------------------------------------------
+ * Firmware update and settings backup
+ * ------------------------------------------------------------------------- */
+
+static void ota_reboot_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(800));
+    health_restart("ota");
+}
+
+static esp_err_t h_firmware(httpd_req_t *req)
+{
+    if (!host_only(req) || !call_is_idle(req)) {
+        return ESP_OK;
+    }
+    if (twilio_provision_running()) {
+        return send_msg(req, "409 Conflict", false, "Setup is running. Try again when it has finished.");
+    }
+    if (secret_active()) {
+        return send_msg(req, "409 Conflict", false, "A secret is being recorded. Try again when it has been sent.");
+    }
+    char err[192];
+    err[0] = '\0';
+    const esp_err_t e = ota_write_request(req, err, sizeof(err));
+    if (e != ESP_OK) {
+        const char *status = e == ESP_ERR_INVALID_STATE ? "409 Conflict" : "400 Bad Request";
+        return send_msg(req, status, false, err[0] ? err : "The update did not start.");
+    }
+    const esp_err_t sent = send_msg(req, "200 OK", true, err);
+    if (xTaskCreate(ota_reboot_task, "otareb", 3072, NULL, 5, NULL) != pdPASS) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        health_restart("ota");
+    }
+    return sent;
+}
+
+static bool backup_passwords(httpd_req_t *req)
+{
+    char query[64];
+    char flag[8];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK) {
+        return false;
+    }
+    if (httpd_query_key_value(query, "passwords", flag, sizeof(flag)) != ESP_OK) {
+        return false;
+    }
+    return strcmp(flag, "1") == 0 || strcmp(flag, "true") == 0;
+}
+
+static esp_err_t h_backup_get(httpd_req_t *req)
+{
+    if (!host_only(req)) {
+        return ESP_OK;
+    }
+    char *body = settings_backup_json(backup_passwords(req));
+    if (!body) {
+        return send_msg(req, "503 Service Unavailable", false, "The phone is busy. Try again.");
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"kidphone-settings.json\"");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    const esp_err_t err = httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+    mbedtls_platform_zeroize(body, strlen(body));
+    cJSON_free(body);
+    return err;
+}
+
+static char *read_large_body(httpd_req_t *req, size_t cap)
+{
+    if (req->content_len == 0 || (size_t)req->content_len > cap) {
+        return NULL;
+    }
+    char *b = heap_caps_calloc(1, (size_t)req->content_len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!b) {
+        b = calloc(1, (size_t)req->content_len + 1);
+    }
+    if (!b) {
+        return NULL;
+    }
+    size_t got = 0;
+    int timeouts = 0;
+    while (got < (size_t)req->content_len) {
+        const int r = httpd_req_recv(req, b + got, (size_t)req->content_len - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts > 60) {
+                free(b);
+                return NULL;
+            }
+            continue;
+        }
+        timeouts = 0;
+        if (r <= 0) {
+            free(b);
+            return NULL;
+        }
+        got += (size_t)r;
+    }
+    return b;
+}
+
+static esp_err_t h_backup_post(httpd_req_t *req)
+{
+    if (!host_only(req) || !call_is_idle(req)) {
+        return ESP_OK;
+    }
+    if (twilio_provision_running()) {
+        return send_msg(req, "409 Conflict", false, "Setup is running. Try again when it has finished.");
+    }
+    char *body = read_large_body(req, 48 * 1024);
+    if (!body) {
+        return send_msg(req, "400 Bad Request", false, "The file is empty, too large, or was not readable.");
+    }
+    char err[200];
+    const bool ok = settings_backup_apply(body, (size_t)req->content_len, err, sizeof(err));
+    mbedtls_platform_zeroize(body, strlen(body));
+    free(body);
+    return send_msg(req, ok ? "200 OK" : "400 Bad Request", ok, err);
+}
+
+/* ---------------------------------------------------------------------------
  * Start
  * ------------------------------------------------------------------------- */
 
@@ -1897,7 +2026,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 24; /* 22 registered */
+    cfg.max_uri_handlers = 28; /* 25 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -1929,8 +2058,11 @@ void setup_server_start(void)
         {.uri = "/api/wifi/scan", .method = HTTP_POST, .handler = h_wifi_scan},
         {.uri = "/api/wifi/add", .method = HTTP_POST, .handler = h_wifi_add},
         {.uri = "/api/wifi/remove", .method = HTTP_POST, .handler = h_wifi_remove},
+        {.uri = "/api/firmware", .method = HTTP_POST, .handler = h_firmware},
+        {.uri = "/api/backup", .method = HTTP_GET, .handler = h_backup_get},
+        {.uri = "/api/backup", .method = HTTP_POST, .handler = h_backup_post},
     };
-    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 24, "raise max_uri_handlers");
+    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 28, "raise max_uri_handlers");
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t e = httpd_register_uri_handler(srv, &uris[i]);
         if (e != ESP_OK) {

@@ -24,4 +24,4 @@ idf_component_register(SRCS ${app_sources}
                        REQUIRES usb esp_timer driver esp_driver_i2s g711 resampler
                                 esp_wifi esp_netif esp_event nvs_flash lwip mbedtls
                                 esp_http_client esp_http_server json esp_driver_uart esp_app_format esp-tls
-                                esp_partition heap)
+                                esp_partition heap app_update spi_flash)

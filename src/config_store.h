@@ -63,6 +63,8 @@
  *   c0_rt .. c23_rt            u8, that button's ringtone. Missing = default, which plays
  *                              ring_tone. An explicit classic is stored as 0, so it is not
  *                              the same as missing.
+ *   boot_why                   str, short token for the next boot's "last restart" line
+ *                              (ota, offline, factory). Read once and erased.
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -254,6 +256,10 @@ esp_err_t config_wifi_add(const char *ssid, const char *pass, const char *evict_
  * back on WiFi; a factory reset is the way to start over). */
 esp_err_t config_wifi_remove(const char *ssid);
 
+/* Replace the saved Wi-Fi list in one write. n is 1..CFG_MAX_WIFI. SSIDs
+ * must be unique. The caller wipes the list (it holds passwords). */
+esp_err_t config_replace_wifi(const cfg_wifi_t *list, int n);
+
 /* Persist a finished Twilio setup (sets provisioned = 1). Exactly
  * CFG_MAX_CONTACTS slots from contacts[0] (empty number = unused slot). */
 esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, const char *sip_user,
@@ -262,6 +268,11 @@ esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, con
 /* Save just the SIP login, the moment Twilio accepts a new password, so a
  * setup run that stops later cannot leave the phone with a stale password. */
 esp_err_t config_set_sip_login(const char *sip_user, const char *sip_pass);
+
+/* Update the Twilio identity without touching contacts. sip_pass NULL keeps
+ * the saved password. */
+esp_err_t config_set_account(const char *account_sid, const char *sip_domain, const char *sip_user,
+                             const char *sip_pass, const char *caller_id, bool provisioned);
 
 /* Save CFG_MAX_CONTACTS contact slots (names, numbers, schedules) without
  * touching the Twilio account. The caller makes sure the set of numbers
@@ -349,3 +360,11 @@ int config_ring_for_contact(int contact);
  * pins, hook switch, ringer, secret messages).
  * Caller reboots. */
 esp_err_t config_factory_reset(void);
+
+/* Why the next boot was asked for ("ota", "offline", "factory"). A NULL or
+ * empty string clears it. */
+void config_set_boot_why(const char *why);
+
+/* Copy the saved reason and erase it, so the following boot does not repeat
+ * it. out is empty when none was saved. */
+void config_take_boot_why(char *out, size_t len);

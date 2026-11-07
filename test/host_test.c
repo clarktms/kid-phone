@@ -260,10 +260,14 @@ static int mem_src_read_test(void *ctx, uint32_t offset, void *dst, uint32_t n)
 
 static void test_ringtones(void)
 {
-    expect(ring_layout_ok(), "ringtone partition sits after the app and leaves flash free");
+    expect(ring_layout_ok(), "two OTA apps, NVS unmoved, four 1 MB sounds still fit");
     expect(RING_FILE_MAX >= 1024u * 1024u, "each sound can be at least 1 MB");
     expect(RING_WAV_MAX_SECONDS >= 30, "a WAV can be at least 30 seconds");
-    expect(RING_PART_OFFSET == 0x800000u && RING_V1_PART_SIZE < RING_PART_SIZE, "the larger partition still starts at 8 MB");
+    expect(RING_APP0_OFFSET + RING_APP_SIZE <= RING_OLD_PART_OFFSET, "the USB-written app ends before the old ringtone bytes");
+    expect(RING_PART_OFFSET == 0xB60000u && RING_PART_OFFSET + RING_PART_SIZE == RING_FLASH_END,
+           "ringtones sit at the end of the 16 MB flash");
+    expect(RING_OLD_PART_OFFSET >= RING_APP1_OFFSET && RING_OLD_PART_OFFSET < RING_APP1_OFFSET + RING_APP_SIZE,
+           "app1 covers the old ringtone address, so first boot copies them");
     expect(ring_out_samples(800, 16000) == 800, "16 kHz length is unchanged");
     expect(ring_out_samples(44100, 44100) == 16000, "one second at 44.1 kHz is 16000 samples");
     expect(ring_builtin_count() == RING_TONE_COUNT && RING_TONE_COUNT == 7, "seven built-in tones");

@@ -1,11 +1,12 @@
 /*
  * Custom ringtones in the flash partition "ringtones" (partitions.csv).
- * It starts where the application ends, so a USB update that writes the
- * bootloader, the partition table and the app leaves these sounds in place.
- * 0.8.3 grows that partition from 1 MB to 5 MB without moving it. A phone
- * that already has the short 0.8.2 sounds copies them into the larger slots
- * on first boot. A factory reset erases them. A browser install that erases
- * the whole chip erases them too.
+ * 0.9.0 moves that partition to the end of the 16 MB flash so two OTA app
+ * slots fit. The 0.8.x sounds stay at 0x800000 through the one USB flash
+ * that installs the new table (app0 ends before that address). First boot
+ * copies them here, reading every slot into RAM first because the tail of
+ * the old fourth slot overlaps this partition. A later OTA writes an app
+ * slot only, so these files stay. A factory reset erases them. A browser
+ * install that erases the whole chip erases them too.
  *
  * WAV is 16 kHz mono PCM. MP3 is the uploaded file, played by decoding it
  * from this partition while the phone rings.

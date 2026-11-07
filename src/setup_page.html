@@ -134,6 +134,8 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row"><span>Calls come from</span><span id="s-from">...</span></div>
     <div class="row"><span>This phone</span><span id="s-me">...</span></div>
     <div class="row"><span>Incoming calls</span><span id="s-reg">...</span></div>
+    <div class="row"><span>Firmware</span><span id="s-fw">...</span></div>
+    <div class="row"><span>Last restart</span><span id="s-boot">...</span></div>
     <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
@@ -351,6 +353,28 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="alert hidden" id="call-err"><b id="call-err-t"></b><span class="small" id="call-err-code"></span></div>
   </section>
 
+  <section class="card" id="c-update">
+    <h2>Update firmware</h2>
+    <p>This phone is running <b id="fw-ver">...</b>. To update it and keep Wi-Fi, Twilio, the people on the buttons, bedtime and uploaded sounds, choose the <b>firmware.bin</b> file from a PlatformIO build (<span class="small">.pio/build/esp32s3/firmware.bin</span>). The phone checks the file, installs it and restarts. If the new software never comes up on Wi-Fi, the phone switches back to this version.</p>
+    <p class="hint">Use that firmware.bin file. The browser installer is a different download, and this page will not accept it. Installing from the browser installer wipes the saved settings. A call has to be finished first. The first update onto this version, from older software, is done once from USB so the phone can gain the second firmware slot. After that, this page is the way to update.</p>
+    <label for="fw-file">Firmware file</label>
+    <input id="fw-file" type="file" accept=".bin,application/octet-stream">
+    <button type="button" id="b-fw" disabled>Update firmware</button>
+    <p class="hint" id="fw-msg"></p>
+  </section>
+
+  <section class="card" id="c-backup">
+    <h2>Save and restore settings</h2>
+    <p>Download a file of this phone's settings: Wi-Fi, Twilio, who each button calls, each button's ringtone choice, bedtime, volume and the rest. <b>Uploaded ringtone audio is not in the file.</b> After a restore onto a phone that does not already have those sounds, upload them again. The choices are restored either way.</p>
+    <label><input type="checkbox" id="bk-pw"> Include passwords</label>
+    <p class="hint" id="bk-warn">Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.</p>
+    <button type="button" id="b-bk">Download settings</button>
+    <label for="bk-file">Restore from a file</label>
+    <input id="bk-file" type="file" accept="application/json,.json">
+    <button type="button" id="b-bk-in" disabled>Restore settings</button>
+    <p class="hint" id="bk-msg"></p>
+  </section>
+
   <section class="card" id="c-wifi">
     <h2>WiFi networks</h2>
     <p>The phone remembers up to <span id="w-max">5</span> WiFi networks and joins the strongest one it can see. Taking the phone to another home? Add that home's WiFi here first, while the phone is still on this one.</p>
@@ -383,7 +407,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <details id="adv">
       <summary>Advanced</summary>
       <h3>Factory reset</h3>
-      <p>Erases everything saved on the phone: WiFi, the Twilio connection, the people on each button and their times, the call length, language, emergency presses, bedtime, secret messages, the hook and the ringer, each button's ringtone, and any sounds you uploaded. Button pins go back to GPIO 4-7 and lights 15-18. Nothing in your Twilio account is deleted. A software update from a computer's USB cable does not do this; installing again from the browser installer clears the settings, and erases uploaded sounds only if you erase the whole chip.</p>
+      <p>Erases everything saved on the phone: WiFi, the Twilio connection, the people on each button and their times, the call length, language, emergency presses, bedtime, secret messages, the hook and the ringer, each button's ringtone, and any sounds you uploaded. Button pins go back to GPIO 4-7 and lights 15-18. Nothing in your Twilio account is deleted. Update firmware on this page, and a USB flash, keep the settings and the uploaded sounds. Installing again from the browser installer wipes the settings. It erases uploaded sounds only if you erase the whole chip.</p>
       <p>Afterwards the phone is off every saved WiFi network, so this page stops working. Set it up again from the start: plug its COM port into a computer and open the installer page.</p>
       <label for="reset-word">Type RESET to confirm</label>
       <input id="reset-word" autocomplete="off" spellcheck="false" autocapitalize="characters" style="max-width: 200px">
@@ -522,6 +546,7 @@ let langDirty = false; /* voice language picked, not saved yet */
 let emDirty = false; /* emergency presses edited, not saved yet */
 let bedDirty = false, bedSig = null; /* bedtime edited, not saved yet / what the form was loaded from */
 let resetting = false; /* factory reset sent: stop polling, the phone is going away */
+let fwBusy = false;
 let pinRows = null; /* [{button, lamp}] being edited, lamp -1 = no light */
 let pinDirty = false, pinSig = null; /* pins edited, not saved yet / what the rows were loaded from */
 let secDirty = false, secSig = null; /* secret message settings edited / what the form was loaded from */
@@ -908,6 +933,12 @@ function render() {
     policyShown = true;
   }
   $("fw").textContent = "Firmware " + st.firmware;
+  const slot = st.firmware_slot ? " (" + st.firmware_slot + ")" : "";
+  setText("s-fw", (st.firmware || "") + slot);
+  const ver = $("fw-ver");
+  if (ver) ver.textContent = st.firmware || "";
+  setText("s-boot", (st.boot && st.boot.text) || "...");
+  if (!fwBusy) $("b-fw").disabled = (st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
   const set = st.settings || {};
   const mm = $("maxmin");
   if (set.max_call_minutes && document.activeElement !== mm && !mmDirty) mm.value = set.max_call_minutes;
@@ -1863,6 +1894,80 @@ $("b-tw-cancel").addEventListener("click", () => {
 });
 $("b-rerun").addEventListener("click", () => openTwilio("full",
   "Setup runs again with the people above. It gives the phone a fresh login, which fixes most call problems."));
+
+$("bk-pw").addEventListener("change", () => {
+  $("bk-warn").textContent = $("bk-pw").checked
+    ? "This file will contain the Wi-Fi password, the SIP password and the mail password. Keep it private. The Twilio Auth Token is never on the phone, so it is never in the file."
+    : "Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.";
+});
+$("b-bk").addEventListener("click", async () => {
+  const pw = $("bk-pw").checked;
+  $("bk-msg").textContent = pw ? "Downloading a file that contains passwords." : "Downloading.";
+  let res;
+  try { res = await fetch("/api/backup?passwords=" + (pw ? "1" : "0")); } catch (e) { res = null; }
+  if (!res || !res.ok) {
+    $("bk-msg").textContent = "Could not download the settings. Try again.";
+    return;
+  }
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "kidphone-settings.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  $("bk-msg").textContent = pw ? "Downloaded. This file contains passwords." : "Downloaded.";
+});
+$("bk-file").addEventListener("change", () => {
+  $("b-bk-in").disabled = !$("bk-file").files.length;
+  $("bk-msg").textContent = "";
+});
+$("b-bk-in").addEventListener("click", async () => {
+  const f = $("bk-file").files[0];
+  if (!f) return;
+  $("b-bk-in").disabled = true;
+  $("bk-msg").textContent = "Restoring.";
+  let res, j = {};
+  try {
+    res = await fetch("/api/backup", {method: "POST", headers: {"Content-Type": "application/json"}, body: f});
+    try { j = await res.json(); } catch (e) {}
+  } catch (e) { res = null; }
+  $("b-bk-in").disabled = false;
+  if (!res || !res.ok) {
+    $("bk-msg").textContent = (j && j.error) || "Could not restore. The settings were left as they are if the file was rejected.";
+    return;
+  }
+  $("bk-msg").textContent = (j && j.message) || "Settings restored.";
+  kick();
+});
+$("fw-file").addEventListener("change", () => {
+  $("fw-msg").textContent = "";
+  if (!fwBusy) $("b-fw").disabled = (st && st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
+});
+$("b-fw").addEventListener("click", async () => {
+  const f = $("fw-file").files[0];
+  if (!f) return;
+  if (st && st.call && st.call.state !== "IDLE") {
+    $("fw-msg").textContent = "Hang up the call first.";
+    return;
+  }
+  fwBusy = true;
+  $("b-fw").disabled = true;
+  $("fw-msg").textContent = "Uploading. This takes a minute. Leave this page open.";
+  let res, j = {};
+  try {
+    res = await fetch("/api/firmware", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: f});
+    try { j = await res.json(); } catch (e) {}
+  } catch (e) { res = null; }
+  if (!res || !res.ok) {
+    fwBusy = false;
+    $("b-fw").disabled = false;
+    $("fw-msg").textContent = (j && j.error) || "The update did not start.";
+    return;
+  }
+  resetting = true;
+  clearTimeout(pollTimer);
+  $("fw-msg").textContent = (j && j.message) || "Installed. The phone restarts in a few seconds.";
+});
 
 $("reset-word").addEventListener("input", () => {
   $("b-reset").disabled = $("reset-word").value.trim() !== "RESET";

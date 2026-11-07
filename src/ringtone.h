@@ -53,20 +53,34 @@ enum {
     RING_TONE_COUNT
 };
 
-/* The app partition ends at 8 MB (0x10000 + 0x7F0000). Custom sounds live
- * in the next 5 MB, which `pio run -t upload` does not write. 0.8.2 used
- * the first 1 MB of that region with a smaller stride; those bytes still
- * sit at the same address, and the phone moves them on first boot. */
-#define RING_PART_OFFSET    0x800000u
-#define RING_PART_SIZE      0x500000u
-#define RING_V1_PART_SIZE   0x100000u
-#define RING_APP_END        (0x10000u + 0x7F0000u)
-#define RING_TOC_BYTES      0x1000u
-#define RING_SLOT_STRIDE    0x100000u
-#define RING_V1_SLOT_STRIDE 0x3F000u
-#define RING_PART_SUBTYPE   0x40
-/* Flash is 16 MB. The free tail after ringtones is left alone. */
-#define RING_FLASH_END      0x1000000u
+/* 16 MB flash. NVS and phy_init stay where they have been since before
+ * 0.7.0. Two OTA apps of 0x5A0000 follow otadata. app0 ends at 0x5C0000,
+ * before the 0.8.x ringtone bytes at 0x800000, so the one USB flash that
+ * installs this table does not erase them. app1 covers that old address.
+ * First boot copies those sounds to the ringtones partition at the end of
+ * the flash (ring_store.c) before any OTA can land in app1. Four 1 MB
+ * slots still fit. 0.8.2 used a 1 MB region at 0x800000 with a smaller
+ * stride; 0.8.3 grew it in place to 5 MB. Both layouts are readable from
+ * the old address. */
+#define RING_FLASH_END       0x1000000u
+#define RING_NVS_OFFSET      0x9000u
+#define RING_NVS_SIZE        0x6000u
+#define RING_PHY_OFFSET      0xf000u
+#define RING_PHY_SIZE        0x1000u
+#define RING_OTADATA_OFFSET  0x10000u
+#define RING_OTADATA_SIZE    0x2000u
+#define RING_APP0_OFFSET     0x20000u
+#define RING_APP_SIZE        0x5A0000u
+#define RING_APP1_OFFSET     (RING_APP0_OFFSET + RING_APP_SIZE)
+#define RING_PART_OFFSET     (RING_APP1_OFFSET + RING_APP_SIZE)
+#define RING_PART_SIZE       (RING_FLASH_END - RING_PART_OFFSET)
+#define RING_OLD_PART_OFFSET 0x800000u
+#define RING_OLD_PART_SIZE   0x500000u
+#define RING_V1_PART_SIZE    0x100000u
+#define RING_TOC_BYTES       0x1000u
+#define RING_SLOT_STRIDE     0x100000u
+#define RING_V1_SLOT_STRIDE  0x3F000u
+#define RING_PART_SUBTYPE    0x40
 
 typedef struct ring_gen {
     int tone;

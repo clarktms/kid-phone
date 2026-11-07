@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
@@ -50,6 +51,7 @@ static ring_toc_v1_t s_v1;
 static ring_toc_v2_t s_v2;
 static int s_ver;
 static bool s_loaded;
+static bool s_flash_blank;
 
 static const esp_partition_t *part(void)
 {
@@ -124,6 +126,7 @@ static esp_err_t erase_span(const esp_partition_t *p, uint32_t off, uint32_t len
         }
         off += n;
         len -= n;
+        vTaskDelay(1);
     }
     return ESP_OK;
 }
@@ -140,6 +143,7 @@ static esp_err_t write_span(const esp_partition_t *p, uint32_t off, const void *
         off += n;
         b += n;
         len -= n;
+        vTaskDelay(1);
     }
     return ESP_OK;
 }
@@ -210,6 +214,7 @@ static bool load_toc(void)
     uint8_t raw[sizeof(ring_toc_v2_t)];
     if (esp_partition_read(p, 0, raw, sizeof(raw)) != ESP_OK) {
         blank_v2();
+        s_flash_blank = false;
         return true;
     }
     uint32_t magic = 0;
@@ -220,15 +225,165 @@ static bool load_toc(void)
     if (magic == RING_MAGIC && ver == RING_VERSION && nslots == RING_CUSTOM_SLOTS) {
         memcpy(&s_v2, raw, sizeof(s_v2));
         s_ver = RING_VERSION;
+        s_flash_blank = false;
         return true;
     }
     if (magic == RING_MAGIC && ver == RING_V1 && nslots == RING_CUSTOM_SLOTS && sizeof(ring_toc_v1_t) <= sizeof(raw)) {
         memcpy(&s_v1, raw, sizeof(s_v1));
         s_ver = RING_V1;
+        s_flash_blank = false;
         return true;
     }
     blank_v2();
+    s_flash_blank = true;
     return true;
+}
+
+static bool flash_read_abs(uint32_t addr, void *dst, uint32_t len)
+{
+    uint8_t *b = dst;
+    while (len) {
+        const uint32_t n = len > 0x10000u ? 0x10000u : len;
+        if (esp_flash_read(esp_flash_default_chip, b, addr, n) != ESP_OK) {
+            return false;
+        }
+        addr += n;
+        b += n;
+        len -= n;
+        /* A multi-megabyte copy at boot has to let the idle task run, or the
+         * task watchdog resets the phone in the middle of it. */
+        vTaskDelay(1);
+    }
+    return true;
+}
+
+static void *spiram_alloc(uint32_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) {
+        p = heap_caps_malloc(n, MALLOC_CAP_8BIT);
+    }
+    return p;
+}
+
+/* 0.8.2 and 0.8.3 stored sounds at 0x800000. The new partition starts at
+ * 0xB60000, which overlaps the tail of the old fourth slot, so every slot
+ * is read before anything here is erased. New slots 1-3 sit past that old
+ * slot; they are written first so a power cut before the overlapping write
+ * still leaves the old bytes readable for another try. The table of contents
+ * is written last, and only after the files, so a blank table means "try
+ * the old address again". */
+static void migrate_old_address(void)
+{
+    uint8_t raw[sizeof(ring_toc_v2_t)];
+    if (!flash_read_abs(RING_OLD_PART_OFFSET, raw, sizeof(raw))) {
+        ESP_LOGW(TAG, "could not read the previous ringtone area");
+        return;
+    }
+    uint32_t magic = 0;
+    uint16_t ver = 0, nslots = 0;
+    memcpy(&magic, raw, 4);
+    memcpy(&ver, raw + 4, 2);
+    memcpy(&nslots, raw + 6, 2);
+    if (magic != RING_MAGIC || nslots != RING_CUSTOM_SLOTS || (ver != RING_VERSION && ver != RING_V1)) {
+        return;
+    }
+    uint8_t *data[RING_CUSTOM_SLOTS] = {0};
+    uint32_t nbytes[RING_CUSTOM_SLOTS] = {0};
+    uint32_t samples[RING_CUSTOM_SLOTS] = {0};
+    uint16_t kind[RING_CUSTOM_SLOTS] = {0};
+    uint16_t rate[RING_CUSTOM_SLOTS] = {0};
+    char names[RING_CUSTOM_SLOTS][24];
+    memset(names, 0, sizeof(names));
+    bool ok = true;
+    if (ver == RING_V1) {
+        ring_toc_v1_t old;
+        memcpy(&old, raw, sizeof(old));
+        for (int i = 0; i < RING_CUSTOM_SLOTS && ok; i++) {
+            const uint32_t n = old.slot[i].samples;
+            if (n == 0) {
+                continue;
+            }
+            const uint32_t bytes = n * 2u;
+            const uint32_t off = slot_off_ver(i, RING_V1);
+            if (n > RING_RATE * 8u || off + bytes > RING_V1_PART_SIZE) {
+                ESP_LOGW(TAG, "skipping previous sound %d", i + 1);
+                continue;
+            }
+            data[i] = spiram_alloc(bytes);
+            if (!data[i] || !flash_read_abs(RING_OLD_PART_OFFSET + off, data[i], bytes)) {
+                ok = false;
+                break;
+            }
+            nbytes[i] = bytes;
+            samples[i] = n;
+            kind[i] = RING_KIND_PCM;
+            rate[i] = RING_RATE;
+            memcpy(names[i], old.slot[i].name, 23);
+        }
+    } else {
+        ring_toc_v2_t old;
+        memcpy(&old, raw, sizeof(old));
+        for (int i = 0; i < RING_CUSTOM_SLOTS && ok; i++) {
+            const uint32_t bytes = old.slot[i].bytes;
+            if (old.slot[i].kind == 0 || bytes == 0) {
+                continue;
+            }
+            const uint32_t off = slot_off_ver(i, RING_VERSION);
+            if ((old.slot[i].kind != RING_KIND_PCM && old.slot[i].kind != RING_KIND_MP3) || bytes > RING_FILE_MAX ||
+                off + bytes > RING_OLD_PART_SIZE) {
+                ESP_LOGW(TAG, "skipping previous sound %d", i + 1);
+                continue;
+            }
+            data[i] = spiram_alloc(bytes);
+            if (!data[i] || !flash_read_abs(RING_OLD_PART_OFFSET + off, data[i], bytes)) {
+                ok = false;
+                break;
+            }
+            nbytes[i] = bytes;
+            samples[i] = old.slot[i].samples;
+            kind[i] = old.slot[i].kind;
+            rate[i] = old.slot[i].rate;
+            memcpy(names[i], old.slot[i].name, 23);
+        }
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "could not read the previous sounds; they stay at the old address until the next boot");
+        for (int i = 0; i < RING_CUSTOM_SLOTS; i++) {
+            free(data[i]);
+        }
+        return;
+    }
+    int moved = 0;
+    blank_v2();
+    /* High slots first: they do not overlap the old fourth sound. */
+    for (int i = RING_CUSTOM_SLOTS - 1; i >= 0 && ok; i--) {
+        if (!data[i]) {
+            continue;
+        }
+        if (write_bytes_locked(i, data[i], nbytes[i]) != ESP_OK) {
+            ok = false;
+            break;
+        }
+        copy_name(s_v2.slot[i].name, names[i]);
+        finish_slot(i, kind[i], nbytes[i], samples[i], rate[i]);
+        moved++;
+    }
+    if (ok && !toc_write()) {
+        ok = false;
+    }
+    for (int i = 0; i < RING_CUSTOM_SLOTS; i++) {
+        free(data[i]);
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "could not finish moving the previous sounds");
+        blank_v2();
+        return;
+    }
+    s_flash_blank = false;
+    if (moved) {
+        ESP_LOGI(TAG, "moved %d saved sound%s from the previous firmware", moved, moved == 1 ? "" : "s");
+    }
 }
 
 /* Copy 0.8.2 PCM slots into the 0.8.3 layout. The new slot 0 covers every
@@ -350,7 +505,13 @@ static void info_from_current(int index, ring_slot_info_t *info)
 void ring_store_init(void)
 {
     lock();
-    if (load_toc() && s_ver == RING_V1) {
+    if (!load_toc()) {
+        unlock();
+        return;
+    }
+    if (s_flash_blank) {
+        migrate_old_address();
+    } else if (s_ver == RING_V1) {
         if (!migrate_v1()) {
             ESP_LOGW(TAG, "older sounds stay in the small slots until the next upload");
         }

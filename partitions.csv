@@ -1,15 +1,23 @@
 # Name,   Type, SubType, Offset,  Size, Flags
-# nvs and phy_init never move (saved settings survive an update). The app
-# partition grew from 0x300000 to 0x7F0000 in 0.7.0 for the Catalan and
-# Spanish prompts (about 1 MB of PCM per language); it ends at the 8 MB mark.
-# ringtones starts there, in the second 8 MB of the N16R8's 16 MB flash.
-# 0.8.2 used 1 MB. 0.8.3 grows it in place to 5 MB (through 0xD00000).
-# The app partition does not move. `pio run -t upload` writes the bootloader,
-# this table and the app. It does not write 0x800000, so custom sounds and
-# NVS survive that update: no full-chip erase and no setup again.
-# 3 MB at the end of the 16 MB flash stays free. There is still no OTA slot.
-# Subtype 0x40 is the phone's own layout (ring_store.c), not FAT or SPIFFS.
-nvs,      data, nvs,     0x9000,  0x6000,
-phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 0x7F0000,
-ringtones, data, 0x40,   0x800000, 0x500000,
+# 16 MB flash (N16R8). nvs and phy_init stay at the offsets they have had
+# since before 0.7.0, so a USB flash keeps every saved setting.
+#
+# 0.9.0 replaces the single factory app with two OTA slots and an otadata
+# page. That table cannot be applied by an OTA update of 0.8.x: the running
+# firmware has nowhere to write a second app. One USB flash
+# (`pio run -t upload`, Erase device left unticked) writes the bootloader,
+# this table, otadata and app0. app0 ends at 0x5C0000, before the 0.8.x
+# ringtone bytes at 0x800000, so that flash does not erase them. On first
+# boot the phone copies those sounds to the new ringtones partition
+# (0xB60000). Do that copy before any OTA: app1 covers 0x800000.
+#
+# Each app slot is 0x5A0000 (5.625 MB). The image is about 4.8 MB.
+# ringtones is subtype 0x40 (ring_store.c), not FAT or SPIFFS. It still
+# holds four 1 MB sounds. A later OTA writes only the inactive app slot.
+# NVS, phy_init and ringtones are not part of that write.
+nvs,       data, nvs,   0x9000,   0x6000,
+phy_init,  data, phy,   0xf000,   0x1000,
+otadata,   data, ota,   0x10000,  0x2000,
+app0,      app,  ota_0, 0x20000,  0x5A0000,
+app1,      app,  ota_1, 0x5C0000, 0x5A0000,
+ringtones, data, 0x40,  0xB60000, 0x4A0000,

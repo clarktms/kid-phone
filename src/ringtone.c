@@ -138,15 +138,24 @@ bool ring_layout_ok(void)
 {
     const uint32_t slots = RING_TOC_BYTES + (uint32_t)RING_CUSTOM_SLOTS * RING_SLOT_STRIDE;
     const uint32_t v1 = RING_TOC_BYTES + (uint32_t)RING_CUSTOM_SLOTS * RING_V1_SLOT_STRIDE;
-    return RING_APP_END == RING_PART_OFFSET && RING_PART_OFFSET == 0x800000u &&
-           slots <= RING_PART_SIZE && v1 <= RING_V1_PART_SIZE && RING_V1_PART_SIZE < RING_PART_SIZE &&
-           RING_PART_OFFSET + RING_PART_SIZE < RING_FLASH_END &&
-           RING_FLASH_END - (RING_PART_OFFSET + RING_PART_SIZE) >= 0x200000u &&
+    const uint32_t app0_end = RING_APP0_OFFSET + RING_APP_SIZE;
+    const uint32_t app1_end = RING_APP1_OFFSET + RING_APP_SIZE;
+    /* app0 ends before the old ringtone bytes, so the USB flash that writes
+     * app0 leaves them. app1 covers that old address, so the copy has to
+     * finish on first boot. NVS did not move. Both apps are 64 KB aligned.
+     * The new ringtone partition still holds four 1 MB slots and ends at
+     * the last byte of the 16 MB flash. */
+    return RING_NVS_OFFSET == 0x9000u && RING_NVS_SIZE == 0x6000u && RING_PHY_OFFSET == 0xf000u &&
+           RING_OTADATA_OFFSET == 0x10000u && RING_OTADATA_SIZE == 0x2000u && RING_APP0_OFFSET == 0x20000u &&
+           (RING_APP0_OFFSET % 0x10000u) == 0 && (RING_APP_SIZE % 0x10000u) == 0 && RING_APP_SIZE >= 0x500000u &&
+           RING_APP1_OFFSET == app0_end && app0_end <= RING_OLD_PART_OFFSET && app1_end == RING_PART_OFFSET &&
+           RING_OLD_PART_OFFSET >= RING_APP1_OFFSET && RING_OLD_PART_OFFSET < app1_end &&
+           RING_PART_OFFSET + RING_PART_SIZE == RING_FLASH_END && slots <= RING_PART_SIZE &&
+           v1 <= RING_V1_PART_SIZE && RING_V1_PART_SIZE < RING_OLD_PART_SIZE &&
            RING_FILE_MAX <= RING_SLOT_STRIDE && RING_WAV_MAX_SAMPLES * 2u <= RING_SLOT_STRIDE &&
-           RING_WAV_MAX_SECONDS >= 30 && (RING_SLOT_STRIDE % 4096u) == 0 &&
-           (RING_V1_SLOT_STRIDE % 4096u) == 0 && (RING_PART_OFFSET % 65536u) == 0 &&
-           (RING_PART_SIZE % 65536u) == 0 && RING_TONE_CUSTOM >= RING_TONE_COUNT &&
-           RING_TONE_FOLLOW > RING_TONE_CUSTOM + RING_CUSTOM_SLOTS;
+           RING_WAV_MAX_SECONDS >= 30 && (RING_SLOT_STRIDE % 4096u) == 0 && (RING_V1_SLOT_STRIDE % 4096u) == 0 &&
+           (RING_PART_OFFSET % 65536u) == 0 && (RING_PART_SIZE % 65536u) == 0 &&
+           RING_TONE_CUSTOM >= RING_TONE_COUNT && RING_TONE_FOLLOW > RING_TONE_CUSTOM + RING_CUSTOM_SLOTS;
 }
 
 uint32_t ring_out_samples(uint32_t src_samples, uint32_t src_rate)

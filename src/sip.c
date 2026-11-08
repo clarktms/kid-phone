@@ -21,6 +21,7 @@
 #include "mbedtls/md5.h"
 
 #include "app_config.h"
+#include "app_task.h"
 #include "call_allow.h"
 #include "config_store.h"
 #include "health.h"
@@ -2358,6 +2359,9 @@ void sip_start(void)
     if (!rtp_start()) {
         ESP_LOGE(TAG, "RTP init failed, calls will have no audio");
     }
-    xTaskCreatePinnedToCore(sip_task, "sip", 12288, NULL, 5, NULL, 0);
+    /* PSRAM stack: this task uses sockets, not NVS or the flash. */
+    if (app_task_create(sip_task, "sip", 12288, NULL, 5, NULL, 0, APP_TASK_PSRAM) != pdPASS) {
+        ESP_LOGE(TAG, "SIP task failed (out of PSRAM)");
+    }
     ESP_LOGI(TAG, "SIP UA ready: UDP port %d (account read from config at each call)", APP_SIP_LOCAL_PORT);
 }

@@ -17,6 +17,7 @@
 #include "mbedtls/platform_util.h"
 
 #include "app_config.h"
+#include "app_task.h"
 #include "config_store.h"
 #include "mime.h"
 #include "modes.h"
@@ -728,7 +729,10 @@ void secret_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
     assert(s_lock);
-    xTaskCreatePinnedToCore(send_task, "secret_send", APP_SECRET_STACK, NULL, 2, &s_task, 0);
+    /* PSRAM stack: mail uses sockets and the RAM config copy, not the flash. */
+    if (app_task_create(send_task, "secret_send", APP_SECRET_STACK, NULL, 2, &s_task, 0, APP_TASK_PSRAM) != pdPASS) {
+        ESP_LOGE(TAG, "secret task failed (out of PSRAM)");
+    }
 }
 
 bool secret_test(char *err, size_t err_len)

@@ -98,6 +98,7 @@
 #include "mbedtls/platform_util.h"
 
 #include "app_config.h"
+#include "app_task.h"
 #include "call_allow.h"
 
 static const char *TAG = "provision";
@@ -1993,7 +1994,8 @@ static void set_basic_auth(prov_t *p, const char *user, const char *pass)
 static bool launch(prov_t *p)
 {
     twilio_sip_username(p->sip_user, sizeof(p->sip_user));
-    if (xTaskCreatePinnedToCore(prov_task, "provision", APP_PROV_STACK, p, 4, NULL, 0) != pdPASS) {
+    /* Internal stack: the run writes NVS. */
+    if (app_task_create(prov_task, "provision", APP_PROV_STACK, p, 4, NULL, 0, APP_TASK_INTERNAL) != pdPASS) {
         mbedtls_platform_zeroize(p, sizeof(*p));
         free(p);
         s_state = ST_FAILED;

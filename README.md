@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.0. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.1. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -138,9 +138,11 @@ The one USB flash that moves a phone onto 0.9.0 copies them on the first boot.
 Holding BOOT for 10 seconds, or Factory reset, deletes them. See Updating your phone.
 
 The board's **BOOT** button is for you, not the child. A short press cycles
-test tones. Holding it for 10 seconds erases every setting (see Updating
-your phone). Holding it while you tap RST starts the ROM downloader, which
-is how a stuck flash is recovered.
+test tones. A test tone returns to silence after three minutes. The phone
+boots silent; a test tone starts only from that short press. Holding BOOT
+for 10 seconds erases every setting (see Updating your phone). Holding it
+while you tap RST starts the ROM downloader, which is how a stuck flash
+is recovered.
 
 Pins you can assign, and the ones that are reserved, are listed under
 Hardware.
@@ -369,7 +371,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, and the one-time move onto 0.9.0 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. 0.9.1 leaves them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -497,6 +499,16 @@ choices and the uploaded files stay on the chip. On first boot the phone
 copies those files into the ringtone partition at the end of the flash.
 Leave the phone powered for that boot. After this, later updates are
 **Update firmware** on the setup page, or USB again.
+
+0.9.1 does not change the call program or the partition table. A phone
+already on 0.9.0 updates over USB with `pio run -t upload` (or
+`py -m platformio run -t upload`) and keeps Wi-Fi, Twilio, the buttons
+and the uploaded sounds. Delete `sdkconfig.esp32s3` before that build if
+the tree already has one from 0.9.0, so the new PSRAM and Wi-Fi buffer
+settings are picked up. 0.9.1 boots idle. The BOOT button's test tones
+still start on a short press and return to idle after three minutes.
+Wi-Fi modem sleep stays off. The setup page and `kidphone.local` answer
+while the handset is streaming, including during a call.
 
 ### Save and restore settings
 
@@ -884,7 +896,12 @@ returns to the other slot. The task watchdog is 30 seconds and panics
 
 `sdkconfig.defaults` adds, among others, `CONFIG_LWIP_MAX_SOCKETS=16`,
 `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` and `CONFIG_LWIP_SNTP_MAX_SERVERS=2`
-(two NTP servers).
+(two NTP servers). 0.9.1 also sets `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`,
+lowers `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` to 8192 so the USB audio RX
+ring and other large allocations use PSRAM, puts mDNS buffers in PSRAM,
+and keeps Wi-Fi's internal DMA pools small (static RX 10, static TX 8)
+with the dynamic RX buffers and the TX cache in PSRAM. After editing
+`sdkconfig.defaults`, delete `sdkconfig.esp32s3` before building.
 
 ### Browser flasher
 
@@ -1375,7 +1392,7 @@ reach:
 
 | State | BOOT button (GPIO 0) | Result |
 |---|---|---|
-| idle | short press (released before 1.5 s) | cycle test modes: auto -> A -> B -> C -> D -> auto |
+| idle | short press (released before 1.5 s) | cycle test modes: idle -> A -> B -> C -> D -> idle. A test mode returns to idle after 3 minutes |
 | any | hold 1.5 s to 10 s, then let go | nothing (the status LED blinks amber from 1.5 s on as a warning) |
 | any | hold 10 s | factory reset: stop any call, erase the `kidphone` NVS namespace and the WiFi driver's copy, then reboot into setup once BOOT is released (or after 30 s if it stays held), so the strapping pin is high at the reset |
 

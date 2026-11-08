@@ -69,12 +69,14 @@
  * after a factory reset waits for it to be released so the chip does not
  * come back up in download mode.
  *   short press (released before APP_BUTTON_LONG_MS), idle: cycle the audio
- *     test modes A-D
+ *     test modes A-D. A test mode returns to idle after APP_TEST_MODE_MS
  *   hold APP_FACTORY_RESET_MS, any state: erase the NVS config (WiFi,
  *     Twilio, contacts) and reboot into setup; the status LED warns from
  *     APP_BUTTON_LONG_MS on, and releasing before the end cancels */
 #define APP_BOOT_GPIO           0
 #define APP_BUTTON_LONG_MS      1500
+/* A BOOT short-press test mode returns to idle on its own. */
+#define APP_TEST_MODE_MS        (3 * 60 * 1000)
 #define APP_FACTORY_RESET_MS    10000
 /* After the BOOT reset has erased the config, reboot anyway if the button is
  * still held this long (stuck switch). */
@@ -171,7 +173,11 @@
 
 /* Driver ring buffers, in blocks of APP_BLOCK_MS. The TX ring depth sets most
  * of the output latency; the write call blocks when it is full, which is what
- * paces the audio task to the device clock. */
+ * paces the audio task to the device clock. At 48 kHz stereo 16-bit a block
+ * is 1920 bytes, so the RX ring (8 blocks) is 15360 bytes and malloc puts it
+ * in PSRAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL is 8192). The TX ring stays
+ * at 4 blocks so that latency stays about 40 ms; that allocation is internal.
+ * Keep the RX ring above 8192 bytes or it moves back into internal RAM. */
 #define APP_TX_RING_BLOCKS      4
 #define APP_RX_RING_BLOCKS      8
 
@@ -207,7 +213,7 @@
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
 #define APP_SIP_LOCAL_PORT      5060
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.0"
+#define APP_VERSION             "0.9.1"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -285,9 +291,11 @@
 /* How long Improv waits for WiFi to come up after receiving credentials. */
 #define APP_IMPROV_CONNECT_MS   20000
 
-/* Setup web server (esp_http_server), port 80, LAN only (station interface). */
+/* Setup web server (esp_http_server), port 80, LAN only (station interface).
+ * The stack must stay at or under CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL so
+ * xTaskCreate keeps it in internal RAM. The handlers call NVS and OTA. */
 #define APP_HTTP_PORT           80
-#define APP_HTTP_STACK          20480
+#define APP_HTTP_STACK          8192
 /* Largest request body: a full contact list (CFG_MAX_CONTACTS slots with
  * schedules and secret emails) is about 14 KB. */
 #define APP_HTTP_MAX_BODY       20480

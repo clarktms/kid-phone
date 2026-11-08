@@ -37,6 +37,7 @@
  *   is not hung up by the rest of that run.
  * The board's BOOT button (APP_BOOT_GPIO, out of a child's reach):
  *   idle, short press         cycle the stage 1 audio test modes A-D
+ *                             (they return to idle after APP_TEST_MODE_MS)
  *   hold 10 s                 factory reset (erase config, reboot into setup);
  *                             the status LED warns from APP_BUTTON_LONG_MS on
  * The setup page can also factory reset (POST /api/factory_reset).
@@ -77,9 +78,11 @@
 
 static const char *TAG = "main";
 
-/* Test mode chosen with BOOT short presses while idle, or -1 for the normal idle
- * sound (the status tone, see app_mode_get). */
+/* Test mode chosen with BOOT short presses while idle, or -1 for the normal
+ * idle sound (silence, see app_mode_get). s_test_since_ms is when the current
+ * test mode started; it returns to idle after APP_TEST_MODE_MS. */
 static _Atomic int s_test_mode = -1;
+static _Atomic int64_t s_test_since_ms;
 
 /* Hook switch: -1 none, 0 off-hook (handset lifted), 1 on-hook. The button
  * task writes it; app_mode_get reads it. */
@@ -230,6 +233,16 @@ const char *app_mode_short(app_mode_t m)
     return (unsigned)m < MODE_COUNT ? k[m] : "?";
 }
 
+const char *app_mode_label(app_mode_t m)
+{
+    /* MODE_D_SILENCE is also the normal idle earpiece (on-hook, or no hook
+     * and APP_IDLE_DIAL_TONE is 0). "D" is only the BOOT test mode. */
+    if (m == MODE_D_SILENCE && atomic_load(&s_test_mode) != (int)MODE_D_SILENCE) {
+        return "idle";
+    }
+    return app_mode_short(m);
+}
+
 /* BOOT short press while idle: auto -> A -> B -> C -> D -> auto. */
 static void cycle_test_mode(void)
 {
@@ -241,7 +254,18 @@ static void cycle_test_mode(void)
     if (t < 0) {
         ESP_LOGI(TAG, "BOOT: test mode off, idle sound = %s", app_mode_name(app_mode_get()));
     } else {
+        atomic_store(&s_test_since_ms, now_ms());
         ESP_LOGI(TAG, "BOOT: test mode %s, %s", app_mode_short((app_mode_t)t), app_mode_name((app_mode_t)t));
+    }
+}
+
+/* A test mode left running returns to the normal idle sound. */
+static void test_mode_tick(void)
+{
+    const int t = atomic_load(&s_test_mode);
+    if (t >= 0 && now_ms() - atomic_load(&s_test_since_ms) >= APP_TEST_MODE_MS) {
+        atomic_store(&s_test_mode, -1);
+        ESP_LOGI(TAG, "test mode %s ended, back to idle", app_mode_short((app_mode_t)t));
     }
 }
 
@@ -885,6 +909,7 @@ static void button_task(void *arg)
     uint32_t result_seen = sip_result_seq();
     while (1) {
         health_feed();
+        test_mode_tick();
         check_call_result(&result_seen);
         /* Pins saved on the setup page: apply them live, every 100 ms at most. */
         if (++gen_poll >= 100 / APP_BUTTON_POLL_MS) {

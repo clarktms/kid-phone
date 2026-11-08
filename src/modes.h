@@ -27,6 +27,8 @@ app_mode_t app_mode_get(void);
 const char *app_mode_name(app_mode_t m);
 /* Short label for logs: "A".."D", "CALL", "RING", "SETUP", "BUSY", "NOWIFI", "PROMPT", "BEEP", "SECRET", "EMERG". */
 const char *app_mode_short(app_mode_t m);
+/* Same labels, except idle silence (no BOOT test mode selected) is "idle". */
+const char *app_mode_label(app_mode_t m);
 
 /* Last emergency override since boot (main.c, RAM only): false if none,
  * else the button's slot and how long ago it fired. Any task. */

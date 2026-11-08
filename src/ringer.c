@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "app_task.h"
 #include "config_store.h"
 #include "ring_store.h"
 #include "ringtone.h"
@@ -294,7 +295,10 @@ void ringer_start(void)
     s_mp3 = ring_mp3_play_new();
     s_lock = xSemaphoreCreateMutex();
     /* Decode runs here. minimp3's scratch is on the heap; the stack still
-     * has to hold the decoder's call chain. */
-    xTaskCreatePinnedToCore(ringer_task, "ringer", 16384, NULL, 3, NULL, 0);
+     * has to hold the decoder's call chain. Internal RAM: this task reads
+     * the ringtone partition, and a PSRAM stack faults while the cache is off. */
+    if (app_task_create(ringer_task, "ringer", 16384, NULL, 3, NULL, 0, APP_TASK_INTERNAL) != pdPASS) {
+        ESP_LOGE(TAG, "ringer task failed (out of internal RAM)");
+    }
     ESP_LOGI(TAG, "ringer task started");
 }

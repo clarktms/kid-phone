@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Start the ringer task. Call once from app_main. */
 void ringer_start(void);
@@ -22,12 +23,23 @@ bool ringer_is_configured(void);
  * on its own afterwards. Safe to call before ringer_start(). */
 void ringer_release(void);
 
-/* Play tone on the speaker for a few seconds. 0 = started, -1 = no speaker,
- * -2 = a call is up, -3 = unknown tone. An inbound ring replaces it. */
+/* Play tone on the speaker for a few seconds. 0 = started, -1 = no speaker
+ * and the earpiece monitor is off, -2 = a call is up, -3 = unknown tone.
+ * An inbound ring replaces it. */
 int ringer_preview(int tone);
 void ringer_preview_stop(void);
 
 /* Play a plain 1 kHz tone for 2 seconds on the I2S pins. Does not read a
- * saved ringtone or the volume slider. 0 = started, -1 = no speaker,
- * -2 = a call is up. An inbound ring replaces it. */
+ * saved ringtone or the volume slider. 0 = started, -1 = no speaker and the
+ * earpiece monitor is off, -2 = a call is up. An inbound ring replaces it. */
 int ringer_test(void);
+
+/* RAM only, off after every boot. While on, Preview, Test ringer, and a
+ * real ring also feed the handset earpiece. While off, a real ring stays
+ * on the loudspeaker only. */
+void ringer_earpiece_set(bool on);
+bool ringer_earpiece(void);
+
+/* One 16 kHz mono sample from that feed. False when the feed is empty.
+ * The audio task calls this. */
+bool ringer_monitor_pop(int16_t *sample);

@@ -217,7 +217,7 @@
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
 #define APP_SIP_LOCAL_PORT      5060
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.2"
+#define APP_VERSION             "0.9.3"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */

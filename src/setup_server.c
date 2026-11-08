@@ -406,6 +406,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rg, "dout", c->ring_dout);
     cJSON_AddNumberToObject(rg, "tone", c->ring_tone);
     cJSON_AddNumberToObject(rg, "volume", c->ring_vol);
+    cJSON_AddBoolToObject(rg, "earpiece", ringer_earpiece());
     cJSON_AddNumberToObject(rg, "volume_default", RING_VOL_DEFAULT);
     cJSON_AddNumberToObject(rg, "max_seconds", RING_WAV_MAX_SECONDS);
     cJSON_AddNumberToObject(rg, "max_bytes", RING_FILE_MAX);
@@ -1776,6 +1777,12 @@ static esp_err_t h_ringer_preview(httpd_req_t *req)
         ESP_LOGW(TAG, "preview refused: a call is up");
         return send_msg(req, "409 Conflict", false, "The phone is on a call.");
     }
+    if (ringer_earpiece() && ringer_is_configured()) {
+        return send_msg(req, "200 OK", true, "Playing on the speaker and in the handset.");
+    }
+    if (ringer_earpiece()) {
+        return send_msg(req, "200 OK", true, "Playing in the handset.");
+    }
     return send_msg(req, "200 OK", true, "Playing on the speaker.");
 }
 
@@ -1802,7 +1809,37 @@ static esp_err_t h_ringer_test(httpd_req_t *req)
         ESP_LOGW(TAG, "test ringer refused: a call is up");
         return send_msg(req, "409 Conflict", false, "The phone is on a call.");
     }
+    if (ringer_earpiece() && ringer_is_configured()) {
+        return send_msg(req, "200 OK", true, "Playing a 1 kHz tone on the speaker and in the handset.");
+    }
+    if (ringer_earpiece()) {
+        return send_msg(req, "200 OK", true, "Playing a 1 kHz tone in the handset.");
+    }
     return send_msg(req, "200 OK", true, "Playing a 1 kHz tone for 2 seconds.");
+}
+
+/* POST /api/ringer/earpiece {on}: RAM only. Off again after a restart. */
+static esp_err_t h_ringer_earpiece(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "That was not readable.");
+    }
+    cJSON *on = cJSON_GetObjectItem(j, "on");
+    if (!cJSON_IsBool(on)) {
+        cJSON_Delete(j);
+        return send_msg(req, "400 Bad Request", false, "Tick or untick the handset box.");
+    }
+    const bool enable = cJSON_IsTrue(on);
+    cJSON_Delete(j);
+    ringer_earpiece_set(enable);
+    ESP_LOGI(TAG, "earpiece monitor %s", enable ? "on" : "off");
+    return send_msg(req, "200 OK", true,
+                    enable ? "Preview, Test ringer, and a real ring will also play in the handset."
+                           : "The handset stays quiet for the ringer. A real ring stays on the speaker.");
 }
 
 static uint8_t *read_upload(httpd_req_t *req, char *err, size_t err_len)
@@ -2059,7 +2096,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 28; /* 26 registered */
+    cfg.max_uri_handlers = 28; /* 27 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2081,6 +2118,7 @@ void setup_server_start(void)
         {.uri = "/api/ringer", .method = HTTP_POST, .handler = h_ringer},
         {.uri = "/api/ringer/preview", .method = HTTP_POST, .handler = h_ringer_preview},
         {.uri = "/api/ringer/test", .method = HTTP_POST, .handler = h_ringer_test},
+        {.uri = "/api/ringer/earpiece", .method = HTTP_POST, .handler = h_ringer_earpiece},
         {.uri = "/api/ringtone", .method = HTTP_POST, .handler = h_ringtone_upload},
         {.uri = "/api/ringtone", .method = HTTP_DELETE, .handler = h_ringtone_delete},
         {.uri = "/api/secret", .method = HTTP_POST, .handler = h_secret},

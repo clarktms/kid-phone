@@ -18,6 +18,8 @@
 #include "modes.h"
 #include "prompts.h"
 #include "resampler.h"
+#include "ringer.h"
+#include "ringtone.h"
 #include "rtp.h"
 #include "secret.h"
 #include "usb_audio.h"
@@ -606,6 +608,47 @@ static void produce_block(app_mode_t mode, size_t out_n)
     }
 }
 
+/* 16 kHz mono from Preview / Test ringer / a real ring, repeated up to the
+ * earpiece rate (3 copies of each sample at 48 kHz) and added to both
+ * channels by pack_mono. Off, or an empty feed, leaves the block alone. */
+static uint32_t s_mon_phase = 65536;
+static int16_t s_mon_hold;
+
+static void mix_earpiece(int16_t *out, size_t n, uint32_t rate)
+{
+    if (!ringer_earpiece() || rate == 0) {
+        s_mon_phase = 65536;
+        s_mon_hold = 0;
+        return;
+    }
+    const uint32_t step = ((uint32_t)RING_RATE << 16) / rate;
+    if (step == 0) {
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        while (s_mon_phase >= 65536) {
+            int16_t s = 0;
+            s_mon_phase -= 65536;
+            if (!ringer_monitor_pop(&s)) {
+                s_mon_hold = 0;
+                s_mon_phase = 65536;
+                break;
+            }
+            s_mon_hold = s;
+        }
+        if (s_mon_hold) {
+            int32_t v = (int32_t)out[i] + s_mon_hold;
+            if (v > 32767) {
+                v = 32767;
+            } else if (v < -32768) {
+                v = -32768;
+            }
+            out[i] = (int16_t)v;
+        }
+        s_mon_phase += step;
+    }
+}
+
 static void print_stats(app_mode_t mode)
 {
     char mic[40] = "none";
@@ -671,6 +714,7 @@ static void audio_task(void *arg)
             if (E.have_spk) {
                 const size_t out_n = (size_t)E.spk.rate / 1000 * APP_BLOCK_MS;
                 produce_block(mode, out_n);
+                mix_earpiece(s_blk_out, out_n, E.spk.rate);
                 pack_mono(s_blk_out, out_n, &E.spk, s_raw_out);
                 const size_t bytes = out_n * E.spk.channels * E.spk.subframe;
                 /* Blocks until the driver ring has room: this is the pacing. */

@@ -3,14 +3,18 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "driver/gpio.h"
 #include "driver/i2s_std.h"
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "soc/gpio_sig_map.h"
 
 #include "app_config.h"
 #include "app_task.h"
@@ -42,7 +46,108 @@ static _Atomic int s_task_up;
 static _Atomic int s_preview_tone;
 static _Atomic uint32_t s_preview_until;
 static _Atomic uint32_t s_test_until;
+static _Atomic int s_earpiece;
 static ring_mp3_play_t *s_mp3;
+
+/* 16 kHz mono for the earpiece monitor. The ringer task pushes, the audio
+ * task pops. About 128 ms, in PSRAM so it does not take internal RAM. */
+#define MON_CAP 2048
+static EXT_RAM_BSS_ATTR int16_t s_mon[MON_CAP];
+static size_t s_mon_r, s_mon_n;
+static portMUX_TYPE s_mon_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void mon_clear(void)
+{
+    portENTER_CRITICAL(&s_mon_mux);
+    s_mon_r = 0;
+    s_mon_n = 0;
+    portEXIT_CRITICAL(&s_mon_mux);
+}
+
+static void mon_push(const int16_t *mono, int n)
+{
+    if (!atomic_load(&s_earpiece)) {
+        return;
+    }
+    portENTER_CRITICAL(&s_mon_mux);
+    for (int i = 0; i < n; i++) {
+        if (s_mon_n == MON_CAP) {
+            s_mon_r = (s_mon_r + 1) % MON_CAP;
+            s_mon_n--;
+        }
+        s_mon[(s_mon_r + s_mon_n) % MON_CAP] = mono[i];
+        s_mon_n++;
+    }
+    portEXIT_CRITICAL(&s_mon_mux);
+}
+
+void ringer_earpiece_set(bool on)
+{
+    atomic_store(&s_earpiece, on ? 1 : 0);
+    if (!on) {
+        mon_clear();
+    }
+}
+
+bool ringer_earpiece(void)
+{
+    return atomic_load(&s_earpiece) != 0;
+}
+
+bool ringer_monitor_pop(int16_t *sample)
+{
+    bool ok = false;
+    portENTER_CRITICAL(&s_mon_mux);
+    if (s_mon_n) {
+        *sample = s_mon[s_mon_r];
+        s_mon_r = (s_mon_r + 1) % MON_CAP;
+        s_mon_n--;
+        ok = true;
+    }
+    portEXIT_CRITICAL(&s_mon_mux);
+    return ok;
+}
+
+/* Philips I2S on I2S0: BCLK signal 22, WS signal 24, data out signal 25.
+ * MCLK is signal 23 and is not connected to a GPIO. */
+static void log_one_pin(const char *name, int gpio, uint32_t expect)
+{
+    gpio_io_config_t c = {0};
+    if (gpio_get_io_config((gpio_num_t)gpio, &c) != ESP_OK) {
+        ESP_LOGW(TAG, "%s GPIO %d: unreadable", name, gpio);
+        return;
+    }
+    ESP_LOGI(TAG,
+             "%s GPIO %d: fun %u sig %u oe %d periph %d pu %d pd %d (I2S signal %u)",
+             name, gpio, (unsigned)c.fun_sel, (unsigned)c.sig_out, (int)c.oe,
+             (int)c.oe_ctrl_by_periph, (int)c.pu, (int)c.pd, (unsigned)expect);
+    if (c.sig_out != expect || !c.oe) {
+        ESP_LOGW(TAG, "%s GPIO %d is not driven by I2S (sig %u, oe %d)", name, gpio,
+                 (unsigned)c.sig_out, (int)c.oe);
+    }
+}
+
+static void log_io(uint8_t bclk, uint8_t ws, uint8_t dout)
+{
+    /* MAX98357A: Philips, WS low = left, 8–96 kHz, no MCLK. 16-bit data
+     * accepts BCLK at 32 x fs (16-bit slots) or 64 x fs (32-bit slots). */
+    ESP_LOGI(TAG,
+             "ringer clock %u Hz, Philips, WS low = left, 16-bit in 32-bit slots, BCLK %u Hz (64 x fs), MCLK not on a pin",
+             (unsigned)RING_RATE, (unsigned)RING_RATE * 64);
+    log_one_pin("BCLK", bclk, I2S0O_BCK_OUT_IDX);
+    log_one_pin("LRC", ws, I2S0O_WS_OUT_IDX);
+    log_one_pin("DIN", dout, I2S0O_SD_OUT_IDX);
+    cfg_pins_t pins;
+    config_get_pins(&pins);
+    for (int i = 0; i < pins.count && i < CFG_MAX_CONTACTS; i++) {
+        const int b = pins.button[i];
+        const int l = pins.lamp[i];
+        if (b == bclk || b == ws || b == dout || l == bclk || l == ws || l == dout) {
+            ESP_LOGW(TAG, "ringer pin also used by button %d (button GPIO %d, light GPIO %d)", i + 1, b, l);
+        }
+    }
+    gpio_dump_io_configuration(stdout, (1ULL << bclk) | (1ULL << ws) | (1ULL << dout));
+}
 
 static int read_slot(void *ctx, uint32_t offset, void *dst, uint32_t n)
 {
@@ -137,6 +242,7 @@ static void apply_cfg(void)
     }
     atomic_store(&s_configured, 1);
     ESP_LOGI(TAG, "ringer I2S start %s", esp_err_to_name(en));
+    log_io(bclk, ws, dout);
 }
 
 /* Open the amplifier if the task has not yet. Caller does not hold s_lock. */
@@ -227,9 +333,14 @@ static void ringer_task(void *arg)
     uint32_t slot_n = 0;
     uint32_t pos = 0;
     uint32_t test_phase = 0;
-    /* 0 idle, 1 preview or inbound ring, 2 the 1 kHz test. */
+    /* 0 idle, 1 preview, 2 the 1 kHz test, 3 inbound ring. */
     int session = 0;
     uint32_t samples = 0;
+    uint32_t bytes = 0;
+    int peak_sec = 0;
+    int peak_all = 0;
+    int64_t t0 = 0;
+    int64_t next_log = 0;
     bool write_logged = false;
     while (1) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -239,14 +350,17 @@ static void ringer_task(void *arg)
         i2s_chan_handle_t tx = s_tx;
         xSemaphoreGive(s_lock);
 
-        if (!tx) {
-            if (session == 1) {
-                ESP_LOGI(TAG, "preview stop, %u samples", (unsigned)samples);
-            } else if (session == 2) {
-                ESP_LOGI(TAG, "test ringer stop, %u samples", (unsigned)samples);
+        /* No amplifier and the earpiece monitor is off: nothing to play. */
+        if (!tx && !atomic_load(&s_earpiece)) {
+            if (session) {
+                const unsigned ms = t0 ? (unsigned)((esp_timer_get_time() - t0) / 1000) : 0;
+                const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
+                ESP_LOGI(TAG, "%s stop, %u samples, %u bytes, %u ms, peak %d", what, (unsigned)samples,
+                         (unsigned)bytes, ms, peak_all);
             }
             session = 0;
             samples = 0;
+            bytes = 0;
             playing = -2;
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
@@ -353,44 +467,91 @@ static void ringer_task(void *arg)
             heard = session;
         }
         if (heard != session) {
-            if (session == 1) {
-                ESP_LOGI(TAG, "preview stop, %u samples", (unsigned)samples);
-            } else if (session == 2) {
-                ESP_LOGI(TAG, "test ringer stop, %u samples", (unsigned)samples);
-            } else if (session == 3) {
-                ESP_LOGI(TAG, "ringtone stop, %u samples", (unsigned)samples);
+            if (session) {
+                const unsigned ms = t0 ? (unsigned)((esp_timer_get_time() - t0) / 1000) : 0;
+                const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
+                ESP_LOGI(TAG, "%s stop, %u samples, %u bytes, %u ms, peak %d", what, (unsigned)samples,
+                         (unsigned)bytes, ms, peak_all);
             }
             session = heard;
             samples = 0;
+            bytes = 0;
+            peak_sec = 0;
+            peak_all = 0;
+            t0 = session ? esp_timer_get_time() : 0;
+            next_log = t0 ? t0 + 1000000 : 0;
             write_logged = false;
             if (session == 2) {
                 ESP_LOGI(TAG, "test ringer playing 1 kHz for 2 s");
             } else if (session == 1) {
                 ESP_LOGI(TAG, "preview playing %s (%d), volume %d", ring_tone_name(sounded), sounded, volume);
             }
+            if (session == 1 || session == 2) {
+                uint8_t bclk = 0, ws = 0, dout = 0;
+                config_get_ringer(&bclk, &ws, &dout);
+                if (bclk && ws && dout) {
+                    log_io(bclk, ws, dout);
+                }
+            }
+        }
+
+        if (session) {
+            int16_t sent[RING_FRAMES];
+            for (int i = 0; i < RING_FRAMES; i++) {
+                const int16_t s = buf[2 * i];
+                sent[i] = s;
+                int v = s;
+                if (v < 0) {
+                    v = -v;
+                }
+                if (v > peak_sec) {
+                    peak_sec = v;
+                }
+                if (v > peak_all) {
+                    peak_all = v;
+                }
+            }
+            mon_push(sent, RING_FRAMES);
+            samples += RING_FRAMES;
         }
 
         /* The lock is only held for the write. Silence while idle keeps the
          * clocks running so the amp does not hiss, and there is no extra
          * delay after a full buffer (that delay underran the DMA). */
-        xSemaphoreTake(s_lock, portMAX_DELAY);
         size_t wrote = 0;
         esp_err_t werr = ESP_OK;
-        if (s_tx == tx) {
-            werr = i2s_channel_write(s_tx, buf, sizeof(buf), &wrote, RING_MS + 20);
+        if (tx) {
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            if (s_tx == tx) {
+                werr = i2s_channel_write(s_tx, buf, sizeof(buf), &wrote, RING_MS + 20);
+            } else {
+                werr = ESP_ERR_INVALID_STATE;
+            }
+            xSemaphoreGive(s_lock);
         } else {
-            werr = ESP_ERR_INVALID_STATE;
+            vTaskDelay(pdMS_TO_TICKS(RING_MS));
         }
-        xSemaphoreGive(s_lock);
         if (session) {
+            bytes += (uint32_t)wrote;
             if (!write_logged) {
                 const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
                 ESP_LOGI(TAG, "%s I2S write %s, %u bytes", what, esp_err_to_name(werr), (unsigned)wrote);
                 write_logged = true;
             }
-            samples += (uint32_t)(wrote / 4);
+            const int64_t now_us = esp_timer_get_time();
+            if (next_log && now_us >= next_log) {
+                const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
+                const unsigned sec = (unsigned)((now_us - t0) / 1000000);
+                ESP_LOGI(TAG, "%s %u s: %u samples, %u bytes, peak %d", what, sec, (unsigned)samples,
+                         (unsigned)bytes, peak_sec);
+                peak_sec = 0;
+                next_log += 1000000;
+                if (next_log <= now_us) {
+                    next_log = now_us + 1000000;
+                }
+            }
         }
-        if (wrote < sizeof(buf)) {
+        if (tx && wrote < sizeof(buf)) {
             vTaskDelay(pdMS_TO_TICKS(5));
         }
     }
@@ -422,7 +583,7 @@ int ringer_preview(int tone)
     if (!ring_tone_valid(tone)) {
         return -3;
     }
-    if (!open_for_play()) {
+    if (!open_for_play() && !atomic_load(&s_earpiece)) {
         return -1;
     }
     atomic_store(&s_preview_tone, tone);
@@ -441,7 +602,7 @@ int ringer_test(void)
     if (sip_call_state() != CALL_IDLE) {
         return -2;
     }
-    if (!open_for_play()) {
+    if (!open_for_play() && !atomic_load(&s_earpiece)) {
         return -1;
     }
     atomic_store(&s_test_until, (uint32_t)xTaskGetTickCount() + pdMS_TO_TICKS(RING_TEST_MS));

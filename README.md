@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.2. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.3. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -373,7 +373,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 or 0.9.2 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. 0.9.1 and 0.9.2 leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.3 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -521,6 +521,16 @@ for 2 seconds. **Preview** plays the chosen sound. The handset microphone
 starts at 20% of its own volume range (on the bench handset, 80% was
 +25.6 dB and the idle level sat near -1.8 dBFS). The serial log names the
 pins (or `ringer off`) and the I2S result.
+
+0.9.3 does not change the call program or the partition table. A phone
+already on 0.9.0 or later updates from the setup page with `firmware.bin`
+and keeps its settings and sounds. **Also play through the handset
+earpiece** on the ringtone card and the hook card sends Preview, Test
+ringer, and (only while ticked) a real ring to the handset as well. It
+starts unticked and is forgotten on restart. The serial log prints a line
+every second during Preview with the samples, the bytes I2S accepted, and
+the peak, and a stop line with the total bytes and the duration. After
+I2S starts it also prints the pin matrix for GPIO 1, 2 and 47.
 
 ### Save and restore settings
 
@@ -1097,7 +1107,8 @@ phone only has the station interface, so it is only reachable on the home LAN.
 | `POST /api/bedtime` | `{enabled, start, end, tz, tz_name}`: times as "HH:MM" or minutes of the day (home time), `tz` a POSIX TZ rule. 400 if a time is missing or out of range, if on with equal times, or if `tz` does not parse (required when on). Device only, no token |
 | `POST /api/pins` | `{buttons:[{button, lamp} x 1..24]}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. 400 if a pin is not in the assignable list, used twice, or already the hook or the ringer; 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
 | `POST /api/hardware` | `{preset:"case10"}` applies the 10-button case (buttons, lights, hook GPIO 21 NO, ringer 1/2/47). Or `{hook:{gpio, nc}, ringer:{bclk, ws, dout}}` with `0` meaning off (the ringer is all three or none). 400 on a pin clash or a pin outside the assignable list; 409 if the preset would drop a button that still has a number or a secret. `GET /api/status` has `hardware` {`hook`, `ringer`, `preset10`} and `twilio.registered` (`off`, `trying`, `ok`, `failed`) |
-| `POST /api/ringer/test` | `{}`: play a 1 kHz tone for 2 seconds on the MAX98357A. Does not read a ringtone or the volume slider. 400 if the ringer pins are off or I2S did not start; 409 during a call |
+| `POST /api/ringer/test` | `{}`: play a 1 kHz tone for 2 seconds on the MAX98357A. Does not read a ringtone or the volume slider. 400 if the ringer pins are off or I2S did not start, unless the earpiece monitor is on; 409 during a call |
+| `POST /api/ringer/earpiece` | `{on: true|false}`: also play Preview, Test ringer, and a real ring in the handset. Kept in RAM only, off after a restart. A real ring does not use the handset while this is off |
 | `POST /api/call` | `{contact: i}` test call, same rules as button i (409 if outside their hours, or while a secret is being recorded) except bedtime, which does not apply to it (the parent testing) |
 | `POST /api/hangup` | hang up |
 | `GET /api/wifi` | `{connected, state` ("connected", "connecting", "scanning", "waiting", "no networks")`, ssid, rssi, ip, max, uptime_s, saved: [{ssid, secured, connected, in_last_scan, last_rssi, last_seen_ago_s, last_result, last_text, last_reason, last_try_ago_s}], attempts: [{ssid, rssi, result, text, reason, at_s, ago_s, improv}]}`. `attempts` = the last 8, newest first (RAM only, since boot). `result`/`last_result` is one of `connected`, `wrong_password`, `not_found`, `timeout`, `no_ip`, `dropped`, `other`; `text` is the plain-English version shown on the page; `reason` is the driver's disconnect reason (0 = none). History fields are left out when unknown: `in_last_scan` before the first scan, `last_rssi`/`last_seen_ago_s` if no scan saw it, `last_*` result fields if it was never tried, `rssi` if the scan before that attempt did not see it, `improv` unless true. The same object is `wifi` in `/api/status`. Never a password |

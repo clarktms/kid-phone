@@ -292,6 +292,8 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <button type="button" class="secondary" id="b-ring-test">Test ringer</button>
     <p class="hint">The printed case has ten buttons (0 to 9), each with a light. This sets those pins, the hook on GPIO 21 (COM and NO), and the ringer on GPIO 1, 2 and 47. It replaces the button pins above.</p>
     <p class="hint">Test ringer plays a 1 kHz tone for 2 seconds. It does not use a saved ringtone.</p>
+    <label class="toggle"><input type="checkbox" id="hw-ear"> Also play through the handset earpiece</label>
+    <p class="hint">Off unless ticked, and forgotten when the phone restarts. Preview, Test ringer, and a real ring then play the same sound in the handset as well. A real ring stays on the speaker while this is unticked.</p>
     <p class="hint" id="hw-preset"></p>
     <p class="hint" id="hw-msg"></p>
   </section>
@@ -305,6 +307,8 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label for="ring-vol">Volume <span id="ring-vol-n">24</span></label>
     <input id="ring-vol" type="range" min="0" max="100" value="24">
     <p class="hint">24 is the volume the phone used before this setting. 0 is silent.</p>
+    <label class="toggle"><input type="checkbox" id="ring-ear"> Also play through the handset earpiece</label>
+    <p class="hint">The same switch as on the hook card. Off unless ticked, and forgotten when the phone restarts.</p>
     <button type="button" id="b-ring-save">Save</button>
     <button type="button" class="secondary" id="b-ring-play">Preview</button>
     <button type="button" class="secondary" id="b-ring-stop">Stop</button>
@@ -957,6 +961,7 @@ function render() {
   renderPins();
   renderHardware();
   renderRing();
+  renderEarpiece();
   renderSecret();
   const n = nslots();
   $("family-n").textContent = n === 1 ? "The phone has one button." :
@@ -1744,6 +1749,21 @@ $("b-preset").addEventListener("click", async () => {
   $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
   if (r.ok) { hwDirty = false; hwSig = null; pinDirty = false; pinSig = null; kick(); }
 });
+
+function renderEarpiece() {
+  const on = !!(st && st.hardware && st.hardware.ringer && st.hardware.ringer.earpiece);
+  for (const id of ["ring-ear", "hw-ear"]) {
+    const box = $(id);
+    if (box && document.activeElement !== box) box.checked = on;
+  }
+}
+
+async function setEarpiece(on) {
+  $("ring-ear").checked = !!on;
+  $("hw-ear").checked = !!on;
+  try { await api("/api/ringer/earpiece", {on: !!on}); } catch (e) {}
+}
+["ring-ear", "hw-ear"].forEach((id) => $(id).addEventListener("change", () => setEarpiece($(id).checked)));
 
 $("b-ring-test").addEventListener("click", async () => {
   $("b-ring-test").disabled = true;

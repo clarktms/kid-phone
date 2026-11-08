@@ -321,6 +321,26 @@ static void fade_out(int16_t *mono)
     }
 }
 
+/* Volume, then the low-power high-pass, then the fade-in, then the limiter.
+ * The peak before the limiter is what a loud file wanted to do. */
+static int16_t shape_sample(int16_t s, int steps, bool low, ring_hpf_t *hpf, uint32_t fade_i, uint32_t fade_n,
+                            int *pre_peak)
+{
+    s = ring_apply_gain(s, steps);
+    if (low) {
+        s = ring_hpf(hpf, s);
+    }
+    s = ring_fade_in(s, fade_i, fade_n);
+    int v = s;
+    if (v < 0) {
+        v = -v;
+    }
+    if (pre_peak && v > *pre_peak) {
+        *pre_peak = v;
+    }
+    return ring_limit_sample(s, low);
+}
+
 static void ringer_task(void *arg)
 {
     (void)arg;
@@ -342,6 +362,11 @@ static void ringer_task(void *arg)
     int64_t t0 = 0;
     int64_t next_log = 0;
     bool write_logged = false;
+    uint32_t fade_i = 0;
+    ring_hpf_t hpf;
+    int logged_steps = -2;
+    int logged_low = -1;
+    ring_hpf_reset(&hpf);
     while (1) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_need_apply || config_generation() != s_applied_gen) {
@@ -393,21 +418,34 @@ static void ringer_task(void *arg)
         }
 
         const int volume = config_ring_volume();
+        const bool low = config_ring_low_power();
+        const int steps = ring_volume_steps(volume, low);
+        const uint32_t fade_n = ((low ? RING_FADE_MS_LP : RING_FADE_MS) * (uint32_t)RING_RATE) / 1000u;
         /* One quiet ramp when the call is answered or the preview ends,
          * then silence. The ramp is this task only; answering does not wait. */
         const bool stopping = !testing && tone < 0 && playing != -2;
         int sounded = tone;
+        int pre_peak = 0;
         if (testing) {
             if (playing != -3) {
                 playing = -3;
                 test_phase = 0;
                 slot = -1;
                 kind = 0;
+                fade_i = 0;
+                ring_hpf_reset(&hpf);
             }
             for (int i = 0; i < RING_FRAMES; i++) {
                 mono[i] = test_1k(&test_phase);
-                buf[2 * i] = mono[i];
-                buf[2 * i + 1] = mono[i];
+                int16_t s = mono[i];
+                if (low) {
+                    s = shape_sample(s, RING_VOL_DEFAULT, true, &hpf, fade_i, fade_n, &pre_peak);
+                    if (fade_i < fade_n) {
+                        fade_i++;
+                    }
+                }
+                buf[2 * i] = s;
+                buf[2 * i + 1] = s;
             }
         } else if (tone < 0 && !stopping) {
             playing = -2;
@@ -424,6 +462,8 @@ static void ringer_task(void *arg)
                 slot_n = use_n;
                 pos = 0;
                 kind = 0;
+                fade_i = 0;
+                ring_hpf_reset(&hpf);
                 if (slot >= 0) {
                     ring_slot_info_t info;
                     if (ring_store_info(slot, &info) && info.kind == RING_KIND_MP3 && s_mp3 &&
@@ -439,7 +479,8 @@ static void ringer_task(void *arg)
                     ring_gen_begin(&gen, play);
                 }
                 if (st == CALL_INCOMING) {
-                    ESP_LOGI(TAG, "ringtone %d for button %d", play, contact + 1);
+                    ESP_LOGI(TAG, "ringtone %d for button %d, volume %d, gain %d/%d%s", play, contact + 1, volume,
+                             steps, RING_VOL_DEFAULT, low ? ", low-power" : "");
                 }
             }
             render_block(mono, kind, slot, slot_n, &pos, &gen);
@@ -450,7 +491,10 @@ static void ringer_task(void *arg)
                 kind = 0;
             }
             for (int i = 0; i < RING_FRAMES; i++) {
-                const int16_t s = ring_apply_volume(mono[i], volume);
+                const int16_t s = shape_sample(mono[i], steps, low, &hpf, fade_i, fade_n, &pre_peak);
+                if (fade_i < fade_n) {
+                    fade_i++;
+                }
                 buf[2 * i] = s;
                 buf[2 * i + 1] = s;
             }
@@ -481,10 +525,29 @@ static void ringer_task(void *arg)
             t0 = session ? esp_timer_get_time() : 0;
             next_log = t0 ? t0 + 1000000 : 0;
             write_logged = false;
+            logged_steps = -2;
+            logged_low = -1;
             if (session == 2) {
-                ESP_LOGI(TAG, "test ringer playing 1 kHz for 2 s");
+                if (low) {
+                    ESP_LOGI(TAG, "test ringer playing 1 kHz for 2 s, volume ignored, low-power, limit %d",
+                             RING_LIMIT_CEIL_LP);
+                } else {
+                    ESP_LOGI(TAG, "test ringer playing 1 kHz for 2 s, volume ignored");
+                }
             } else if (session == 1) {
-                ESP_LOGI(TAG, "preview playing %s (%d), volume %d", ring_tone_name(sounded), sounded, volume);
+                if (low) {
+                    ESP_LOGI(TAG,
+                             "preview playing %s (%d), volume %d, gain %d/%d, low-power, fade %d ms, limit %d",
+                             ring_tone_name(sounded), sounded, volume, steps, RING_VOL_DEFAULT, RING_FADE_MS_LP,
+                             RING_LIMIT_CEIL_LP);
+                } else {
+                    ESP_LOGI(TAG, "preview playing %s (%d), volume %d, gain %d/%d", ring_tone_name(sounded), sounded,
+                             volume, steps, RING_VOL_DEFAULT);
+                }
+            }
+            if (session == 1 || session == 3) {
+                logged_steps = steps;
+                logged_low = low ? 1 : 0;
             }
             if (session == 1 || session == 2) {
                 uint8_t bclk = 0, ws = 0, dout = 0;
@@ -493,6 +556,13 @@ static void ringer_task(void *arg)
                     log_io(bclk, ws, dout);
                 }
             }
+        }
+
+        if ((session == 1 || session == 3) && (steps != logged_steps || (low ? 1 : 0) != logged_low)) {
+            ESP_LOGI(TAG, "ringer gain volume %d, scale %d/%d%s", volume, steps, RING_VOL_DEFAULT,
+                     low ? ", low-power" : "");
+            logged_steps = steps;
+            logged_low = low ? 1 : 0;
         }
 
         if (session) {
@@ -513,6 +583,21 @@ static void ringer_task(void *arg)
             }
             mon_push(sent, RING_FRAMES);
             samples += RING_FRAMES;
+        }
+
+        /* Logged before the write. A brownout on this buffer still leaves
+         * the peak and the gain in the serial log. */
+        if (session && !write_logged) {
+            const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
+            if (session == 2 && !low) {
+                ESP_LOGI(TAG, "test ringer first block peak %d, volume ignored", peak_sec);
+            } else if (low) {
+                ESP_LOGI(TAG, "%s first block peak %d (before limit %d), volume %d, gain %d/%d, low-power", what,
+                         peak_sec, pre_peak, volume, session == 2 ? RING_VOL_DEFAULT : steps, RING_VOL_DEFAULT);
+            } else {
+                ESP_LOGI(TAG, "%s first block peak %d (before limit %d), volume %d, gain %d/%d", what, peak_sec,
+                         pre_peak, volume, steps, RING_VOL_DEFAULT);
+            }
         }
 
         /* The lock is only held for the write. Silence while idle keeps the
@@ -542,8 +627,14 @@ static void ringer_task(void *arg)
             if (next_log && now_us >= next_log) {
                 const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
                 const unsigned sec = (unsigned)((now_us - t0) / 1000000);
-                ESP_LOGI(TAG, "%s %u s: %u samples, %u bytes, peak %d", what, sec, (unsigned)samples,
-                         (unsigned)bytes, peak_sec);
+                if (session == 2 && !low) {
+                    ESP_LOGI(TAG, "%s %u s: %u samples, %u bytes, peak %d, volume ignored", what, sec,
+                             (unsigned)samples, (unsigned)bytes, peak_sec);
+                } else {
+                    ESP_LOGI(TAG, "%s %u s: %u samples, %u bytes, peak %d, gain %d/%d%s", what, sec,
+                             (unsigned)samples, (unsigned)bytes, peak_sec,
+                             session == 2 ? RING_VOL_DEFAULT : steps, RING_VOL_DEFAULT, low ? ", low-power" : "");
+                }
                 peak_sec = 0;
                 next_log += 1000000;
                 if (next_log <= now_us) {

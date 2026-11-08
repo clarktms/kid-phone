@@ -306,7 +306,9 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <select id="ring-tone"></select>
     <label for="ring-vol">Volume <span id="ring-vol-n">24</span></label>
     <input id="ring-vol" type="range" min="0" max="100" value="24">
-    <p class="hint">24 is the volume the phone used before this setting. 0 is silent.</p>
+    <p class="hint">24 is the volume the phone used before this setting. 0 is silent. Moving the slider takes effect right away.</p>
+    <label class="toggle"><input type="checkbox" id="ring-lp" checked> Low-power ringer (amp powered from 3V3)</label>
+    <p class="hint">On unless you untick it, and saved on the phone. With the amplifier running from 3.3 V, this holds peaks about 10 dB under full scale, softens them, fades in for a quarter of a second, and eases off the bass. The slider still makes it quieter, and 24 is already as loud as this mode goes. The real fix is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN and GND. Untick this once the amplifier has that supply. Test ringer ignores the slider; with this ticked it is limited too.</p>
     <label class="toggle"><input type="checkbox" id="ring-ear"> Also play through the handset earpiece</label>
     <p class="hint">The same switch as on the hook card. Off unless ticked, and forgotten when the phone restarts.</p>
     <button type="button" id="b-ring-save">Save</button>
@@ -1588,7 +1590,7 @@ function fillRingSelect(sel, current, withDefault) {
 async function previewTone(tone) {
   $("ring-msg").textContent = "";
   let r;
-  try { r = await api("/api/ringer/preview", {tone: tone}); } catch (e) { r = {ok: false, j: {}}; }
+  try { r = await api("/api/ringer/preview", {tone: tone, volume: Number($("ring-vol").value)}); } catch (e) { r = {ok: false, j: {}}; }
   $("ring-msg").textContent = r.ok ? (r.j.message || "Playing on the speaker.") : (r.j.error || "Could not play that. Is the ringer connected?");
 }
 
@@ -1633,6 +1635,8 @@ function renderRing() {
   const r = ringList();
   const tone = $("ring-tone");
   const vol = $("ring-vol");
+  const lp = $("ring-lp");
+  if (lp && document.activeElement !== lp) lp.checked = r.low_power !== false;
   if (!tone || !vol) return;
   const sig = JSON.stringify([r.tone, r.volume, r.builtins, r.custom]);
   const editing = ringDirty || document.activeElement === tone || document.activeElement === vol;
@@ -1683,10 +1687,24 @@ async function deleteSlot(slot, msg) {
   if (r.ok) { ringSig = null; kick(); }
 }
 
+let volTimer = null;
 $("ring-vol").addEventListener("input", () => {
   ringDirty = true;
   $("ring-vol-n").textContent = $("ring-vol").value;
   $("ring-msg").textContent = "";
+  clearTimeout(volTimer);
+  const volume = Number($("ring-vol").value);
+  volTimer = setTimeout(async () => {
+    try { await api("/api/ringer/volume", {volume}); } catch (e) {}
+  }, 150);
+});
+$("ring-lp").addEventListener("change", async () => {
+  const on = $("ring-lp").checked;
+  $("ring-msg").textContent = "";
+  let r;
+  try { r = await api("/api/ringer/low-power", {on}); } catch (e) { r = {ok: false, j: {}}; }
+  $("ring-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save that.");
+  if (r.ok) kick();
 });
 $("ring-tone").addEventListener("change", () => { ringDirty = true; $("ring-msg").textContent = ""; });
 $("b-ring-save").addEventListener("click", async () => {

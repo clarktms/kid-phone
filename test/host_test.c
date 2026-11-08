@@ -294,6 +294,26 @@ static void test_ringtones(void)
     expect(ring_apply_volume(1000, RING_VOL_DEFAULT) == 1000, "default volume is the old level");
     expect(ring_apply_volume(1000, 0) == 0, "volume 0 is silent");
     expect(ring_apply_volume(1000, 48) == 2000, "volume scales");
+    expect(ring_apply_volume(1000, 100) == 2000, "the slider stops at twice the old level");
+    expect(ring_volume_steps(100, false) == RING_VOL_GAIN_CAP, "gain cap without low-power");
+    expect(ring_volume_steps(80, true) == RING_VOL_LOW_CAP, "low-power ignores the top of the slider");
+    expect(ring_volume_steps(8, true) == 8, "low-power still follows a quiet slider");
+    expect(ring_apply_gain(32767, RING_VOL_LOW_CAP) > 20000, "unity still reaches a hot sample");
+    expect(ring_limit_sample(1000, true) == 1000, "quiet samples pass the low-power limiter");
+    expect(ring_limit_sample(32767, true) <= RING_LIMIT_CEIL_LP, "full scale stays under the low-power ceiling");
+    expect(ring_limit_sample(32767, true) > 7000, "the limiter still makes a tone");
+    expect(ring_limit_sample(-32767, true) >= -RING_LIMIT_CEIL_LP, "the limiter is symmetric");
+    expect(ring_fade_in(1000, 0, 100) == 0, "fade starts at silence");
+    expect(ring_fade_in(1000, 50, 100) == 500, "fade is halfway");
+    expect(ring_fade_in(1000, 100, 100) == 1000, "fade is done");
+    ring_hpf_t hpf;
+    ring_hpf_reset(&hpf);
+    expect(ring_hpf(&hpf, 0) == 0, "silence stays silence");
+    int32_t dc = 0;
+    for (int i = 0; i < RING_RATE / 2; i++) {
+        dc = ring_hpf(&hpf, 8000);
+    }
+    expect(dc > -400 && dc < 400, "the high-pass removes a DC offset");
 
     ring_gen_t g;
     ring_gen_begin(&g, RING_TONE_CLASSIC);

@@ -193,6 +193,7 @@ char *settings_backup_json(bool with_passwords)
     cJSON *tone = cJSON_AddObjectToObject(root, "ringtone");
     cJSON_AddNumberToObject(tone, "tone", c->ring_tone);
     cJSON_AddNumberToObject(tone, "volume", c->ring_vol);
+    cJSON_AddBoolToObject(tone, "low_power", c->ring_low);
     cJSON_AddNumberToObject(root, "call_minutes", c->max_call_min);
     cJSON_AddStringToObject(root, "lang", prompt_lang_code((prompt_lang_t)c->lang));
     cJSON_AddNumberToObject(root, "emergency_taps", c->emerg_taps);
@@ -399,6 +400,7 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     const int nsaved = config_wifi_get(saved, CFG_MAX_WIFI);
     app_cfg_t *next = cur; /* overlay in place, then write the sections that arrived */
     bool do_wifi = false, do_contacts = false, do_pins = false, do_hook = false, do_ring = false;
+    bool do_low = false;
     bool do_bed = false, do_secret = false, do_lang = false, do_min = false, do_em = false;
     bool do_account = false, do_key = false, do_policy = false, do_prog = false;
     bool sip_pass_set = false, key_secret_set = false, smtp_pass_set = false;
@@ -529,6 +531,14 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
             next->ring_tone = (uint8_t)tone;
             next->ring_vol = (uint8_t)vol;
             do_ring = true;
+            bool low = next->ring_low;
+            bool have_low = false;
+            if (!take_bool(r, "low_power", &low, &have_low, err, err_n, "Low-power ringer")) {
+                ok = false;
+            } else if (have_low) {
+                next->ring_low = low;
+                do_low = true;
+            }
         }
     }
     if (ok && (do_pins || do_hook || field(root, "hook") || field(root, "ringer") || field(root, "pins"))) {
@@ -702,6 +712,10 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     }
     if (ok && do_ring && config_set_ring(next->ring_tone, next->ring_vol) != ESP_OK) {
         note(err, err_n, "The ringtone could not be saved. Try again.");
+        ok = false;
+    }
+    if (ok && do_low && config_set_ring_low_power(next->ring_low) != ESP_OK) {
+        note(err, err_n, "Low-power ringer could not be saved. Try again.");
         ok = false;
     }
     if (ok && do_bed && config_set_bedtime(&next->bedtime) != ESP_OK) {

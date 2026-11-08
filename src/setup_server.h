@@ -11,7 +11,9 @@
  *                          token; 409 needs_token if the set of numbers changed
  *   POST /api/hardware     {preset:"case10"} or {hook:{gpio,nc}, ringer:{bclk,ws,dout}}
  *   POST /api/ringer       {tone, volume}: the phone ringtone and loudness
- *   POST /api/ringer/preview {tone} or {stop:true}: play on the speaker
+ *   POST /api/ringer/volume {volume}: slider, saved, applied on the next block
+ *   POST /api/ringer/low-power {on}: saved. On caps the speaker for a 3V3 amp
+ *   POST /api/ringer/preview {tone, volume?} or {stop:true}: play on the speaker
  *   POST /api/ringer/test  {}: 1 kHz for 2 seconds on the speaker, no ringtone
  *   POST /api/ringer/earpiece {on}: also play Preview, Test ringer, and a
  *        real ring in the handset. RAM only, off after a restart

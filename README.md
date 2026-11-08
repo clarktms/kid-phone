@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.3. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.4. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -113,7 +113,8 @@ stays the default. The other built-in sounds are original tones made for
 this phone: a UK-style double ring, short beeps, a marimba phrase, and
 three short jingles (Bouncy, Sunny, Zigzag). They are not songs, TV themes,
 or sounds from other phones. **Preview** plays the chosen sound on the
-speaker for about 15 seconds, or until **Stop**. It does not play during a call.
+speaker for about 15 seconds, or until **Stop**. It uses the volume slider
+as it stands, without waiting for **Save**. It does not play during a call.
 **Test ringer**, on the Hook switch and ringer card, plays a 1 kHz tone for
 2 seconds and does not use a saved ringtone.
 
@@ -121,7 +122,12 @@ Every button has its own **Ringtone when they call**. **Default** plays the
 phone ringtone. Any other choice is what you hear when that person calls.
 An inbound call uses the button that person matches. Save the people (the
 **Save** under Who the phone calls) to keep those choices. Save the phone
-ringtone and the volume on the Ringtone card. They are separate.
+ringtone and the volume on the Ringtone card. They are separate. The volume
+slider takes effect as you move it. **Low-power ringer (amp powered from 3V3)**
+is on unless you untick it. It is for an amplifier running from the board's
+3.3 V pin: peaks stay about 10 dB under full scale, the start fades in, and
+the bass is eased off. 24 is as loud as that mode goes. The real fix is 5 V
+on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN and GND.
 
 **Your own sounds.** Four slots. Upload a WAV or an MP3 of up to 1 MB.
 Only upload audio you have the right to use: something you recorded, or a
@@ -373,7 +379,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.3 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.4 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -531,6 +537,23 @@ starts unticked and is forgotten on restart. The serial log prints a line
 every second during Preview with the samples, the bytes I2S accepted, and
 the peak, and a stop line with the total bytes and the duration. After
 I2S starts it also prints the pin matrix for GPIO 1, 2 and 47.
+
+0.9.4 does not change the call program or the partition table. A phone
+already on 0.9.0 or later updates from the setup page with `firmware.bin`
+and keeps its settings and sounds. The volume slider scales Preview and a
+real ring immediately, and the serial log prints the gain (`volume N, gain
+N/24`). **Test ringer** still ignores the slider. **Low-power ringer (amp
+powered from 3V3)** on the ringtone card is saved and starts on. While it
+is on, the slider cannot turn the speaker up past the old volume of 24, a
+soft limiter holds peaks near -10 dB, playback fades in for about a quarter
+of a second, and a gentle high-pass eases off the bass. That is a workaround
+for a MAX98357A powered from the board's 3.3 V pin (on this bench the 5 V
+pin reads about 0.4 V with the USB-OTG pads bridged, so the amplifier was
+moved to 3.3 V and loud clips tripped the brownout detector). The real fix
+is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
+and GND. Untick the box once the amplifier has that supply. The log says
+`low-power` and prints the peak of the first block before I2S writes it.
+The brownout detector is left at its usual threshold.
 
 ### Save and restore settings
 
@@ -966,7 +989,8 @@ All runtime config lives in NVS, namespace `kidphone` (`src/config_store.c`):
 | `hook_gpio`, `hook_nc` | u8 | `POST /api/hardware`; hook-switch GPIO (internal pull-up, other side to GND). Missing or 0 = no hook. `hook_nc` 1 = COM/NC (on-hook reads high); missing = COM/NO (on-hook reads low). Erased when the hook is turned off |
 | `ring_bclk`, `ring_ws`, `ring_dout` | u8 | same; MAX98357A I2S pins. All three set, or all erased (no ringer). GPIO 0 is never a real pin (it is BOOT) |
 | `ring_tone` | u8 | `POST /api/ringer`; phone ringtone id (`ringtone.h`). Missing (also every phone before 0.8.2) = classic double ring, erased when set back to classic |
-| `ring_vol` | u8 | same; speaker volume 0..100. Missing = 24, the loudness from before 0.8.2. 0 is stored, so silent is not the same as missing |
+| `ring_vol` | u8 | same, or `POST /api/ringer/volume`; speaker volume 0..100. Missing = 24, the loudness from before 0.8.2. 0 is stored, so silent is not the same as missing. The slider writes this as it moves and the ringer uses it on the next block |
+| `ring_lp` | u8 | `POST /api/ringer/low-power`; 0 = low-power ringer off. Missing = on, the 3.3 V amplifier workaround (peaks near -10 dB, a quarter-second fade-in, a gentle bass cut). Erased when turned back on |
 | `c0_rt` .. `c23_rt` | u8 | `POST /api/contacts`; that button's ringtone. Missing = Default, which plays `ring_tone`. Classic stored as 0 is a real choice, so it is not erased |
 
 Schedule blob (`sched_blob_t` in `config_store.c`, packed, little endian):
@@ -1107,6 +1131,8 @@ phone only has the station interface, so it is only reachable on the home LAN.
 | `POST /api/bedtime` | `{enabled, start, end, tz, tz_name}`: times as "HH:MM" or minutes of the day (home time), `tz` a POSIX TZ rule. 400 if a time is missing or out of range, if on with equal times, or if `tz` does not parse (required when on). Device only, no token |
 | `POST /api/pins` | `{buttons:[{button, lamp} x 1..24]}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. 400 if a pin is not in the assignable list, used twice, or already the hook or the ringer; 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
 | `POST /api/hardware` | `{preset:"case10"}` applies the 10-button case (buttons, lights, hook GPIO 21 NO, ringer 1/2/47). Or `{hook:{gpio, nc}, ringer:{bclk, ws, dout}}` with `0` meaning off (the ringer is all three or none). 400 on a pin clash or a pin outside the assignable list; 409 if the preset would drop a button that still has a number or a secret. `GET /api/status` has `hardware` {`hook`, `ringer`, `preset10`} and `twilio.registered` (`off`, `trying`, `ok`, `failed`) |
+| `POST /api/ringer/volume` | `{volume}` 0..100. Saved, and Preview and a real ring use it on the next block. Does not restart the speaker. With low-power on, values above 24 do not get louder |
+| `POST /api/ringer/low-power` | `{on: true\|false}`: saved. On holds speaker peaks near -10 dB, fades in for about 250 ms, and eases off the bass. Default on. Test ringer ignores the volume slider; with this on it is limited too |
 | `POST /api/ringer/test` | `{}`: play a 1 kHz tone for 2 seconds on the MAX98357A. Does not read a ringtone or the volume slider. 400 if the ringer pins are off or I2S did not start, unless the earpiece monitor is on; 409 during a call |
 | `POST /api/ringer/earpiece` | `{on: true|false}`: also play Preview, Test ringer, and a real ring in the handset. Kept in RAM only, off after a restart. A real ring does not use the handset while this is off |
 | `POST /api/call` | `{contact: i}` test call, same rules as button i (409 if outside their hours, or while a secret is being recorded) except bedtime, which does not apply to it (the parent testing) |

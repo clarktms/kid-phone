@@ -59,6 +59,7 @@
  *   ring_tone                  u8, phone ringtone (ringtone.h ids). Missing = classic
  *                              double ring, the sound from before 0.8.2. Erased when classic.
  *   ring_vol                   u8, speaker volume 0..100. Missing = RING_VOL_DEFAULT (24),
+ *   ring_lp                    u8, 0 = low-power ringer off. Missing = on (the 3V3 workaround).
  *                              the loudness from before 0.8.2. 0 is stored (silent).
  *   c0_rt .. c23_rt            u8, that button's ringtone. Missing = default, which plays
  *                              ring_tone. An explicit classic is stored as 0, so it is not
@@ -205,6 +206,7 @@ typedef struct {
     uint8_t ring_dout;
     uint8_t ring_tone;     /* phone ringtone; classic if missing */
     uint8_t ring_vol;      /* 0..100, RING_VOL_DEFAULT if missing */
+    bool ring_low;         /* low-power ringer. Missing = on */
     bool tw_dedicated;     /* tw_ded: claim every voice number and clear VoiceApplicationSid */
     bool stir_allow_c;     /* stir_c: allow attestation C and missing attestation. Default on */
 } app_cfg_t;
@@ -351,7 +353,12 @@ esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, 
 
 /* Phone ringtone and volume. tone is a built-in or a custom id, not FOLLOW. */
 esp_err_t config_set_ring(uint8_t tone, uint8_t volume);
+/* Volume or the low-power flag alone. Does not restart the ringer, so a
+ * slider move is in the next block of samples. */
+esp_err_t config_set_ring_volume(uint8_t volume);
+esp_err_t config_set_ring_low_power(bool on);
 uint8_t config_ring_volume(void);
+bool config_ring_low_power(void);
 /* Button contact's ringtone, or the phone ringtone when that button is
  * Default. contact < 0 is the phone ringtone alone. */
 int config_ring_for_contact(int contact);

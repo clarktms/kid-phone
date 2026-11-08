@@ -166,7 +166,7 @@ uint32_t ring_out_samples(uint32_t src_samples, uint32_t src_rate)
     return (uint32_t)(((uint64_t)src_samples * RING_RATE + src_rate - 1u) / src_rate);
 }
 
-int16_t ring_apply_volume(int16_t sample, int volume)
+int ring_volume_steps(int volume, bool low_power)
 {
     if (volume < 0) {
         volume = 0;
@@ -174,7 +174,92 @@ int16_t ring_apply_volume(int16_t sample, int volume)
     if (volume > RING_VOL_MAX) {
         volume = RING_VOL_MAX;
     }
-    return clamp16((int32_t)sample * volume / RING_VOL_DEFAULT);
+    const int cap = low_power ? RING_VOL_LOW_CAP : RING_VOL_GAIN_CAP;
+    if (volume > cap) {
+        volume = cap;
+    }
+    return volume;
+}
+
+int16_t ring_apply_gain(int16_t sample, int steps)
+{
+    if (steps < 0) {
+        steps = 0;
+    }
+    if (steps > RING_VOL_GAIN_CAP) {
+        steps = RING_VOL_GAIN_CAP;
+    }
+    return clamp16((int32_t)sample * steps / RING_VOL_DEFAULT);
+}
+
+int16_t ring_apply_volume(int16_t sample, int volume)
+{
+    return ring_apply_gain(sample, ring_volume_steps(volume, false));
+}
+
+int16_t ring_limit_sample(int16_t sample, bool low_power)
+{
+    const int knee = low_power ? RING_LIMIT_KNEE_LP : RING_LIMIT_KNEE;
+    const int ceilv = low_power ? RING_LIMIT_CEIL_LP : RING_LIMIT_CEIL;
+    int32_t x = sample;
+    int32_t ax = x < 0 ? -x : x;
+    if (ax <= knee || ceilv <= knee) {
+        return sample;
+    }
+    const int32_t span = 32767 - knee;
+    int32_t over = ax - knee;
+    if (over > span) {
+        over = span;
+    }
+    const int32_t t = (int32_t)(((int64_t)over << 16) / span);
+    int32_t smooth = (int32_t)((2 * (int64_t)t) - (((int64_t)t * t) >> 16));
+    if (smooth < 0) {
+        smooth = 0;
+    }
+    if (smooth > 65536) {
+        smooth = 65536;
+    }
+    int32_t y = knee + (int32_t)(((int64_t)(ceilv - knee) * smooth) >> 16);
+    if (y > ceilv) {
+        y = ceilv;
+    }
+    return (int16_t)(x < 0 ? -y : y);
+}
+
+int16_t ring_fade_in(int16_t sample, uint32_t index, uint32_t fade_n)
+{
+    if (fade_n == 0 || index >= fade_n) {
+        return sample;
+    }
+    return (int16_t)((int32_t)sample * (int32_t)index / (int32_t)fade_n);
+}
+
+void ring_hpf_reset(ring_hpf_t *s)
+{
+    if (s) {
+        s->x1 = 0;
+        s->y1 = 0;
+    }
+}
+
+int16_t ring_hpf(ring_hpf_t *s, int16_t x)
+{
+    /* a = exp(-2*pi*250/16000) ≈ 0.9065, in Q15. About -9 dB at 100 Hz
+     * and about -1 dB at 440 Hz. */
+    const int32_t a = 29704;
+    if (!s) {
+        return x;
+    }
+    int32_t y = (int32_t)(((int64_t)a * (s->y1 + (int32_t)x - s->x1)) >> 15);
+    if (y > 32767) {
+        y = 32767;
+    }
+    if (y < -32768) {
+        y = -32768;
+    }
+    s->x1 = x;
+    s->y1 = y;
+    return (int16_t)y;
 }
 
 /* US ring, unchanged from the ringer this phone shipped with: 440 + 480 Hz,

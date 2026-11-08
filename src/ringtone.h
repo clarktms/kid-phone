@@ -31,6 +31,17 @@
 #define RING_WAV_MAX_SECONDS (RING_WAV_MAX_SAMPLES / RING_RATE)
 #define RING_VOL_DEFAULT    24
 #define RING_VOL_MAX        100
+/* Without low-power the slider stops amplifying at twice the old level.
+ * Low-power stops at the old level (24), then the limiter holds peaks
+ * near -10 dB so a loud file cannot outrun that. */
+#define RING_VOL_GAIN_CAP   48
+#define RING_VOL_LOW_CAP    RING_VOL_DEFAULT
+#define RING_LIMIT_KNEE     14000
+#define RING_LIMIT_CEIL     22000
+#define RING_LIMIT_KNEE_LP  7000
+#define RING_LIMIT_CEIL_LP  10000
+#define RING_FADE_MS        40
+#define RING_FADE_MS_LP     250
 #define RING_PREVIEW_MS     15000
 #define RING_KIND_PCM       1
 #define RING_KIND_MP3       2
@@ -115,7 +126,24 @@ uint32_t ring_out_samples(uint32_t src_samples, uint32_t src_rate);
 void ring_gen_begin(ring_gen_t *g, int tone);
 /* One 16 kHz sample at the historical loudness (volume RING_VOL_DEFAULT). */
 int16_t ring_gen_sample(ring_gen_t *g);
+/* Steps actually applied, over RING_VOL_DEFAULT. Low-power ignores the part
+ * of the slider above RING_VOL_LOW_CAP. */
+int ring_volume_steps(int volume, bool low_power);
+int16_t ring_apply_gain(int16_t sample, int steps);
 int16_t ring_apply_volume(int16_t sample, int volume);
+/* Soft limiter. Low-power holds a full-scale peak at RING_LIMIT_CEIL_LP. */
+int16_t ring_limit_sample(int16_t sample, bool low_power);
+/* index 0 is silence. index >= fade_n is the sample unchanged. */
+int16_t ring_fade_in(int16_t sample, uint32_t index, uint32_t fade_n);
+
+/* One-pole high-pass near 250 Hz at RING_RATE. Bass is what a small speaker
+ * pulls the hardest. */
+typedef struct {
+    int32_t x1;
+    int32_t y1;
+} ring_hpf_t;
+void ring_hpf_reset(ring_hpf_t *s);
+int16_t ring_hpf(ring_hpf_t *s, int16_t x);
 
 /* WAV (PCM 8- or 16-bit, mono or stereo, 8–48 kHz) or MP3 into 16 kHz mono.
  * scratch is unused (kept so older callers still compile). *truncated is set

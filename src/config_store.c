@@ -262,6 +262,7 @@ static void load(void)
     s_cfg.bedtime.end_min = APP_BEDTIME_END_DEFAULT;
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
+    s_cfg.ring_low = true;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }
@@ -384,6 +385,10 @@ static void load(void)
     uint8_t rvol = 0;
     if (nvs_get_u8(h, "ring_vol", &rvol) == ESP_OK && rvol <= RING_VOL_MAX) {
         s_cfg.ring_vol = rvol;
+    }
+    uint8_t rlow = 1;
+    if (nvs_get_u8(h, "ring_lp", &rlow) == ESP_OK && rlow == 0) {
+        s_cfg.ring_low = false;
     }
     uint8_t p = 0;
     nvs_get_u8(h, "provisioned", &p);
@@ -1358,12 +1363,75 @@ esp_err_t config_set_ring(uint8_t tone, uint8_t volume)
     return err == ESP_OK ? ESP_OK : ESP_FAIL;
 }
 
+esp_err_t config_set_ring_volume(uint8_t volume)
+{
+    if (volume > RING_VOL_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const uint8_t cur = s_cfg.ring_vol;
+    unlock();
+    if (cur == volume) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = volume == RING_VOL_DEFAULT ? erase_key(h, "ring_vol") : nvs_set_u8(h, "ring_vol", volume);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.ring_vol = volume;
+    }
+    unlock();
+    nvs_close(h);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t config_set_ring_low_power(bool on)
+{
+    lock();
+    const bool cur = s_cfg.ring_low;
+    unlock();
+    if (cur == on) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = on ? erase_key(h, "ring_lp") : nvs_set_u8(h, "ring_lp", 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.ring_low = on;
+    }
+    unlock();
+    nvs_close(h);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
+
 uint8_t config_ring_volume(void)
 {
     lock();
     const uint8_t v = s_cfg.ring_vol;
     unlock();
     return v <= RING_VOL_MAX ? v : RING_VOL_DEFAULT;
+}
+
+bool config_ring_low_power(void)
+{
+    lock();
+    const bool on = s_cfg.ring_low;
+    unlock();
+    return on;
 }
 
 int config_ring_for_contact(int contact)
@@ -1423,6 +1491,7 @@ esp_err_t config_factory_reset(void)
     s_cfg.bedtime.end_min = APP_BEDTIME_END_DEFAULT;
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
+    s_cfg.ring_low = true;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }

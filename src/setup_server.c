@@ -406,6 +406,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddNumberToObject(rg, "dout", c->ring_dout);
     cJSON_AddNumberToObject(rg, "tone", c->ring_tone);
     cJSON_AddNumberToObject(rg, "volume", c->ring_vol);
+    cJSON_AddBoolToObject(rg, "low_power", c->ring_low);
     cJSON_AddBoolToObject(rg, "earpiece", ringer_earpiece());
     cJSON_AddNumberToObject(rg, "volume_default", RING_VOL_DEFAULT);
     cJSON_AddNumberToObject(rg, "max_seconds", RING_WAV_MAX_SECONDS);
@@ -1738,6 +1739,55 @@ static esp_err_t h_ringer(httpd_req_t *req)
     return send_msg(req, "200 OK", true, "Saved.");
 }
 
+/* POST /api/ringer/volume {volume}: the slider. Saved, and the next block
+ * of audio uses it. Does not restart I2S. */
+static esp_err_t h_ringer_volume(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "The volume was not readable.");
+    }
+    const int volume = json_int(j, "volume", 0, RING_VOL_MAX);
+    cJSON_Delete(j);
+    if (volume < 0) {
+        return send_msg(req, "400 Bad Request", false, "Volume is a number from 0 to 100.");
+    }
+    if (config_set_ring_volume((uint8_t)volume) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not save the volume. Try again.");
+    }
+    ESP_LOGI(TAG, "ringer volume %d", volume);
+    return send_msg(req, "200 OK", true, "Volume updated.");
+}
+
+/* POST /api/ringer/low-power {on}: saved. On caps the speaker for a 3V3 amp. */
+static esp_err_t h_ringer_low_power(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "That was not readable.");
+    }
+    cJSON *on = cJSON_GetObjectItem(j, "on");
+    if (!cJSON_IsBool(on)) {
+        cJSON_Delete(j);
+        return send_msg(req, "400 Bad Request", false, "Tick or untick low-power ringer.");
+    }
+    const bool enable = cJSON_IsTrue(on);
+    cJSON_Delete(j);
+    if (config_set_ring_low_power(enable) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not save that. Try again.");
+    }
+    ESP_LOGI(TAG, "low-power ringer %s", enable ? "on" : "off");
+    return send_msg(req, "200 OK", true,
+                    enable ? "Low-power ringer is on. Peaks stay well under full scale."
+                           : "Low-power ringer is off. Use this once the amplifier has 5 V.");
+}
+
 static esp_err_t h_ringer_preview(httpd_req_t *req)
 {
     if (!post_ok(req)) {
@@ -1750,6 +1800,8 @@ static esp_err_t h_ringer_preview(httpd_req_t *req)
     }
     const bool stop = cJSON_IsTrue(cJSON_GetObjectItem(j, "stop"));
     const int tone = json_int(j, "tone", 0, 255);
+    const cJSON *vol_item = cJSON_GetObjectItem(j, "volume");
+    const int volume = vol_item ? json_int(j, "volume", 0, RING_VOL_MAX) : -1;
     cJSON_Delete(j);
     if (stop) {
         ESP_LOGI(TAG, "preview stop requested");
@@ -1760,7 +1812,17 @@ static esp_err_t h_ringer_preview(httpd_req_t *req)
         ESP_LOGW(TAG, "preview request rejected: tone %d", tone);
         return send_msg(req, "400 Bad Request", false, "That ringtone is not on this phone.");
     }
-    ESP_LOGI(TAG, "preview request tone %d (%s)", tone, ring_tone_name(tone));
+    if (vol_item && volume < 0) {
+        return send_msg(req, "400 Bad Request", false, "Volume is a number from 0 to 100.");
+    }
+    if (volume >= 0 && config_set_ring_volume((uint8_t)volume) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false, "Could not save the volume. Try again.");
+    }
+    if (volume >= 0) {
+        ESP_LOGI(TAG, "preview request tone %d (%s), volume %d", tone, ring_tone_name(tone), volume);
+    } else {
+        ESP_LOGI(TAG, "preview request tone %d (%s)", tone, ring_tone_name(tone));
+    }
     if (ring_tone_is_custom(tone)) {
         uint32_t n = 0;
         if (!ring_store_get(ring_custom_index(tone), NULL, 0, &n) || n == 0) {
@@ -2096,7 +2158,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 28; /* 27 registered */
+    cfg.max_uri_handlers = 30; /* 29 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2116,6 +2178,8 @@ void setup_server_start(void)
         {.uri = "/api/pins", .method = HTTP_POST, .handler = h_pins},
         {.uri = "/api/hardware", .method = HTTP_POST, .handler = h_hardware},
         {.uri = "/api/ringer", .method = HTTP_POST, .handler = h_ringer},
+        {.uri = "/api/ringer/volume", .method = HTTP_POST, .handler = h_ringer_volume},
+        {.uri = "/api/ringer/low-power", .method = HTTP_POST, .handler = h_ringer_low_power},
         {.uri = "/api/ringer/preview", .method = HTTP_POST, .handler = h_ringer_preview},
         {.uri = "/api/ringer/test", .method = HTTP_POST, .handler = h_ringer_test},
         {.uri = "/api/ringer/earpiece", .method = HTTP_POST, .handler = h_ringer_earpiece},
@@ -2134,7 +2198,7 @@ void setup_server_start(void)
         {.uri = "/api/backup", .method = HTTP_GET, .handler = h_backup_get},
         {.uri = "/api/backup", .method = HTTP_POST, .handler = h_backup_post},
     };
-    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 28, "raise max_uri_handlers");
+    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 30, "raise max_uri_handlers");
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t e = httpd_register_uri_handler(srv, &uris[i]);
         if (e != ESP_OK) {

@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.1. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.2. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -114,6 +114,8 @@ this phone: a UK-style double ring, short beeps, a marimba phrase, and
 three short jingles (Bouncy, Sunny, Zigzag). They are not songs, TV themes,
 or sounds from other phones. **Preview** plays the chosen sound on the
 speaker for about 15 seconds, or until **Stop**. It does not play during a call.
+**Test ringer**, on the Hook switch and ringer card, plays a 1 kHz tone for
+2 seconds and does not use a saved ringtone.
 
 Every button has its own **Ringtone when they call**. **Default** plays the
 phone ringtone. Any other choice is what you hear when that person calls.
@@ -371,7 +373,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. 0.9.1 leaves them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 or 0.9.2 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. 0.9.1 and 0.9.2 leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -509,6 +511,14 @@ settings are picked up. 0.9.1 boots idle. The BOOT button's test tones
 still start on a short press and return to idle after three minutes.
 Wi-Fi modem sleep stays off. The setup page and `kidphone.local` answer
 while the handset is streaming, including during a call.
+
+0.9.2 does not change the call program or the partition table. A phone
+already on 0.9.0 or 0.9.1 updates over USB the same way and keeps its
+settings and sounds. The loudspeaker opens when the phone boots, including
+after **Use the 10-button case wiring**. **Test ringer** on the hook card
+plays a 1 kHz tone for 2 seconds. **Preview** on the ringtone card plays
+the chosen sound. The serial log names the pins (or `ringer off`) and the
+I2S result.
 
 ### Save and restore settings
 
@@ -1085,6 +1095,7 @@ phone only has the station interface, so it is only reachable on the home LAN.
 | `POST /api/bedtime` | `{enabled, start, end, tz, tz_name}`: times as "HH:MM" or minutes of the day (home time), `tz` a POSIX TZ rule. 400 if a time is missing or out of range, if on with equal times, or if `tz` does not parse (required when on). Device only, no token |
 | `POST /api/pins` | `{buttons:[{button, lamp} x 1..24]}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. 400 if a pin is not in the assignable list, used twice, or already the hook or the ringer; 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
 | `POST /api/hardware` | `{preset:"case10"}` applies the 10-button case (buttons, lights, hook GPIO 21 NO, ringer 1/2/47). Or `{hook:{gpio, nc}, ringer:{bclk, ws, dout}}` with `0` meaning off (the ringer is all three or none). 400 on a pin clash or a pin outside the assignable list; 409 if the preset would drop a button that still has a number or a secret. `GET /api/status` has `hardware` {`hook`, `ringer`, `preset10`} and `twilio.registered` (`off`, `trying`, `ok`, `failed`) |
+| `POST /api/ringer/test` | `{}`: play a 1 kHz tone for 2 seconds on the MAX98357A. Does not read a ringtone or the volume slider. 400 if the ringer pins are off or I2S did not start; 409 during a call |
 | `POST /api/call` | `{contact: i}` test call, same rules as button i (409 if outside their hours, or while a secret is being recorded) except bedtime, which does not apply to it (the parent testing) |
 | `POST /api/hangup` | hang up |
 | `GET /api/wifi` | `{connected, state` ("connected", "connecting", "scanning", "waiting", "no networks")`, ssid, rssi, ip, max, uptime_s, saved: [{ssid, secured, connected, in_last_scan, last_rssi, last_seen_ago_s, last_result, last_text, last_reason, last_try_ago_s}], attempts: [{ssid, rssi, result, text, reason, at_s, ago_s, improv}]}`. `attempts` = the last 8, newest first (RAM only, since boot). `result`/`last_result` is one of `connected`, `wrong_password`, `not_found`, `timeout`, `no_ip`, `dropped`, `other`; `text` is the plain-English version shown on the page; `reason` is the driver's disconnect reason (0 = none). History fields are left out when unknown: `in_last_scan` before the first scan, `last_rssi`/`last_seen_ago_s` if no scan saw it, `last_*` result fields if it was never tried, `rssi` if the scan before that attempt did not see it, `improv` unless true. The same object is `wifi` in `/api/status`. Never a password |

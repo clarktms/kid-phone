@@ -3,8 +3,9 @@
  * (BCLK, LRC/WS, DIN) and a speaker. VIN to 5 V, GND to GND. The SD pin
  * can be left open (the chip pulls it on) and GAIN left open (9 dB).
  *
- * Silent unless an inbound call is ringing. With no pins saved there is
- * no amplifier and this task does nothing.
+ * Silent unless an inbound call is ringing, Preview is playing, or Test
+ * ringer is running. With no pins saved there is no amplifier and this
+ * task does nothing.
  */
 #pragma once
 
@@ -25,3 +26,8 @@ void ringer_release(void);
  * -2 = a call is up, -3 = unknown tone. An inbound ring replaces it. */
 int ringer_preview(int tone);
 void ringer_preview_stop(void);
+
+/* Play a plain 1 kHz tone for 2 seconds on the I2S pins. Does not read a
+ * saved ringtone or the volume slider. 0 = started, -1 = no speaker,
+ * -2 = a call is up. An inbound ring replaces it. */
+int ringer_test(void);

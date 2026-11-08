@@ -289,7 +289,9 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint">Choose None to leave that part unwired.</p>
     <button type="button" id="b-hw">Save</button>
     <button type="button" class="secondary" id="b-preset">Use the 10-button case wiring</button>
+    <button type="button" class="secondary" id="b-ring-test">Test ringer</button>
     <p class="hint">The printed case has ten buttons (0 to 9), each with a light. This sets those pins, the hook on GPIO 21 (COM and NO), and the ringer on GPIO 1, 2 and 47. It replaces the button pins above.</p>
+    <p class="hint">Test ringer plays a 1 kHz tone for 2 seconds. It does not use a saved ringtone.</p>
     <p class="hint" id="hw-preset"></p>
     <p class="hint" id="hw-msg"></p>
   </section>
@@ -1741,6 +1743,15 @@ $("b-preset").addEventListener("click", async () => {
   $("b-preset").disabled = false;
   $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
   if (r.ok) { hwDirty = false; hwSig = null; pinDirty = false; pinSig = null; kick(); }
+});
+
+$("b-ring-test").addEventListener("click", async () => {
+  $("b-ring-test").disabled = true;
+  $("hw-msg").textContent = "Playing a test tone...";
+  let r;
+  try { r = await api("/api/ringer/test", {}); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-ring-test").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Playing a 1 kHz tone.") : (r.j.error || "Could not play. Is the ringer connected?");
 });
 
 $("b-pins").addEventListener("click", async () => {

@@ -12,6 +12,7 @@
  *   POST /api/hardware     {preset:"case10"} or {hook:{gpio,nc}, ringer:{bclk,ws,dout}}
  *   POST /api/ringer       {tone, volume}: the phone ringtone and loudness
  *   POST /api/ringer/preview {tone} or {stop:true}: play on the speaker
+ *   POST /api/ringer/test  {}: 1 kHz for 2 seconds on the speaker, no ringtone
  *   POST /api/ringtone?slot=1&name=  raw WAV or MP3 body, up to 1 MB (not JSON).
  *                                MP3 is stored compressed. WAV becomes 16 kHz PCM.
  *   DELETE /api/ringtone?slot=1      remove one uploaded sound

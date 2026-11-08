@@ -1,5 +1,6 @@
 #include "ringer.h"
 
+#include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
@@ -22,13 +23,25 @@ static const char *TAG = "ringer";
 
 #define RING_MS     20
 #define RING_FRAMES ((RING_RATE * RING_MS) / 1000)
+/* Direct speaker check: 2 seconds of 1 kHz at half scale. The ringtone
+ * generator and the volume slider are not in this path. */
+#define RING_TEST_MS  2000
+#define RING_TEST_HZ  1000
+#define RING_TEST_AMP 16000
 
 static SemaphoreHandle_t s_lock;
 static i2s_chan_handle_t s_tx;
 static uint32_t s_applied_gen;
+/* config_generation() is 0 until a setting is saved this boot, and
+ * s_applied_gen starts at 0 too. The task has to open I2S on that first
+ * match; otherwise a reboot leaves the amplifier closed and Preview
+ * returns before it ever writes a sample. */
+static bool s_need_apply = true;
 static _Atomic int s_configured;
+static _Atomic int s_task_up;
 static _Atomic int s_preview_tone;
 static _Atomic uint32_t s_preview_until;
+static _Atomic uint32_t s_test_until;
 static ring_mp3_play_t *s_mp3;
 
 static int read_slot(void *ctx, uint32_t offset, void *dst, uint32_t n)
@@ -48,22 +61,44 @@ static void close_i2s(void)
     atomic_store(&s_configured, 0);
 }
 
-/* Caller holds s_lock. */
+/* One 1 kHz sample. Half scale, so a volume of 0 cannot hide a working amp. */
+static int16_t test_1k(uint32_t *phase)
+{
+    static int16_t sine[256];
+    static int ready;
+    if (!ready) {
+        for (int i = 0; i < 256; i++) {
+            sine[i] = (int16_t)(sinf((6.28318530718f * (float)i) / 256.f) * (float)RING_TEST_AMP);
+        }
+        ready = 1;
+    }
+    const int16_t s = sine[*phase >> 24];
+    *phase += (uint32_t)(((uint64_t)RING_TEST_HZ << 32) / RING_RATE);
+    return s;
+}
+
+/* Caller holds s_lock. Philips I2S, 16-bit stereo, WS low on the left
+ * channel. LRC is the WS pin. The MAX98357A clocks that frame (SD left
+ * open plays the left slot; both slots carry the same sample). */
 static void apply_cfg(void)
 {
     close_i2s();
     uint8_t bclk = 0, ws = 0, dout = 0;
     config_get_ringer(&bclk, &ws, &dout);
     s_applied_gen = config_generation();
+    s_need_apply = false;
     if (!bclk || !ws || !dout) {
+        ESP_LOGI(TAG, "ringer off");
         return;
     }
+    ESP_LOGI(TAG, "ringer on BCLK GPIO %u, LRC GPIO %u, DIN GPIO %u", bclk, ws, dout);
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.dma_desc_num = 4;
     chan.dma_frame_num = RING_FRAMES;
-    if (i2s_new_channel(&chan, &s_tx, NULL) != ESP_OK) {
-        ESP_LOGE(TAG, "I2S channel failed");
-        s_tx = NULL;
+    const esp_err_t ch = i2s_new_channel(&chan, &s_tx, NULL);
+    if (ch != ESP_OK) {
+        ESP_LOGE(TAG, "ringer I2S start %s", esp_err_to_name(ch));
+        close_i2s();
         return;
     }
     i2s_std_config_t std = {
@@ -78,13 +113,35 @@ static void apply_cfg(void)
             .invert_flags = {0},
         },
     };
-    if (i2s_channel_init_std_mode(s_tx, &std) != ESP_OK || i2s_channel_enable(s_tx) != ESP_OK) {
-        ESP_LOGE(TAG, "I2S start failed (BCLK %u LRC %u DIN %u)", bclk, ws, dout);
+    const esp_err_t init = i2s_channel_init_std_mode(s_tx, &std);
+    if (init != ESP_OK) {
+        ESP_LOGE(TAG, "ringer I2S start %s", esp_err_to_name(init));
+        close_i2s();
+        return;
+    }
+    const esp_err_t en = i2s_channel_enable(s_tx);
+    if (en != ESP_OK) {
+        ESP_LOGE(TAG, "ringer I2S start %s", esp_err_to_name(en));
         close_i2s();
         return;
     }
     atomic_store(&s_configured, 1);
-    ESP_LOGI(TAG, "ringer on BCLK GPIO %u, LRC GPIO %u, DIN GPIO %u", bclk, ws, dout);
+    ESP_LOGI(TAG, "ringer I2S start %s", esp_err_to_name(en));
+}
+
+/* Open the amplifier if the task has not yet. Caller does not hold s_lock. */
+static bool open_for_play(void)
+{
+    if (!s_lock || !atomic_load(&s_task_up)) {
+        return false;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_tx) {
+        apply_cfg();
+    }
+    const bool ok = s_tx != NULL;
+    xSemaphoreGive(s_lock);
+    return ok;
 }
 
 /* An empty upload falls back to the phone ringtone, then to classic. */
@@ -159,15 +216,27 @@ static void ringer_task(void *arg)
     int kind = 0;
     uint32_t slot_n = 0;
     uint32_t pos = 0;
+    uint32_t test_phase = 0;
+    /* 0 idle, 1 preview or inbound ring, 2 the 1 kHz test. */
+    int session = 0;
+    uint32_t samples = 0;
+    bool write_logged = false;
     while (1) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        if (config_generation() != s_applied_gen) {
+        if (s_need_apply || config_generation() != s_applied_gen) {
             apply_cfg();
         }
         i2s_chan_handle_t tx = s_tx;
         xSemaphoreGive(s_lock);
 
         if (!tx) {
+            if (session == 1) {
+                ESP_LOGI(TAG, "preview stop, %u samples", (unsigned)samples);
+            } else if (session == 2) {
+                ESP_LOGI(TAG, "test ringer stop, %u samples", (unsigned)samples);
+            }
+            session = 0;
+            samples = 0;
             playing = -2;
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
@@ -175,23 +244,48 @@ static void ringer_task(void *arg)
 
         const call_state_t st = sip_call_state();
         int tone = -1;
+        bool testing = false;
+        const uint32_t now = (uint32_t)xTaskGetTickCount();
         if (st == CALL_INCOMING) {
             /* The matched button. Default on that button is the phone ringtone. */
             atomic_store(&s_preview_until, 0);
+            atomic_store(&s_test_until, 0);
             tone = config_ring_for_contact(sip_call_contact_index());
         } else if (st == CALL_IDLE) {
-            const uint32_t until = atomic_load(&s_preview_until);
-            const uint32_t now = (uint32_t)xTaskGetTickCount();
-            if (until && (int32_t)(until - now) > 0) {
-                tone = atomic_load(&s_preview_tone);
+            const uint32_t test_until = atomic_load(&s_test_until);
+            if (test_until && (int32_t)(test_until - now) > 0) {
+                testing = true;
+            } else {
+                const uint32_t until = atomic_load(&s_preview_until);
+                if (until && (int32_t)(until - now) > 0) {
+                    tone = atomic_load(&s_preview_tone);
+                }
             }
+        }
+
+        /* A finished test must not fade out through the ringtone generator. */
+        if (!testing && playing == -3) {
+            playing = -2;
         }
 
         const int volume = config_ring_volume();
         /* One quiet ramp when the call is answered or the preview ends,
          * then silence. The ramp is this task only; answering does not wait. */
-        const bool stopping = tone < 0 && playing != -2;
-        if (tone < 0 && !stopping) {
+        const bool stopping = !testing && tone < 0 && playing != -2;
+        int sounded = tone;
+        if (testing) {
+            if (playing != -3) {
+                playing = -3;
+                test_phase = 0;
+                slot = -1;
+                kind = 0;
+            }
+            for (int i = 0; i < RING_FRAMES; i++) {
+                mono[i] = test_1k(&test_phase);
+                buf[2 * i] = mono[i];
+                buf[2 * i + 1] = mono[i];
+            }
+        } else if (tone < 0 && !stopping) {
             playing = -2;
             memset(buf, 0, sizeof(buf));
         } else {
@@ -200,6 +294,7 @@ static void ringer_task(void *arg)
                 int use_slot = -1;
                 uint32_t use_n = 0;
                 const int play = tone_playable(tone, &use_slot, &use_n);
+                sounded = play;
                 playing = tone;
                 slot = use_slot;
                 slot_n = use_n;
@@ -237,15 +332,54 @@ static void ringer_task(void *arg)
             }
         }
 
+        /* 1 preview, 2 test tone, 3 inbound ring. A fade stays in the
+         * session that started it, so the end of a ring is not a preview. */
+        int heard = 0;
+        if (testing) {
+            heard = 2;
+        } else if (tone >= 0) {
+            heard = st == CALL_INCOMING ? 3 : 1;
+        } else if (stopping) {
+            heard = session;
+        }
+        if (heard != session) {
+            if (session == 1) {
+                ESP_LOGI(TAG, "preview stop, %u samples", (unsigned)samples);
+            } else if (session == 2) {
+                ESP_LOGI(TAG, "test ringer stop, %u samples", (unsigned)samples);
+            } else if (session == 3) {
+                ESP_LOGI(TAG, "ringtone stop, %u samples", (unsigned)samples);
+            }
+            session = heard;
+            samples = 0;
+            write_logged = false;
+            if (session == 2) {
+                ESP_LOGI(TAG, "test ringer playing 1 kHz for 2 s");
+            } else if (session == 1) {
+                ESP_LOGI(TAG, "preview playing %s (%d), volume %d", ring_tone_name(sounded), sounded, volume);
+            }
+        }
+
         /* The lock is only held for the write. Silence while idle keeps the
          * clocks running so the amp does not hiss, and there is no extra
          * delay after a full buffer (that delay underran the DMA). */
         xSemaphoreTake(s_lock, portMAX_DELAY);
         size_t wrote = 0;
+        esp_err_t werr = ESP_OK;
         if (s_tx == tx) {
-            i2s_channel_write(s_tx, buf, sizeof(buf), &wrote, RING_MS + 20);
+            werr = i2s_channel_write(s_tx, buf, sizeof(buf), &wrote, RING_MS + 20);
+        } else {
+            werr = ESP_ERR_INVALID_STATE;
         }
         xSemaphoreGive(s_lock);
+        if (session) {
+            if (!write_logged) {
+                const char *what = session == 2 ? "test ringer" : (session == 3 ? "ringtone" : "preview");
+                ESP_LOGI(TAG, "%s I2S write %s, %u bytes", what, esp_err_to_name(werr), (unsigned)wrote);
+                write_logged = true;
+            }
+            samples += (uint32_t)(wrote / 4);
+        }
         if (wrote < sizeof(buf)) {
             vTaskDelay(pdMS_TO_TICKS(5));
         }
@@ -259,7 +393,9 @@ void ringer_release(void)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     close_i2s();
-    s_applied_gen = 0; /* the task opens the pins again if they are still set */
+    /* The task opens the pins again. Leaving the generation at 0 would
+     * match a fresh boot and skip that open. */
+    s_need_apply = true;
     xSemaphoreGive(s_lock);
 }
 
@@ -270,14 +406,14 @@ bool ringer_is_configured(void)
 
 int ringer_preview(int tone)
 {
-    if (!atomic_load(&s_configured)) {
-        return -1;
-    }
     if (sip_call_state() != CALL_IDLE) {
         return -2;
     }
     if (!ring_tone_valid(tone)) {
         return -3;
+    }
+    if (!open_for_play()) {
+        return -1;
     }
     atomic_store(&s_preview_tone, tone);
     atomic_store(&s_preview_until, (uint32_t)xTaskGetTickCount() + pdMS_TO_TICKS(RING_PREVIEW_MS));
@@ -287,6 +423,19 @@ int ringer_preview(int tone)
 void ringer_preview_stop(void)
 {
     atomic_store(&s_preview_until, 0);
+    atomic_store(&s_test_until, 0);
+}
+
+int ringer_test(void)
+{
+    if (sip_call_state() != CALL_IDLE) {
+        return -2;
+    }
+    if (!open_for_play()) {
+        return -1;
+    }
+    atomic_store(&s_test_until, (uint32_t)xTaskGetTickCount() + pdMS_TO_TICKS(RING_TEST_MS));
+    return 0;
 }
 
 void ringer_start(void)
@@ -299,6 +448,8 @@ void ringer_start(void)
      * the ringtone partition, and a PSRAM stack faults while the cache is off. */
     if (app_task_create(ringer_task, "ringer", 16384, NULL, 3, NULL, 0, APP_TASK_INTERNAL) != pdPASS) {
         ESP_LOGE(TAG, "ringer task failed (out of internal RAM)");
+        return;
     }
+    atomic_store(&s_task_up, 1);
     ESP_LOGI(TAG, "ringer task started");
 }

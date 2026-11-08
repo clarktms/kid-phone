@@ -1744,32 +1744,65 @@ static esp_err_t h_ringer_preview(httpd_req_t *req)
     }
     cJSON *j = read_json(req);
     if (!j) {
+        ESP_LOGW(TAG, "preview request unreadable");
         return send_msg(req, "400 Bad Request", false, "The preview was not readable.");
     }
     const bool stop = cJSON_IsTrue(cJSON_GetObjectItem(j, "stop"));
     const int tone = json_int(j, "tone", 0, 255);
     cJSON_Delete(j);
     if (stop) {
+        ESP_LOGI(TAG, "preview stop requested");
         ringer_preview_stop();
         return send_msg(req, "200 OK", true, "Stopped.");
     }
     if (tone < 0 || !ring_tone_valid(tone)) {
+        ESP_LOGW(TAG, "preview request rejected: tone %d", tone);
         return send_msg(req, "400 Bad Request", false, "That ringtone is not on this phone.");
     }
+    ESP_LOGI(TAG, "preview request tone %d (%s)", tone, ring_tone_name(tone));
     if (ring_tone_is_custom(tone)) {
         uint32_t n = 0;
         if (!ring_store_get(ring_custom_index(tone), NULL, 0, &n) || n == 0) {
+            ESP_LOGW(TAG, "preview request rejected: empty custom tone %d", tone);
             return send_msg(req, "400 Bad Request", false, "That sound is empty. Upload one first.");
         }
     }
     const int rc = ringer_preview(tone);
     if (rc == -1) {
+        ESP_LOGW(TAG, "preview refused: ringer is off or I2S did not start");
         return send_msg(req, "400 Bad Request", false, "Connect the ringer first (BCLK, LRC and DIN), then save those pins.");
     }
     if (rc == -2) {
+        ESP_LOGW(TAG, "preview refused: a call is up");
         return send_msg(req, "409 Conflict", false, "The phone is on a call.");
     }
     return send_msg(req, "200 OK", true, "Playing on the speaker.");
+}
+
+/* POST /api/ringer/test {}: 1 kHz for 2 seconds, straight to I2S. */
+static esp_err_t h_ringer_test(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        ESP_LOGW(TAG, "test ringer request unreadable");
+        return send_msg(req, "400 Bad Request", false, "The test was not readable.");
+    }
+    cJSON_Delete(j);
+    ESP_LOGI(TAG, "test ringer request");
+    const int rc = ringer_test();
+    if (rc == -1) {
+        ESP_LOGW(TAG, "test ringer refused: ringer is off or I2S did not start");
+        return send_msg(req, "400 Bad Request", false,
+                        "Connect the ringer first (BCLK, LRC and DIN), then save those pins.");
+    }
+    if (rc == -2) {
+        ESP_LOGW(TAG, "test ringer refused: a call is up");
+        return send_msg(req, "409 Conflict", false, "The phone is on a call.");
+    }
+    return send_msg(req, "200 OK", true, "Playing a 1 kHz tone for 2 seconds.");
 }
 
 static uint8_t *read_upload(httpd_req_t *req, char *err, size_t err_len)
@@ -2026,7 +2059,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 28; /* 25 registered */
+    cfg.max_uri_handlers = 28; /* 26 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2047,6 +2080,7 @@ void setup_server_start(void)
         {.uri = "/api/hardware", .method = HTTP_POST, .handler = h_hardware},
         {.uri = "/api/ringer", .method = HTTP_POST, .handler = h_ringer},
         {.uri = "/api/ringer/preview", .method = HTTP_POST, .handler = h_ringer_preview},
+        {.uri = "/api/ringer/test", .method = HTTP_POST, .handler = h_ringer_test},
         {.uri = "/api/ringtone", .method = HTTP_POST, .handler = h_ringtone_upload},
         {.uri = "/api/ringtone", .method = HTTP_DELETE, .handler = h_ringtone_delete},
         {.uri = "/api/secret", .method = HTTP_POST, .handler = h_secret},

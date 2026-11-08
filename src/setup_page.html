@@ -1223,17 +1223,12 @@ $("b-wadd").addEventListener("click", async () => {
   kick();
 });
 
-let pollGen = 0;
 async function poll() {
-  const mine = ++pollGen;
   try {
     const r = await api("/api/status");
-    /* kick() starts another poll. An older reply must not paint the form:
-     * that was putting hook "None" back after the 10-button preset. */
-    if (mine !== pollGen) return;
     if (r.ok) { st = r.j; render(); }
   } catch (e) {}
-  if (mine !== pollGen || resetting) return;
+  if (resetting) return;
   const sec = st && st.secret;
   const busy = st && (st.setup.state === "running" || st.call.state !== "IDLE" || watchSeq !== null || secTestSeq !== null ||
     (sec && (sec.recording || ["queued", "sending"].includes(sec.last.state))));
@@ -1548,7 +1543,7 @@ $("b-pin-add").addEventListener("click", () => {
 
 /* ---------- hook switch and ringer ---------- */
 
-let hwSig = null, hwDirty = false, hwRendering = false;
+let hwSig = null, hwDirty = false;
 
 function hwSelect(id, cur, blocked) {
   const sel = $(id);
@@ -1557,23 +1552,8 @@ function hwSelect(id, cur, blocked) {
   for (const g of st.pins.assignable) {
     if (!blocked.has(g) || g === cur) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
   }
-  /* A saved pin that this list hid would otherwise fall through to None,
-   * and Save would store GPIO 0 over it. */
-  if (cur && ![...sel.options].some((o) => o.value === String(cur))) {
-    sel.append(el("option", {value: String(cur), textContent: "GPIO " + cur}));
-  }
-  sel.value = String(cur || 0);
+  if ([...sel.options].some((o) => o.value === String(cur || 0))) sel.value = String(cur || 0);
   if (keep) sel.focus();
-}
-
-/* A number from a pin select, or null when the select has not been filled.
- * Number("") is 0, which is also "no hook", so an empty select must not
- * be sent as GPIO 0. */
-function hwGpio(id) {
-  const raw = $(id).value;
-  if (raw === "") return null;
-  const n = Number(raw);
-  return Number.isInteger(n) ? n : null;
 }
 
 function ringList() {
@@ -1731,37 +1711,22 @@ function renderHardware() {
   (st.pins.buttons || []).forEach((b) => { taken.add(b.button); if (b.lamp >= 0) taken.add(b.lamp); });
   const hook = h.hook || {}, r = h.ringer || {};
   const block = (extra) => new Set([...taken, ...extra].filter((g) => g > 0));
-  /* Rebuilding a select removes the chosen option and fires change. That
-   * used to set hwDirty, and the next status (the one with hook GPIO 21
-   * after the 10-button preset) was then ignored. Save posted the stale
-   * None and stored hook GPIO 0. */
-  hwRendering = true;
   hwSelect("hw-hook", hook.gpio || 0, block([r.bclk, r.ws, r.dout]));
   hwSelect("hw-bclk", r.bclk || 0, block([hook.gpio, r.ws, r.dout]));
   hwSelect("hw-ws", r.ws || 0, block([hook.gpio, r.bclk, r.dout]));
   hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
   $("hw-nc").checked = !!hook.nc;
-  hwRendering = false;
   hwSig = sig;
 }
 
-function hwTouch() {
-  if (hwRendering) return;
-  hwDirty = true;
-  $("hw-msg").textContent = "";
-}
+function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
 ["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc"].forEach((id) => $(id).addEventListener("change", hwTouch));
 
 $("b-hw").addEventListener("click", async () => {
-  const hookGpio = hwGpio("hw-hook"), bclk = hwGpio("hw-bclk"), ws = hwGpio("hw-ws"), dout = hwGpio("hw-dout");
-  if (hookGpio === null || bclk === null || ws === null || dout === null) {
-    $("hw-msg").textContent = "The pin list has not loaded yet. Wait a moment and press Save again.";
-    return;
-  }
   $("b-hw").disabled = true;
   const body = {
-    hook: {gpio: hookGpio, nc: $("hw-nc").checked},
-    ringer: {bclk, ws, dout},
+    hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
+    ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
   };
   let r;
   try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }

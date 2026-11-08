@@ -50,11 +50,8 @@ static int read_slot(void *ctx, uint32_t offset, void *dst, uint32_t n)
     return ring_store_read_bytes(slot, offset, dst, n) ? (int)n : -1;
 }
 
-static uint8_t s_open_bclk, s_open_ws, s_open_dout;
-
 static void close_i2s(void)
 {
-    s_open_bclk = s_open_ws = s_open_dout = 0;
     if (!s_tx) {
         return;
     }
@@ -83,16 +80,11 @@ static int16_t test_1k(uint32_t *phase)
 /* Caller holds s_lock. */
 static void apply_cfg(void)
 {
+    close_i2s();
     uint8_t bclk = 0, ws = 0, dout = 0;
     config_get_ringer(&bclk, &ws, &dout);
     s_applied_gen = config_generation();
     s_need_apply = false;
-    /* A hook-only save bumps the generation too. The clocks stay up when
-     * the three pins did not change, so Preview is not cut off mid-tone. */
-    if (s_tx && bclk && bclk == s_open_bclk && ws == s_open_ws && dout == s_open_dout) {
-        return;
-    }
-    close_i2s();
     if (!bclk || !ws || !dout) {
         ESP_LOGI(TAG, "ringer off");
         return;
@@ -143,9 +135,6 @@ static void apply_cfg(void)
         close_i2s();
         return;
     }
-    s_open_bclk = bclk;
-    s_open_ws = ws;
-    s_open_dout = dout;
     atomic_store(&s_configured, 1);
     ESP_LOGI(TAG, "ringer I2S start %s", esp_err_to_name(en));
 }

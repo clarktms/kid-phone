@@ -177,6 +177,38 @@ and Twilio is connected again on the setup page. To update a phone that
 is already set up, use **Update firmware** on its setup page, or a USB
 flash. See Updating your phone.
 
+### On Windows, from this folder
+
+Double-click `install-new-phone.bat` (it runs `install-new-phone.ps1`).
+The window stays open if something fails. It looks for the `py` launcher,
+then `python`. If Python is missing, it points at
+https://www.python.org/downloads/windows/ — tick "Add python.exe to PATH"
+in that installer. PlatformIO is `py -m platformio` and esptool is
+`py -m esptool`. The script installs either one with pip when it is
+missing (`py -m pip install esptool`, and the same for `platformio`).
+
+It then deletes `sdkconfig.esp32s3`, builds, and merges
+`web\firmware\kid_phone.bin` the same way as `scripts/build_web_bin.sh`:
+bootloader at 0x0, partition table at 0x8000, `ota_data_initial.bin` at
+0x10000, the app offset read from `partitions.csv`, flash mode dio,
+80m, 16MB (or whatever `sdkconfig.esp32s3` says after the build). The
+version in `web\manifest.json` is set from `APP_VERSION` in
+`src/app_config.h`. A page starts at http://localhost:8000 and the
+default browser opens. Use Chrome or Edge. Leave the server window open.
+Plug in **COM**, close any serial monitor, press **Install Kid Phone**,
+choose the port, and type the Wi-Fi name and password.
+
+The same window can flash over USB instead. It lists ports with
+`py -m platformio device list`, then runs
+`py -m platformio run -t upload --upload-port COMx`. That write leaves
+NVS in place. The browser image clears saved settings. For a phone that
+is already set up, double-click `build-update.bat` and use **Update
+firmware** on the phone (see Updating your phone).
+
+If `src\secrets.h` is present, the script stops until you type YES. That
+file is compiled in, so the image would contain its Wi-Fi and Twilio
+details.
+
 ### Twilio
 
 Buy one number that can make and receive calls: Twilio Console, Phone
@@ -401,6 +433,25 @@ why the phone last restarted.
 This write does not touch Wi-Fi, Twilio, the people on the buttons,
 bedtime, or the uploaded sounds.
 
+On Windows, double-click `build-update.bat` (it runs `build-update.ps1`
+and leaves the window open if the build fails). It finds `py` or
+`python`, installs PlatformIO with pip when `py -m platformio` is
+missing, deletes `sdkconfig.esp32s3`, and builds. It copies
+`.pio\build\esp32s3\firmware.bin` to
+`out\kid-phone-update-<version>.bin` (this firmware:
+`out\kid-phone-update-0.9.4.bin`) and opens that folder in Explorer.
+`out\` is gitignored. On the phone, open `http://kidphone.local/` or
+the phone's IP address, choose **Update firmware**, and pick that file.
+The script never flashes the chip and never erases NVS. Saved settings
+and uploaded sounds stay.
+
+`install-new-phone.bat` is the other double-click. It builds the browser
+image for a new board (see On Windows, from this folder). That path
+clears saved settings. The USB choice inside it is
+`py -m platformio run -t upload --upload-port COMx` after
+`py -m platformio device list`, and that USB write also leaves NVS in
+place.
+
 ### From the browser installer (wipes settings)
 
 Open the installer page again in Chrome or Edge, plug in **COM**, and
@@ -408,7 +459,8 @@ press **Install Kid Phone**. The page says that this wipes settings. The
 image starts at the beginning of the flash and runs through the end of
 the application. The gap where settings are stored (`nvs` and `phy_init`,
 0x9000 through 0x10000) is filled with empty bytes when that image is
-built (`scripts/build_web_bin.sh`, `esptool merge_bin`). So a browser
+built (`scripts/build_web_bin.sh`, or `install-new-phone.bat` on Windows;
+both call `esptool merge_bin`). So a browser
 install clears the saved settings whether or not **Erase device** is
 ticked. Ticking erase is right for a first install. Unticking it does not
 keep WiFi, Twilio, buttons, bedtime, the hook, the ringer, or which
@@ -434,7 +486,12 @@ On a machine with the project and PlatformIO:
 ~/.platformio/penv/bin/pio run -t upload --upload-port /dev/cu.usbserial-XXXX
 ```
 
-That writes the bootloader, the partition table and the application at
+On Windows the same flash is option 2 in `install-new-phone.bat`:
+`py -m platformio run -t upload --upload-port COMx`, after the script
+lists ports. It does not erase NVS. For an everyday update that never
+opens a flasher, use `build-update.bat` and the setup page.
+
+Either USB command writes the bootloader, the partition table and the application at
 their own offsets. It does not write the `nvs` partition. `nvs` and
 `phy_init` have stayed at 0x9000 and 0xf000 since before 0.7.0, so this
 flash keeps every setting, including from a 0.6.x phone. If the upload
@@ -1948,7 +2005,10 @@ src/secrets.h         optional developer override (gitignored; template secrets.
 twilio/voice.js       Twilio Function behind the SIP domain and the phone number (per-phone allowlist, phone-to-phone, inbound PSTN with answerOnBridge, echo test, no-answer sentence in the INVITE's language); embedded and uploaded by provisioning
 twilio/no_answer*.wav "They didn't answer the phone." for Twilio's <Play> in English, Catalan (_ca) and Spanish (_es) (8 kHz mu-law, about 17 KB each, made by scripts/gen_prompts.py); embedded and uploaded as public assets
 scripts/gen_prompts.py regenerates src/prompts/*.pcm (and twilio/no_answer.wav) with Piper TTS (offline, developer only); pass clip names to regenerate only those
-web/                  browser flasher page + ESP Web Tools manifest (scripts/build_web_bin.sh builds the image)
+web/                  browser flasher page + ESP Web Tools manifest (scripts/build_web_bin.sh, or install-new-phone.bat on Windows)
+install-new-phone.bat/.ps1  Windows: build the browser image, open http://localhost:8000, or USB-flash a COM port
+build-update.bat/.ps1       Windows: build firmware.bin into out/kid-phone-update-<version>.bin (keeps NVS)
+scripts/win_common.ps1      shared helpers for those scripts (Windows PowerShell 5.1)
 components/g711/      G.711 mu-law encode/decode (reusable, pure functions)
 components/resampler/ integer-ratio FIR decimator/interpolator (reusable)
 ```
@@ -1968,6 +2028,13 @@ scripts/build_web_bin.sh                    # merge the existing build
 scripts/build_web_bin.sh --build            # pio run first, then merge
 scripts/build_web_bin.sh --version 0.4.0    # set the manifest version
 ```
+
+On Windows, double-click `install-new-phone.bat`. It runs
+`py -m platformio run`, then `py -m esptool` with the same offsets and
+flash settings, and sets `web/manifest.json` from `APP_VERSION`.
+`build-update.bat` only copies `firmware.bin` to
+`out/kid-phone-update-<version>.bin` for **Update firmware**. See
+Updating your phone.
 
 Updating a phone from the browser always erases saved settings. The merged
 image runs from offset 0 through the end of app0, and `esptool merge_bin`

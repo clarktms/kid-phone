@@ -8,3 +8,6 @@ sdkconfig.esp32s3
 src/secrets.h
 web/kid_phone.bin
 __pycache__/
+# Windows helper output (build-update.bat, installer logs, local server cmd)
+out/
+kid-phone-update-*.bin

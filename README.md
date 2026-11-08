@@ -514,11 +514,15 @@ while the handset is streaming, including during a call.
 
 0.9.2 does not change the call program or the partition table. A phone
 already on 0.9.0 or 0.9.1 updates over USB the same way and keeps its
-settings and sounds. The loudspeaker opens when the phone boots, including
-after **Use the 10-button case wiring**. **Test ringer** on the hook card
-plays a 1 kHz tone for 2 seconds. **Preview** on the ringtone card plays
-the chosen sound. The serial log names the pins (or `ringer off`) and the
-I2S result.
+settings and sounds. The loudspeaker opens when the phone boots and clocks
+Philips I2S with each 16-bit sample in a 32-bit slot, which is the frame
+the MAX98357A plays. **Test ringer** on the hook card plays a 1 kHz tone
+for 2 seconds. **Preview** plays the chosen sound. **Use the 10-button
+case wiring** sets the hook to GPIO 21, and saving that card afterwards
+keeps it. The handset microphone starts at 20% of its own volume range
+(on the bench handset, 80% was +25.6 dB and the idle level sat near
+-1.8 dBFS). The serial log names the pins (or `ringer off`) and the I2S
+result.
 
 ### Save and restore settings
 

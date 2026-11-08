@@ -920,8 +920,21 @@ static void button_task(void *arg)
                 cfg_pins_t want, live;
                 config_get_pins(&want);
                 pins_applied(&live);
-                /* Drop the amplifier before a pin it uses can become a button. */
-                ringer_release();
+                /* Drop the amplifier only when a new button or light takes a
+                 * ringer pin. Closing it on every save (a hook change, the
+                 * volume) restarted I2S twice and was the second "ringer on"
+                 * line. pins_apply leaves the ringer pins alone otherwise. */
+                uint8_t rb = 0, rw = 0, rd = 0;
+                config_get_ringer(&rb, &rw, &rd);
+                bool clash = false;
+                for (int i = 0; i < want.count && !clash; i++) {
+                    const int b = want.button[i], l = want.lamp[i];
+                    clash = (rb && (b == rb || l == rb)) || (rw && (b == rw || l == rw)) ||
+                            (rd && (b == rd || l == rd));
+                }
+                if (clash) {
+                    ringer_release();
+                }
                 if (memcmp(&want, &live, sizeof(want)) != 0) {
                     ESP_LOGI(TAG, "pins changed on the setup page: applying");
                     const uint32_t changed = pins_apply(&want, hardware_keep());

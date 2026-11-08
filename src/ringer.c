@@ -50,8 +50,11 @@ static int read_slot(void *ctx, uint32_t offset, void *dst, uint32_t n)
     return ring_store_read_bytes(slot, offset, dst, n) ? (int)n : -1;
 }
 
+static uint8_t s_open_bclk, s_open_ws, s_open_dout;
+
 static void close_i2s(void)
 {
+    s_open_bclk = s_open_ws = s_open_dout = 0;
     if (!s_tx) {
         return;
     }
@@ -77,21 +80,25 @@ static int16_t test_1k(uint32_t *phase)
     return s;
 }
 
-/* Caller holds s_lock. Philips I2S, 16-bit stereo, WS low on the left
- * channel. LRC is the WS pin. The MAX98357A clocks that frame (SD left
- * open plays the left slot; both slots carry the same sample). */
+/* Caller holds s_lock. */
 static void apply_cfg(void)
 {
-    close_i2s();
     uint8_t bclk = 0, ws = 0, dout = 0;
     config_get_ringer(&bclk, &ws, &dout);
     s_applied_gen = config_generation();
     s_need_apply = false;
+    /* A hook-only save bumps the generation too. The clocks stay up when
+     * the three pins did not change, so Preview is not cut off mid-tone. */
+    if (s_tx && bclk && bclk == s_open_bclk && ws == s_open_ws && dout == s_open_dout) {
+        return;
+    }
+    close_i2s();
     if (!bclk || !ws || !dout) {
         ESP_LOGI(TAG, "ringer off");
         return;
     }
-    ESP_LOGI(TAG, "ringer on BCLK GPIO %u, LRC GPIO %u, DIN GPIO %u", bclk, ws, dout);
+    ESP_LOGI(TAG, "ringer on BCLK GPIO %u, LRC GPIO %u, DIN GPIO %u (Philips, 16-bit in 32-bit slots)", bclk, ws,
+             dout);
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.dma_desc_num = 4;
     chan.dma_frame_num = RING_FRAMES;
@@ -101,9 +108,20 @@ static void apply_cfg(void)
         close_i2s();
         return;
     }
+    /* Philips, one BCLK delay, WS low on the left channel. The sample is
+     * 16-bit, left-aligned in a 32-bit slot (64 BCLK per frame). A 16-bit
+     * slot clocks the MAX98357A but the bits it reads stay zero, so the
+     * speaker is silent while I2S reports success. LRC is the WS pin. SD
+     * left open plays the left slot; both slots carry the same sample. */
+    i2s_std_slot_config_t slot = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    slot.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+    slot.ws_width = 32;
+    slot.bit_shift = true;
+    slot.left_align = true;
+    slot.ws_pol = false;
     i2s_std_config_t std = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RING_RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .slot_cfg = slot,
         .gpio_cfg = {
             .mclk = I2S_GPIO_UNUSED,
             .bclk = (gpio_num_t)bclk,
@@ -125,6 +143,9 @@ static void apply_cfg(void)
         close_i2s();
         return;
     }
+    s_open_bclk = bclk;
+    s_open_ws = ws;
+    s_open_dout = dout;
     atomic_store(&s_configured, 1);
     ESP_LOGI(TAG, "ringer I2S start %s", esp_err_to_name(en));
 }

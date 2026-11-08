@@ -124,8 +124,12 @@
 
 /* Earpiece volume (0..100, normalized by the driver to the device dB range). */
 #define APP_SPK_VOLUME_PCT      100
-/* Mic volume, only applied if the device exposes a mic volume control. */
-#define APP_MIC_VOLUME_PCT      80
+/* Mic volume, only applied if the device exposes a mic volume control.
+ * Percent of that handset's own range. On the LIXADA handset the range is
+ * 0 to +32 dB, so 80% is +25.6 dB and the idle noise sat at about -1.8 dBFS
+ * (no room left for a voice). 20% is +6.4 dB on that handset, about 19 dB
+ * lower, which puts the same idle noise near -21 dBFS. */
+#define APP_MIC_VOLUME_PCT      20
 
 /* Idle earpiece sound when no hook switch is configured. 0 (default): the
  * earpiece is silent whenever the phone is idle, in every state (ready, no

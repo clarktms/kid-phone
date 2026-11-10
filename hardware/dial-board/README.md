@@ -2,7 +2,7 @@
 
 A 2-layer, 1.6 mm ring PCB for the 10-button rotary dial. It sits in the printed dial, one SZBUHNA illuminated switch per pocket, and brings every button and LED out to Dupont jumpers.
 
-KiCad 8 project. Regenerate everything with `python3 hardware/dial-board/tools/gen_dial_board.py` (needs KiCad 8 `pcbnew` and `kicad-cli` on `PYTHONPATH`). The only electrical knob is `RES_OHM` at the top of that script.
+KiCad 8 project. Regenerate everything with `python3 hardware/dial-board/tools/gen_dial_board.py` (needs KiCad 8 `pcbnew` and `kicad-cli` on `PYTHONPATH`). The only electrical knob is `RES_OHM` at the top of that script. The one-button pictures are `python3 hardware/dial-board/tools/plot_button_docs.py`.
 
 ## What you are looking at
 
@@ -86,6 +86,13 @@ Metered on the SZBUHNA part. Each leg is always shorted to the leg directly acro
 
 The LED is the exception. The body is symmetric, so the LED can end up either way round. The hole toward the resistor is marked `+` on **both** sides of the board. Before soldering, test each LED with a meter on the diode setting and drop the positive leg into the `+` hole.
 
+## One button, up close
+
+Button 1, at 12 o'clock, is the example. The other nine are the same circuit, with their own GPIO pins.
+
+- `docs/annotated-button.png` — button 1 and header J1, drawn from this board. Front copper is red, back copper is blue. Numbered arrows pick out each switch pin, the LED pins, R1, both traces, the ground pour, the vias, the peg holes, and the nearest mounting hole. The key under the picture is sized for a phone.
+- `docs/button-circuit.png` — the same button as a schematic. GPIO4 goes through the switch to ground. GPIO10 goes through 100 Ω and the white LED to ground.
+
 ## Mounting holes
 
 Four unplated 2.7 mm holes for M2.5 (M2 also fits). Each has a 5 mm diameter keepout and a silk ring. Exact 90° and exact 120° spacing both land on a button, because the buttons are every 36°. These four sit in the gaps, 72° apart, and leave the wider gap at 3 o'clock empty. Coordinates are millimetres. Board origin is the dial centre. DXF origin is the sketch origin, which is board (0, 0) plus (7.5, 20).
@@ -148,6 +155,20 @@ KiCad 8.0.9 DRC, errors and warnings: **0 violations, 0 unconnected**. ERC: **0*
 Geometry audit, separate from DRC: closest copper to the board edge is 0.82 mm (the floor is 0.5 mm). Closest copper to a mounting-hole centre is 3.73 mm (the keepout is 2.5 mm). Pads, traces, and silk stay out of the peg holes and the mounting holes.
 
 Front and back plots: `renders/dial-board-top.png`, `renders/dial-board-bottom.png`.
+
+## How to inspect and test in KiCad
+
+This is on Windows. KiCad 8 is free.
+
+1. Install KiCad 8 from [kicad.org](https://www.kicad.org). Use the 8.0 installer. This board was drawn in 8.0.9.
+2. Download this branch, `cursor/dial-board-181d`, or clone the repo and check that branch out.
+3. Open `hardware/dial-board/dial-board.kicad_pro`.
+4. Open the PCB editor.
+5. Inspect → Design Rules Checker → Run DRC. A clean board reports 0 violations. The saved report is `fab/drc-report.txt`.
+6. View → 3D Viewer to turn the board over.
+7. Click a pad to select it. The backtick key (`, the key left of 1) highlights that pad's whole net, and a second press clears the highlight. Select a BTN1 pad and press backtick: the back-layer trace and J1 pin 1 light up with it.
+8. Open the schematic editor. Inspect → Electrical Rules Checker → Run ERC. That is clean too.
+9. Check the files the factory receives. From the KiCad project window, open Gerber Viewer and load `fab/dial-board-gerbers.zip`. The same zip uploads to JLCPCB's online Gerber viewer.
 
 ## What to confirm
 

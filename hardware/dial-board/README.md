@@ -10,6 +10,6 @@ Signal routing is not finished, so this snapshot does not yet include a DRC-clea
 
 The six lane buttons (1, 6, 7, 8, 9, 10) have an explicit inner-lane route in `build_routes()`. Buttons 2, 3, 4, and 5 do not. On the front copper, the shortest LED paths for buttons 2, 3, and 4 all cross each other, and forcing one of them to avoid the other two leaves no path. The same kind of jam shows up on the back copper for the button nets. `route()` still calls the older grid router, which is not wired to `build_routes()` and is not the path to use.
 
-`PASSIVE_LOCAL` shifts button 3's capacitor and button 4's resistor a few millimetres around the switch so their pads leave the header neck. That opens the neck and does not by itself separate those crossing LED paths. It is still in the generator so the next routing pass can keep it.
+`PASSIVE_LOCAL` moves button 3's capacitor to local `(-6.5, -11.0)` and button 4's resistor to `(1.4, 13.6)`. Both stay on their own side of the switch. Their pads leave the header-neck rows (`|y| < 2.6`) and they stay out of the inner-lane, mid-lane, and rim bands, so those three corridors are still open. That does not yet yield a disjoint route: once buttons 3 and 4 take a corridor, buttons 2 and 5 lose every path to the header on both copper layers. Button 2's own switch tie has to be treated as the same net as `BTN2`; stamping it as a foreign wall makes `BTN2` look unreachable when it is not.
 
 `images/route-fail.svg` is a debug dump from an earlier failed route, not a fab preview.

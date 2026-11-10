@@ -242,7 +242,7 @@ C_LOCAL = (-5.20, -8.40)
 # switch, staying on the same side of the body so the short copper link back to
 # the switch pad does not cross the part, and staying between the inner lane
 # and the outer rim so neither corridor closes.
-PASSIVE_LOCAL = {3: {"c": (-5.2, -12.0)}, 4: {"r": (-4.2, 12.4)}}
+PASSIVE_LOCAL = {3: {"c": (-6.5, -11.0)}, 4: {"r": (1.4, 13.6)}}
 
 
 def passive_center(n, kind, angle):
@@ -755,7 +755,7 @@ def assemble():
     print("clear radius bands:", [(round(a, 2), round(b, 2)) for a, b in bands])
     lanes = pick_lanes(bands, 0.78)
     print("lanes:", lanes)
-    if len(lanes) < 1:
+    if len(lanes) < 4:
         raise SystemExit("not enough clear lanes")
 
     # Outer lane -> highest header Y on each side.

@@ -272,17 +272,17 @@ def draw_annotated(data, path: Path):
 
     rows = [
         (BACK, "1", "BTN1 legs, the lower pair. Shorted together inside the switch, and tied by the blue trace. A press joins them to the upper pair, so GPIO4 reads LOW."),
-        (BACK, "2", "Blue trace on the back, from those legs to J1 pin 1. Jumper pin 1 to ESP32 GPIO4."),
+        (BACK, "2", "Blue trace on the back, from those legs to J1 pin 4. Jumper pin 4 to ESP32 GPIO4."),
         (GND, "3", "GND legs, the upper pair. Shorted inside the switch. Both drop straight into the ground pour. No ground trace."),
         (FRONT, "4", "R1 is 100 ohm. The left pad comes from GPIO10. The right pad, nearer the switch, goes to the LED + hole."),
         (FRONT, "5", "LED + is the top hole, toward the rim, marked + on both sides. Meter the LED and fit that leg here."),
-        (FRONT, "6", "Red trace is LED1 on the front. From J1 pin 2 (GPIO10), around the outside of the switch, into R1."),
+        (FRONT, "6", "Red trace is LED1 on the front. From J1 pin 3 (GPIO10), around the outside of the switch, into R1."),
         (GND, "7", "LED − is the bottom hole, toward the centre. The cathode drops into the same ground pour as the switch GND legs."),
         (GND, "8", "Rings are vias. Green ones stitch the front pour to the back pour. The blue one joins C1 to the button trace."),
         (INK, "9", "Peg holes, on the LED centre line, drilled 2.0 mm. The plastic pegs are about 1.5 mm and sit just inboard of the LED legs."),
         (INK, "10", "MH1, the nearest mounting hole, 2.7 mm, for an M2.5 screw. The dashed circle keeps copper out."),
         ("#78716c", "11", "C1 is the empty part beside the lower BTN leg. Do not solder it. The pull-up is already inside the ESP32."),
-        (GND, "12", "J1 has four pins: button 1, LED 1, LED 2, button 2. No ground pin. Ground is the separate J6 socket on the 3 o'clock tab."),
+        (GND, "12", "From inside the phone, J1 pin 1 is the counter-clockwise end: button 2, LED 2, LED 1, button 1. No ground pin. Ground is the separate J6 socket."),
     ]
     wrapped = []
     for color, num, sentence in rows:
@@ -531,7 +531,7 @@ def draw_schematic(path: Path):
     note(1.95, FRONT, "100 ohm — keeps the white LED safe at 3.3 V.")
     note(1.35, FRONT, "LED — white. Current goes in at +, out at −.")
     note(0.75, GND, "GND — same pour. The LED cathode returns here.")
-    ax.text(0.40, 0.22, "J1 pin 1 to GPIO4,   pin 2 to GPIO10.   Ground is J6, not a J1 pin.",
+    ax.text(0.40, 0.22, "J1 pin 4 to GPIO4,   pin 3 to GPIO10.   Ground is J6, not a J1 pin.",
             ha="left", va="center", fontsize=18, color=INK, fontfamily="DejaVu Sans")
 
     fig.savefig(path, dpi=DPI, facecolor=PAPER)

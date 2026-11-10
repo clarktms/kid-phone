@@ -8,11 +8,12 @@ them. Footprint rotation stays equal to the math angle.
 
 The connectors are five JST-XH 4-pin vertical sockets (B4B-XH-A), one
 per pair of neighbouring buttons, plus one JST-XH 2-pin (B2B-XH-A) for
-the shared ground. Pin order on each 4-pin, counter-clockwise to
-clockwise, is button, LED, LED, button. Both pins of the 2-pin are GND.
-The housings are top-entry and stand on the tabs. A side-entry S4B-XH-A
-would push its shroud about 9 mm further into the centre hole, so the
-vertical part is the one that fits. GND is a pour on both layers.
+the shared ground. They stand on the bottom of the board, inside the
+phone. Looking at that side with 12 o'clock still up, pin 1 is the
+counter-clockwise end and the order is button, LED, LED, button. Both
+pins of the 2-pin are GND. The latch faces the centre hole. A side-entry
+S4B-XH-A would push its shroud about 9 mm further into the centre hole,
+so the vertical part is the one that fits. GND is a pour on both layers.
 """
 
 from __future__ import annotations
@@ -64,9 +65,11 @@ BUTTONS = [
 BTN_GPIO = {1: 4, 2: 5, 3: 6, 4: 7, 5: 15, 6: 16, 7: 17, 8: 18, 9: 8, 10: 9}
 LED_GPIO = {1: 10, 2: 11, 3: 12, 4: 13, 5: 14, 6: 38, 7: 39, 8: 40, 9: 41, 10: 42}
 
-# One JST-XH 4-pin per neighbouring pair, in the gap between them.
-# Order along the row, CCW to CW: BTN, LED, LED, BTN. No ground pin.
-# J6 (2-pin, both pins GND) shares the J2 tab, on its clockwise side.
+# One JST-XH 4-pin per neighbouring pair, in the gap between them, on the
+# back of the board. Looking at the back (12 o'clock up), pin 1 is the
+# counter-clockwise end: button, LED, LED, button. That end is the
+# clockwise end in front-view math, because the back view is mirrored.
+# J6 (2-pin, both pins GND) shares the J2 tab, on its front-view clockwise side.
 PAIRS = (
     (1, 2, 72.0, "J1"),
     (3, 4, 0.0, "J2"),
@@ -77,7 +80,8 @@ PAIRS = (
 PIN_R = 17.20         # pin-row radius. The latch side of the housing points inward;
                       # this keeps that silk inside the tab, not in the hole.
 PITCH = 2.50
-# Tangent offsets from a centred 4-pin, CCW positive. Pin 1 is +3.75.
+# Tangent offsets from a centred 4-pin, front-view CCW positive.
+# Pin 1 is the back-view CCW end, which is -3.75 here.
 SOCK4_OFF = (3.75, 1.25, -1.25, -3.75)
 # J2 slides CCW, J6 sits CW, so the two courtyards share one tab.
 J2_SHIFT = 4.45
@@ -180,9 +184,10 @@ def _pin_row(ref, num, label, net, off, gap, buttons, sx, sy, drill) -> dict:
         "ref": ref, "pin": int(num), "num": str(num), "label": label,
         "net": net, "off": off, "gap": gap, "buttons": buttons,
         "x": x, "y": y,
-        # Footprint +X runs clockwise along the pin row, so the pad's long
+        # On the back, footprint +X runs toward front-view CCW (back-view CW
+        # is the other way; pin 1 is the back-view CCW end). The pad's long
         # axis (sy) is radial. `r` is the circumradius for the trace checker.
-        "orient": gap - 90.0,
+        "orient": gap + 90.0,
         "r": math.hypot(sx, sy) / 2,
         "sx": sx, "sy": sy, "drill": drill,
         "label_x": x + 4.8 * ux,
@@ -192,19 +197,20 @@ def _pin_row(ref, num, label, net, off, gap, buttons, sx, sy, drill) -> dict:
 
 
 def header_pin_table() -> list[dict]:
-    """Five 4-pin sockets plus J6. Pin 1 of each 4-pin is the CCW end."""
+    """Five 4-pin sockets plus J6. Pin 1 is the CCW end as seen from the back."""
     rows = []
     for a, b, gap, ref in PAIRS:
         shift = J2_SHIFT if ref == "J2" else 0.0
+        # b is clockwise of a on the face, so b is counter-clockwise on the back.
         spec = (
-            ("1", "B%d" % a, "BTN%d" % a, shift + SOCK4_OFF[0]),
-            ("2", "L%d" % a, "LED%d" % a, shift + SOCK4_OFF[1]),
-            ("3", "L%d" % b, "LED%d" % b, shift + SOCK4_OFF[2]),
-            ("4", "B%d" % b, "BTN%d" % b, shift + SOCK4_OFF[3]),
+            ("1", "B%d" % b, "BTN%d" % b, shift + SOCK4_OFF[3]),
+            ("2", "L%d" % b, "LED%d" % b, shift + SOCK4_OFF[2]),
+            ("3", "L%d" % a, "LED%d" % a, shift + SOCK4_OFF[1]),
+            ("4", "B%d" % a, "BTN%d" % a, shift + SOCK4_OFF[0]),
         )
         for num, label, net, off in spec:
             rows.append(_pin_row(ref, num, label, net, off, gap, (a, b), 1.70, 1.95, 0.95))
-    for i, off in enumerate(SOCK2_OFF):
+    for i, off in enumerate((SOCK2_OFF[1], SOCK2_OFF[0])):
         rows.append(_pin_row(
             "J6", i + 1, "GND", "GND", J6_SHIFT + off, 0.0, (0, 0),
             1.70, 2.00, 1.00,
@@ -1466,9 +1472,6 @@ def _place_jst_sockets(board, model, net):
         # The library reference sits on the silk and runs off the narrow tab.
         # Button numbers and the pin-1 mark are drawn separately. Dropping the
         # library id keeps DRC from comparing this edited copy to Connector_JST.
-        for field in (fp.Reference(), fp.Value()):
-            field.SetVisible(False)
-            field.SetLayer(pcbnew.F_Fab)
         try:
             fp.SetFPID(pcbnew.LIB_ID())
         except Exception:
@@ -1481,8 +1484,14 @@ def _place_jst_sockets(board, model, net):
             pass
         origin = pads[0]
         fp.SetPosition(v2(*to_k(origin["x"], origin["y"])))
-        # gap-90 puts footprint +X along CW and the latch (+Y) outward.
-        fp.SetOrientation(pcbnew.EDA_ANGLE(origin["gap"] - 90.0, pcbnew.DEGREES_T))
+        # Bottom side: the housing and its silk move to the back. gap+90
+        # then puts pin 1 at the counter-clockwise end as seen from the
+        # back, and the latch toward the centre hole.
+        fp.Flip(fp.GetPosition(), False)
+        fp.SetOrientation(pcbnew.EDA_ANGLE(origin["gap"] + 90.0, pcbnew.DEGREES_T))
+        for field in (fp.Reference(), fp.Value()):
+            field.SetVisible(False)
+            field.SetLayer(pcbnew.B_Fab)
         by_num = {p.GetNumber(): p for p in fp.Pads()}
         for pad in pads:
             p = by_num[pad["num"]]
@@ -1624,16 +1633,22 @@ def write_pcb(model, routed, path: Path):
             for a, b in _plus_arms():
                 _add_line(board, layer, world(ang, *a), world(ang, *b), 0.18)
 
-    # JST-XH sockets. Footprint +X runs CW along the pins (pin 1 at the
-    # CCW end) and footprint +Y, the latch side, points outward.
+    # JST-XH sockets on the bottom. Pin 1 is the CCW end when looking at
+    # the back, and the latch faces the centre hole.
     _place_jst_sockets(board, model, net)
 
     for group in _socket_groups(model["header_pads"]):
-        # Button numbers (or GND) on the neck, reading along the tab.
+        # Button numbers (or GND) on the back silk, so they face the cable.
         sx, sy = _title_point(group)
         ang = group["gap"] + 90.0
-        _add_text(board, pcbnew.F_SilkS, group["title"], sx, sy, ang, 0.65, 0.11)
         _add_text(board, pcbnew.B_SilkS, group["title"], sx, sy, ang, 0.65, 0.11, mirror=True)
+
+    for fp in board.GetFootprints():
+        smd = bool(fp.GetAttributes() & pcbnew.FP_SMD)
+        if smd and fp.GetLayer() != pcbnew.F_Cu:
+            raise SystemExit("%s is an SMD part on the bottom" % fp.GetReference())
+        if fp.GetReference().startswith("J") and fp.GetLayer() != pcbnew.B_Cu:
+            raise SystemExit("%s is not on the bottom" % fp.GetReference())
 
     # 12 o'clock mark, matching the DXF +Y (top pocket). Arrow on the axis,
     # words in the gap so they are not hidden under button 1.
@@ -2080,7 +2095,8 @@ def write_schematic(path: Path, sym_uuids: dict):
         jy = 80.0
         body.append(inst("dial-board:J4", ref, "B4B-XH-A", jx, jy, sym_uuids[ref],
                          footprint="Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"))
-        for pin_n, name in enumerate(("BTN%d" % a, "LED%d" % a, "LED%d" % b, "BTN%d" % b)):
+        # Pin 1 is the back-view CCW end: the face-clockwise button of the pair.
+        for pin_n, name in enumerate(("BTN%d" % b, "LED%d" % b, "LED%d" % a, "BTN%d" % a)):
             y = jy - pin_n * 2.54
             wire(jx, y, jx - 15.24, y)
             label(name, jx - 15.24, y)
@@ -2289,11 +2305,12 @@ def write_parts(path: Path):
          "Not fitted. Use instead of 100 ohm if the LEDs are changed to red or green, and pick a basic-library 0805."],
         ["C1-C10", "10", "100 nF 0805", "do not place", "",
          "Debounce capacitors, DNP. Not in the assembly BOM or CPL. Firmware already uses internal pull-ups."],
-        ["J1-J5", "5", "JST XH B4B-XH-A vertical 4-pin socket, 2.50 mm, through-hole", "hand solder", "",
-         "Top-entry, on the front. Pin 1 is the counter-clockwise end: button, LED, LED, button. "
-         "The latch faces the centre hole so the housing stays on the tab. About 10 mm tall."],
-        ["J6", "1", "JST XH B2B-XH-A vertical 2-pin socket, 2.50 mm, through-hole", "hand solder", "",
-         "Shared ground. Both pins are GND. Sits on the J2 tab, clockwise of J2. "
+        ["J1-J5", "5", "JST XH B4B-XH-A vertical 4-pin socket, 2.50 mm, through-hole", "hand solder, bottom", "",
+         "On the back of the board, inside the phone. Looking at that side with 12 o'clock up, "
+         "pin 1 is the counter-clockwise end: button, LED, LED, button. "
+         "The latch faces the centre hole so the housing stays on the tab. About 10 mm tall, off the bottom."],
+        ["J6", "1", "JST XH B2B-XH-A vertical 2-pin socket, 2.50 mm, through-hole", "hand solder, bottom", "",
+         "Shared ground, on the back. Both pins are GND. Sits on the J2 tab, clockwise of J2 when you look at the face. "
          "The ground pour joins every switch and LED cathode to these two pins."],
         ["housings", "5 + 1", "JST XHP-4 (qty 5) and XHP-2 (qty 1)", "crimp, not soldered to the board", "",
          "Clark crimps these. One XHP-4 per button pair, one XHP-2 for ground."],
@@ -2751,99 +2768,116 @@ def export_dxf(model, path: Path):
 
 
 def export_pdf(model, path: Path):
-    """1:1 drawing on US Letter. 1 mm = 72/25.4 pt. Y-up, so math coordinates map directly."""
+    """1:1 drawing on US Letter. Front and back, both actual size.
+
+    1 mm = 72/25.4 pt. The front is math coordinates (Y up). The back is
+    mirrored left-right with 12 o'clock still at the top, which is how the
+    board looks from inside the phone.
+    """
     pt = 72.0 / 25.4
-    page_w, page_h = 612.0, 792.0
-    ox, oy = page_w / 2.0, page_h / 2.0 + 10
-
-    def X(x):
-        return ox + x * pt
-
-    def Y(y):
-        return oy + y * pt
-
+    page_w = 612.0
+    ox = page_w / 2.0
     cmds = ["0.4 w", "0 0 0 RG", "0 0 0 rg"]
-
-    def stroke_ring(coords):
-        pts = [(X(x), Y(y)) for x, y in ring_pts(coords)]
-        if not pts:
-            return
-        cmds.append("%.2f %.2f m" % pts[0])
-        for x, y in pts[1:]:
-            cmds.append("%.2f %.2f l" % (x, y))
-        cmds.append("h S")
-
-    def circle(x, y, r, stroke=True, fill=False):
-        # Four-cubic circle.
-        k = 0.5522847498
-        cx, cy, rr = X(x), Y(y), r * pt
-        cmds.append("%.2f %.2f m" % (cx + rr, cy))
-        cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx + rr, cy + k * rr, cx + k * rr, cy + rr, cx, cy + rr))
-        cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx - k * rr, cy + rr, cx - rr, cy + k * rr, cx - rr, cy))
-        cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx - rr, cy - k * rr, cx - k * rr, cy - rr, cx, cy - rr))
-        cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx + k * rr, cy - rr, cx + rr, cy - k * rr, cx + rr, cy))
-        cmds.append("b" if fill else "s")
-
-    cmds.append("1.1 w")
-    stroke_ring(model["poly"].exterior)
-    for hole in model["poly"].interiors:
-        stroke_ring(hole)
-    cmds.append("0.35 w")
-    for m in model["mounts"]:
-        circle(m["x"], m["y"], m["r"])
-    for part in model["parts"]:
-        for peg in part["pegs"]:
-            circle(peg["x"], peg["y"], peg["r"])
-        for pad in part["pads"]:
-            circle(pad["x"], pad["y"], pad["drill"] / 2)
-        for pad in model["header_pads"]:
-            pass
-    for pad in model["header_pads"]:
-        circle(pad["x"], pad["y"], pad["drill"] / 2)
-    # Pad copper, so Clark can see where the legs land, not only the drills.
-    cmds.append("0.6 0.15 0.1 RG")
-    cmds.append("0.25 w")
-    for part in model["parts"]:
-        for pad in part["pads"] + part["r_pads"] + part["c_pads"]:
-            circle(pad["x"], pad["y"], pad["r"])
-    for pad in model["header_pads"]:
-        circle(pad["x"], pad["y"], pad["r"])
-    cmds.append("0 0 0 RG")
 
     def text(s, x_pt, y_pt, size=9):
         safe = s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         cmds.append("BT /F1 %.1f Tf %.2f %.2f Td (%s) Tj ET" % (size, x_pt, y_pt, safe))
 
-    text("PRINT AT 100% / ACTUAL SIZE", 36, 748, 14)
-    text("Do not use fit-to-page or shrink-to-fit.", 36, 730, 11)
-    text("Check the 50 mm bar with a ruler before poking switch legs through the paper.", 36, 714, 10)
-    text("Black = outline and drills. Red = copper pads. Arrow is 12 o'clock / DXF +Y.", 36, 698, 9)
-    # 50 mm scale bar, lower left, with end ticks.
-    bar_x, bar_y = 72.0, 48.0
+    def draw_view(cy, mirror, face):
+        sign = -1.0 if mirror else 1.0
+
+        def X(x):
+            return ox + sign * x * pt
+
+        def Y(y):
+            return cy + y * pt
+
+        def stroke_ring(coords):
+            pts = [(X(x), Y(y)) for x, y in ring_pts(coords)]
+            if not pts:
+                return
+            cmds.append("%.2f %.2f m" % pts[0])
+            for x, y in pts[1:]:
+                cmds.append("%.2f %.2f l" % (x, y))
+            cmds.append("h S")
+
+        def circle(x, y, r, fill=False):
+            k = 0.5522847498
+            cx, cy_, rr = X(x), Y(y), r * pt
+            cmds.append("%.2f %.2f m" % (cx + rr, cy_))
+            cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx + rr, cy_ + k * rr, cx + k * rr, cy_ + rr, cx, cy_ + rr))
+            cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx - k * rr, cy_ + rr, cx - rr, cy_ + k * rr, cx - rr, cy_))
+            cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx - rr, cy_ - k * rr, cx - k * rr, cy_ - rr, cx, cy_ - rr))
+            cmds.append("%.2f %.2f %.2f %.2f %.2f %.2f c" % (cx + k * rr, cy_ - rr, cx + rr, cy_ - k * rr, cx + rr, cy_))
+            cmds.append("b" if fill else "s")
+
+        cmds.append("1.1 w")
+        cmds.append("0 0 0 RG")
+        stroke_ring(model["poly"].exterior)
+        for hole in model["poly"].interiors:
+            stroke_ring(hole)
+        cmds.append("0.35 w")
+        for m in model["mounts"]:
+            circle(m["x"], m["y"], m["r"])
+        for part in model["parts"]:
+            for peg in part["pegs"]:
+                circle(peg["x"], peg["y"], peg["r"])
+            for pad in part["pads"]:
+                circle(pad["x"], pad["y"], pad["drill"] / 2)
+        for pad in model["header_pads"]:
+            circle(pad["x"], pad["y"], pad["drill"] / 2)
+        cmds.append("0.6 0.15 0.1 RG")
+        cmds.append("0.25 w")
+        for part in model["parts"]:
+            pads = part["pads"] if face else part["pads"]
+            for pad in pads:
+                circle(pad["x"], pad["y"], pad["r"])
+            if face:
+                for pad in part["r_pads"] + part["c_pads"]:
+                    circle(pad["x"], pad["y"], pad["r"])
+        for pad in model["header_pads"]:
+            circle(pad["x"], pad["y"], pad["r"])
+        cmds.append("0 0 0 RG")
+        cmds.append("0.8 w")
+        cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(0), Y(39.2), X(0), Y(42.5)))
+        cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(-1.2), Y(41.2), X(0), Y(42.5)))
+        cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(1.2), Y(41.2), X(0), Y(42.5)))
+        text("12 o'clock", X(-10), Y(43.6), 8)
+        if face:
+            for n, ang in BUTTONS:
+                x, y = world(ang, 16.5, 0)
+                text(str(n), X(x) - 3, Y(y) - 2, 8)
+                cmds.append("0.7 w")
+                ax, ay = world(ang, 1.75, 6.50)
+                bx, by = world(ang, 3.35, 6.50)
+                cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(ax), Y(ay), X(bx), Y(by)))
+                ax, ay = world(ang, 2.55, 5.70)
+                bx, by = world(ang, 2.55, 7.30)
+                cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(ax), Y(ay), X(bx), Y(by)))
+        else:
+            for group in _socket_groups(model["header_pads"]):
+                sx, sy = _title_point(group)
+                text(group["title"], X(sx) - 6, Y(sy) - 2, 7)
+                pin1 = min(group["pads"], key=lambda p: p["pin"])
+                cmds.append("0 0 0 rg")
+                circle(pin1["x"], pin1["y"], 0.55, fill=True)
+
+    text("PRINT AT 100% / ACTUAL SIZE. Two views, do not scale either one.", 36, 770, 12)
+    text("Do not use fit-to-page. Check the 50 mm bar with a ruler before poking legs through.", 36, 754, 9)
+    text("FRONT  faceplate side. Buttons and resistors. + is the LED anode hole.", 36, 732, 10)
+    draw_view(590.0, False, True)
+    text("BACK  inside the phone. Sockets. 12 o'clock still up; left and right are swapped.", 36, 448, 10)
+    text("Filled hole is pin 1. From that end, counter-clockwise on this view: button, LED, LED, button.", 36, 434, 8)
+    draw_view(290.0, True, False)
+    bar_x, bar_y = 72.0, 40.0
     bar_w = 50.0 * pt
+    cmds.append("0 0 0 RG")
     cmds.append("1.2 w")
     cmds.append("%.2f %.2f m %.2f %.2f l S" % (bar_x, bar_y, bar_x + bar_w, bar_y))
     cmds.append("%.2f %.2f m %.2f %.2f l S" % (bar_x, bar_y - 6, bar_x, bar_y + 6))
     cmds.append("%.2f %.2f m %.2f %.2f l S" % (bar_x + bar_w, bar_y - 6, bar_x + bar_w, bar_y + 6))
     text("0", bar_x - 8, bar_y + 10, 9)
     text("50 mm", bar_x + bar_w - 18, bar_y + 10, 9)
-    # 12 o'clock arrow, in page space, just outside the outline.
-    cmds.append("0.8 w")
-    cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(0), Y(39.2), X(0), Y(42.5)))
-    cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(-1.2), Y(41.2), X(0), Y(42.5)))
-    cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(1.2), Y(41.2), X(0), Y(42.5)))
-    text("TOP / 12 o'clock", X(-14), Y(43.4), 8)
-    text("+ marks the anode hole (resistor side). Meter the LED; the switch works either way.", 36, 682, 9)
-    for n, ang in BUTTONS:
-        x, y = world(ang, 16.5, 0)
-        text(str(n), X(x) - 3, Y(y) - 2, 8)
-        cmds.append("0.7 w")
-        ax, ay = world(ang, 1.75, 6.50)
-        bx, by = world(ang, 3.35, 6.50)
-        cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(ax), Y(ay), X(bx), Y(by)))
-        ax, ay = world(ang, 2.55, 5.70)
-        bx, by = world(ang, 2.55, 7.30)
-        cmds.append("%.2f %.2f m %.2f %.2f l S" % (X(ax), Y(ay), X(bx), Y(by)))
 
     stream = "\n".join(cmds).encode("latin-1")
     objects = []

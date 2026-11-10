@@ -12,7 +12,7 @@ KiCad 8 project. Regenerate everything with `python3 hardware/dial-board/tools/g
 | Why those diameters | The DXF wall is R38.5 and there is a second circle at R38. The board outer radius is 38.2 mm: 0.3 mm inside the wall, 0.2 mm outside R38. The hole is 0.3 mm larger than the DXF R20. Confirm the paper template against the printed part before ordering. |
 | Switches | SZBUHNA 12×12 mm, 6-pin, white LED (Amazon B0F2P86CCR). Hand soldered. |
 | LEDs | White. Series resistor is **100 Ω** 0805. Change `RES_OHM` and regenerate; 220 Ω is the alternate if the LEDs are swapped for red or green. |
-| Connector | Five JST-XH B4B-XH-A vertical 4-pin sockets, one pair of buttons each, plus one B2B-XH-A 2-pin socket for the shared ground. All six are through-hole, top-entry, soldered by hand on the front. |
+| Connector | Five JST-XH B4B-XH-A vertical 4-pin sockets, one pair of buttons each, plus one B2B-XH-A 2-pin socket for the shared ground. All six are through-hole, on the **bottom** of the board (inside the phone), soldered by hand. |
 | Ground | Solid GND pour on the front and the back, stitched with vias. Switch ground legs and LED cathodes drop into the pour, and the pour returns to both pins of J6. |
 
 The single 2×13 from the first draft is gone. Twenty signals would not fit through one neck. Splitting the connector is what made the board routable.
@@ -40,34 +40,34 @@ To renumber, edit `BUTTONS` in `tools/gen_dial_board.py` and regenerate. Which s
 
 ## Jumper wiring
 
-The sockets are on the front of the tabs. Pin 1 is the counter-clockwise end of each row, marked by the footprint's pin-1 silk. From pin 1 toward pin 4 the order is: button of the CCW switch, its LED, LED of the CW switch, button of the CW switch. There is no ground pin on these five sockets. Silk on the tab reads the two button numbers (`1 2` on J1, and the same pattern around the ring).
+The sockets stand on the back of the tabs, inside the phone. Hold the board with 12 o'clock up and look at that side. Pin 1 is the counter-clockwise end of each row, marked on the back silkscreen. From pin 1 toward pin 4 the order is button, LED, LED, button. The first of those is the button that is counter-clockwise on this back view. That same button is the clockwise one when you look at the face. There is no ground pin on these five sockets. Silk on the back of the tab reads the two button numbers (`1 2` on J1, and the same pattern around the ring) and `GND` on the ground socket.
 
-J6 is the ground plug. It is the 2-pin socket on the 3 o'clock tab, clockwise of J2, silkscreened `GND`. Both of its pins are GND. One ground wire from J6 is enough for the whole dial; the pour already joins every switch and every LED cathode to those pins.
+J6 is the ground plug. It is the 2-pin socket on the 3 o'clock tab, clockwise of J2 when you look at the face, silkscreened `GND` on the back. Both of its pins are GND. One ground wire from J6 is enough for the whole dial; the pour already joins every switch and every LED cathode to those pins.
 
 Crimp an XHP-4 for each pair and an XHP-2 for ground, with SXH-001T-P0.6 contacts. The other end of each wire is a Dupont female for the ESP32.
 
 | Socket | Pin | Net | ESP32 |
 |---|---|---|---|
-| J1 | 1 | BTN1 | GPIO4 |
-| J1 | 2 | LED1 | GPIO10 |
-| J1 | 3 | LED2 | GPIO11 |
-| J1 | 4 | BTN2 | GPIO5 |
-| J2 | 1 | BTN3 | GPIO6 |
-| J2 | 2 | LED3 | GPIO12 |
-| J2 | 3 | LED4 | GPIO13 |
-| J2 | 4 | BTN4 | GPIO7 |
-| J3 | 1 | BTN5 | GPIO15 |
-| J3 | 2 | LED5 | GPIO14 |
-| J3 | 3 | LED6 | GPIO38 |
-| J3 | 4 | BTN6 | GPIO16 |
-| J4 | 1 | BTN7 | GPIO17 |
-| J4 | 2 | LED7 | GPIO39 |
-| J4 | 3 | LED8 | GPIO40 |
-| J4 | 4 | BTN8 | GPIO18 |
-| J5 | 1 | BTN9 | GPIO8 |
-| J5 | 2 | LED9 | GPIO41 |
-| J5 | 3 | LED10 | GPIO42 |
-| J5 | 4 | BTN10 | GPIO9 |
+| J1 | 1 | BTN2 | GPIO5 |
+| J1 | 2 | LED2 | GPIO11 |
+| J1 | 3 | LED1 | GPIO10 |
+| J1 | 4 | BTN1 | GPIO4 |
+| J2 | 1 | BTN4 | GPIO7 |
+| J2 | 2 | LED4 | GPIO13 |
+| J2 | 3 | LED3 | GPIO12 |
+| J2 | 4 | BTN3 | GPIO6 |
+| J3 | 1 | BTN6 | GPIO16 |
+| J3 | 2 | LED6 | GPIO38 |
+| J3 | 3 | LED5 | GPIO14 |
+| J3 | 4 | BTN5 | GPIO15 |
+| J4 | 1 | BTN8 | GPIO18 |
+| J4 | 2 | LED8 | GPIO40 |
+| J4 | 3 | LED7 | GPIO39 |
+| J4 | 4 | BTN7 | GPIO17 |
+| J5 | 1 | BTN10 | GPIO9 |
+| J5 | 2 | LED10 | GPIO42 |
+| J5 | 3 | LED9 | GPIO41 |
+| J5 | 4 | BTN9 | GPIO8 |
 | J6 | 1 | GND | GND |
 | J6 | 2 | GND | GND |
 
@@ -75,7 +75,7 @@ The same table is `wiring.csv`.
 
 ### How the sockets sit
 
-These are vertical top-entry housings (B4B-XH-A and B2B-XH-A), not the side-entry S4B. A side-entry shroud is about 9 mm long and would hang past the tab into the centre hole. The vertical body is about 6 mm deep the other way, so it stays on the tab. The latch faces the centre hole. The housing is about **10 mm** tall on the front of the board. The tabs still end at radius 13.3 mm, which is 7.0 mm into the 20.3 mm hole, same as before. Only the 3 o'clock tab is wider (half-width 11.55 mm in the hole, back to 7.2 mm where it meets the ring) so J2 and J6 fit side by side.
+These are vertical top-entry housings (B4B-XH-A and B2B-XH-A), not the side-entry S4B, placed on the bottom copper. A side-entry shroud is about 9 mm long and would hang past the tab into the centre hole. The vertical body is about 6 mm deep the other way, so it stays on the tab. The latch faces the centre hole. The housing is about **10 mm** tall off the bottom, into the phone. The tabs still end at radius 13.3 mm, which is 7.0 mm into the 20.3 mm hole, same as before. Only the 3 o'clock tab is wider (half-width 11.55 mm in the hole, back to 7.2 mm where it meets the ring) so J2 and J6 fit side by side.
 
 ## Switch pinout
 
@@ -161,14 +161,14 @@ Assembly is the ten 100 Ω resistors and nothing else. Upload:
 - `fab/dial-board-bom.csv` — one line, columns `Comment`, `Designator`, `Footprint`, `LCSC Part #`. The part is **C17408**, UNI-ROYAL 0805W8F1000T5E, 100 Ω 1% 0805, 125 mW. It is in JLCPCB's basic library (checked November 2026), so economic assembly applies.
 - `fab/dial-board-cpl.csv` — columns `Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`. All ten are `Top`. The angle is the KiCad footprint angle: 0° means the long axis of the 0805 lies along +X, pad 1 toward −X, which is how JLCPCB draws that package. 180° is the same part.
 
-The switches, the six JST sockets, and the DNP capacitors are not in either file. Solder those by hand. The shopping list, including the XHP-4 / XHP-2 housings and the SXH-001T-P0.6 contacts, is `fab/dial-board-parts.csv`. Do not upload that file to the assembly form.
+The switches, the six JST sockets, and the DNP capacitors are not in either file. Solder those by hand. The sockets are through-hole on the bottom; the resistors and the empty capacitor pads are the only SMD parts, and they stay on the top. There is no bottom-side SMD. The shopping list, including the XHP-4 / XHP-2 housings and the SXH-001T-P0.6 contacts, is `fab/dial-board-parts.csv`. Do not upload that file to the assembly form.
 
 ## Assembly
 
 1. Print the 1:1 PDF at 100% and check the 50 mm bar. Offer it up to the dial and to one switch.
 2. Meter each LED. Fit it so the positive leg goes in the `+` hole. The switch works either way round.
 3. The ten 100 Ω resistors are placed by JLCPCB. Leave C1–C10 empty unless a contact chatters; the firmware already uses internal pull-ups.
-4. Solder the five 4-pin sockets and the 2-pin ground socket on the **front** of the tabs. Pin 1 is the counter-clockwise end.
+4. Solder the five 4-pin sockets and the 2-pin ground socket on the **back** of the tabs, the side that faces into the phone. With 12 o'clock up, pin 1 is the counter-clockwise end. The latch faces the centre hole.
 5. Solder the switches from the front.
 6. Crimp the five XHP-4 plugs and the XHP-2 ground plug, and jumper them to the ESP32 using the table above. Save the 10-button map on the setup page. Until you do, the firmware still expects 4 buttons.
 
@@ -178,7 +178,7 @@ KiCad 8.0.9 DRC, errors and warnings: **0 violations, 0 unconnected**. ERC: **0*
 
 Geometry audit, separate from DRC: closest copper to the board edge is 0.82 mm (the floor is 0.5 mm). Closest copper to a mounting-hole centre is 3.73 mm (the keepout is 2.5 mm). Pads, traces, and silk stay out of the peg holes and the mounting holes.
 
-Front and back plots: `renders/dial-board-top.png`, `renders/dial-board-bottom.png`. The 3D view of the six sockets on the tabs is `renders/dial-board-3d.png`. The 1:1 print is `fit-test/dial-board-1to1.pdf`.
+Front and back plots: `renders/dial-board-top.png`, `renders/dial-board-bottom.png`. The back plot is the one with the socket outlines, pin-1 marks, button numbers, and `GND`. The 3D view from the bottom, with the housings standing off the back, is `renders/dial-board-3d.png`. The 1:1 print is `fit-test/dial-board-1to1.pdf` and has the face and the back, both at actual size.
 
 ## How to inspect and test in KiCad
 
@@ -190,7 +190,7 @@ This is on Windows. KiCad 8 is free.
 4. Open the PCB editor.
 5. Inspect → Design Rules Checker → Run DRC. A clean board reports 0 violations. The saved report is `fab/drc-report.txt`.
 6. View → 3D Viewer to turn the board over.
-7. Click a pad to select it. The backtick key (`, the key left of 1) highlights that pad's whole net, and a second press clears the highlight. Select a BTN1 pad and press backtick: the back-layer trace and J1 pin 1 light up with it.
+7. Click a pad to select it. The backtick key (`, the key left of 1) highlights that pad's whole net, and a second press clears the highlight. Select a BTN1 pad and press backtick: the back-layer trace and J1 pin 4 light up with it. Pin 1 of that socket is BTN2.
 8. Open the schematic editor. Inspect → Electrical Rules Checker → Run ERC. That is clean too.
 9. Check the files the factory receives. From the KiCad project window, open Gerber Viewer and load `fab/dial-board-gerbers.zip`. The same zip uploads to JLCPCB's online Gerber viewer.
 
@@ -199,7 +199,7 @@ This is on Windows. KiCad 8 is free.
 - [ ] Paper template at 100% matches the printed dial. The five tabs still reach 7.0 mm into the hole. The 3 o'clock tab is the wide one.
 - [ ] A real switch drops into a pocket: legs in the pads, 1.5 mm pegs in the 2.0 mm holes, LED `+` leg in the `+` hole.
 - [ ] 100 Ω is bright enough on the white LEDs. If you change LED colour, set `RES_OHM` to 220 for red or green and regenerate.
-- [ ] The JST housings (about 10 mm tall on the front of each tab) clear the hub. The latch faces the centre hole.
+- [ ] The JST housings (about 10 mm tall on the back of each tab, inside the phone) clear whatever sits in the case behind the dial. The latch faces the centre hole. The faceplate side has the buttons and no sockets.
 - [ ] The setup page is saved with the 10-button map. Factory firmware is still 4 buttons until then.
 - [ ] GPIO39–GPIO42 staying as LED7–LED10 is acceptable (it is, while USB-JTAG stays the default).
 - [ ] Overlay `fit-test/dial-board-outline.dxf` on the dial DXF and accept R38.2 versus the R38 / R38.5 circles.

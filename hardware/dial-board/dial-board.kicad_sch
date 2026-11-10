@@ -1,0 +1,3578 @@
+(kicad_sch
+	(version 20231120)
+	(generator "gen_dial_board")
+	(generator_version "8.0")
+	(uuid "3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23")
+	(paper "A1")
+	(title_block
+		(title "kid-phone dial board")
+		(date "2026-11-09")
+		(rev "A")
+		(comment 1 "10 white-LED buttons, 100 ohm, five 1x5 right-angle headers")
+		(comment 2 "Silk + is the resistor-side LED hole; meter the LED before soldering")
+	)
+	(lib_symbols
+	(symbol "dial-board:SW_LED"
+		(pin_names (offset 1.016))
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "SW"
+			(at 0 -12.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "SW_LED"
+			(at 0 12.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "https://www.amazon.com/dp/B0F2P86CCR"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "SW_LED_0_1"
+			(rectangle (start -7.62 -5.08) (end 7.62 5.08)
+				(stroke (width 0.254) (type default))
+				(fill (type none))
+			)
+		)
+		(symbol "SW_LED_1_1"
+			(pin passive line
+				(at 0 -10.16 90)
+				(length 2.54)
+				(name "BTN" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 10.16 270)
+				(length 2.54)
+				(name "GND" (effects (font (size 1.27 1.27))))
+				(number "2" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 10.16 -2.54 0)
+				(length 2.54)
+				(name "A" (effects (font (size 1.27 1.27))))
+				(number "3" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 10.16 2.54 0)
+				(length 2.54)
+				(name "K" (effects (font (size 1.27 1.27))))
+				(number "4" (effects (font (size 1.27 1.27))))
+			)
+		)
+	)
+	(symbol "dial-board:R"
+		(pin_names (offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "R"
+			(at 2.54 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "100"
+			(at -2.54 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "R_0_1"
+			(rectangle (start -1.016 -2.54) (end 1.016 2.54)
+				(stroke (width 0.254) (type default))
+				(fill (type none))
+			)
+		)
+		(symbol "R_1_1"
+			(pin passive line
+				(at 0 -3.81 90)
+				(length 2.54)
+				(name "~" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 3.81 270)
+				(length 2.54)
+				(name "~" (effects (font (size 1.27 1.27))))
+				(number "2" (effects (font (size 1.27 1.27))))
+			)
+		)
+	)
+	(symbol "dial-board:C"
+		(pin_names (offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "C"
+			(at 2.54 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "100nF"
+			(at -2.54 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "C_0_1"
+			(polyline (pts (xy -1.524 -0.508) (xy 1.524 -0.508))
+				(stroke (width 0.254) (type default)) (fill (type none)))
+			(polyline (pts (xy -1.524 0.508) (xy 1.524 0.508))
+				(stroke (width 0.254) (type default)) (fill (type none)))
+		)
+		(symbol "C_1_1"
+			(pin passive line
+				(at 0 -3.81 90)
+				(length 2.54)
+				(name "~" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 3.81 270)
+				(length 2.54)
+				(name "~" (effects (font (size 1.27 1.27))))
+				(number "2" (effects (font (size 1.27 1.27))))
+			)
+		)
+	)
+	(symbol "dial-board:J"
+		(pin_names (offset 1.016) hide)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "J"
+			(at 5.08 -2.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PinHeader_1x05_RA"
+			(at 7.62 6 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "dial-board:PinHeader_1x05_RA_Back"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "J_0_1"
+			(rectangle (start 0 -1.27) (end 5.08 11.43)
+				(stroke (width 0.254) (type default))
+				(fill (type background))
+			)
+		)
+		(symbol "J_1_1"
+			(pin passive line
+				(at 0 0.0 180)
+				(length 2.54)
+				(name "1" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 2.54 180)
+				(length 2.54)
+				(name "2" (effects (font (size 1.27 1.27))))
+				(number "2" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 5.08 180)
+				(length 2.54)
+				(name "3" (effects (font (size 1.27 1.27))))
+				(number "3" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 7.62 180)
+				(length 2.54)
+				(name "4" (effects (font (size 1.27 1.27))))
+				(number "4" (effects (font (size 1.27 1.27))))
+			)
+			(pin passive line
+				(at 0 10.16 180)
+				(length 2.54)
+				(name "5" (effects (font (size 1.27 1.27))))
+				(number "5" (effects (font (size 1.27 1.27))))
+			)
+		)
+	)
+	(symbol "dial-board:GND"
+		(power)
+		(pin_names (offset 0))
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(property "Reference" "#PWR"
+			(at 0 5 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "GND"
+			(at 0 3.5 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "GND_0_1"
+			(polyline (pts (xy 0 0) (xy 0 1.27) (xy 1.27 1.27) (xy 0 2.54) (xy -1.27 1.27) (xy 0 1.27))
+				(stroke (width 0) (type default)) (fill (type none)))
+		)
+		(symbol "GND_1_1"
+			(pin power_in line (at 0 0 270) (length 0) hide
+				(name "GND" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27))))
+			)
+		)
+	)
+	(symbol "dial-board:PWR_FLAG"
+		(power)
+		(pin_names (offset 0) hide)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(property "Reference" "#FLG"
+			(at 0 5 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 0 3.8 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 0 0 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(symbol "PWR_FLAG_0_1"
+			(pin power_out line (at 0 0 90) (length 0)
+				(name "pwr" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27))))
+			)
+		)
+		(symbol "PWR_FLAG_1_1"
+			(polyline (pts (xy 0 0) (xy 0 1.27) (xy -1.016 1.905) (xy 0 2.54) (xy 1.016 1.905) (xy 0 1.27))
+				(stroke (width 0) (type default)) (fill (type none)))
+		)
+	)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 30.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "4bdc2969-7c31-4aed-a699-cb9a2684fd90")
+		(property "Reference" "SW1"
+			(at 30.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 30.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 30.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 30.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 30.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "1f5aac91-8194-4497-bce5-f92fd278d2bd")
+		(property "Reference" "#PWR002"
+			(at 30.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 30.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 30.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 30.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR002")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 45.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "7286835a-3286-493d-b025-72229fb68d99")
+		(property "Reference" "#PWR003"
+			(at 45.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 45.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 45.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 45.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR003")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 52.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "79e50962-4068-4308-81d2-04c2605e1aa9")
+		(property "Reference" "R1"
+			(at 52.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 52.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 52.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 52.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 14.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "d7f8c6a8-280d-4cce-b705-8010c7fa7e0d")
+		(property "Reference" "C1"
+			(at 14.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 14.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 14.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 14.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 14.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "af528967-690d-4816-86d0-d86b9da6a76e")
+		(property "Reference" "#PWR004"
+			(at 14.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 14.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 14.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 14.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR004")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 70.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "cf4b7ccc-5278-4f7b-88d8-3af8d61b6333")
+		(property "Reference" "SW2"
+			(at 70.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 70.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 70.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 70.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 70.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3bf59d8a-0eb1-4c34-bca5-e15486d94ca0")
+		(property "Reference" "#PWR005"
+			(at 70.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 70.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 70.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 70.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR005")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 85.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "d38cfee5-b2bd-4ce3-baf8-ee1a3f5d934c")
+		(property "Reference" "#PWR006"
+			(at 85.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 85.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 85.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 85.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR006")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 92.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "6de6add4-ac51-4a32-88a5-4de089b17c02")
+		(property "Reference" "R2"
+			(at 92.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 92.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 92.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 92.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 54.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "03e8b0c4-990a-414b-9174-0563ec0430cf")
+		(property "Reference" "C2"
+			(at 54.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 54.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 54.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 54.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 54.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "b0a20e10-ea4c-4677-b56e-561ef870c937")
+		(property "Reference" "#PWR007"
+			(at 54.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 54.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 54.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 54.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR007")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 110.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "b85bfcde-823b-42f7-87e8-72c3040e09d3")
+		(property "Reference" "SW3"
+			(at 110.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 110.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 110.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 110.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 110.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "be4bda17-7071-4ae5-b8ca-5452bd54c1b0")
+		(property "Reference" "#PWR008"
+			(at 110.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 110.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 110.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 110.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR008")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 125.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3ba62f48-6d31-4396-9bb0-33de246b9d40")
+		(property "Reference" "#PWR009"
+			(at 125.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 125.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 125.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 125.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR009")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 132.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "986737ef-7ca2-4446-890e-ce744e90e876")
+		(property "Reference" "R3"
+			(at 132.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 132.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 132.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 132.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 94.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "f8a294b2-8d96-4f2f-9825-745454159750")
+		(property "Reference" "C3"
+			(at 94.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 94.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 94.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 94.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 94.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "8f8576d6-6194-46d9-b851-47a1e65c30a6")
+		(property "Reference" "#PWR010"
+			(at 94.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 94.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 94.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 94.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR010")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 150.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "d8115c92-1081-46ab-ac31-a77aa9e1202a")
+		(property "Reference" "SW4"
+			(at 150.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 150.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 150.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 150.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 150.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "0541df63-3cf8-473f-844a-4d253c17d538")
+		(property "Reference" "#PWR011"
+			(at 150.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 150.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 150.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 150.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR011")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 165.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "6e7fae1c-e72d-4bff-8c24-e7d603789b1a")
+		(property "Reference" "#PWR012"
+			(at 165.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 165.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 165.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 165.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR012")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 172.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "b3bac07a-4208-4eaf-92e7-04aeece669db")
+		(property "Reference" "R4"
+			(at 172.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 172.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 172.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 172.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 134.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "db26afea-ae1b-4c14-8f92-5486bb3cc2b0")
+		(property "Reference" "C4"
+			(at 134.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 134.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 134.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 134.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 134.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "44822abc-9323-4cd1-ac64-f324422a9fda")
+		(property "Reference" "#PWR013"
+			(at 134.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 134.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 134.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 134.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR013")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 190.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "035e8381-e886-4371-87cf-9ab139557c92")
+		(property "Reference" "SW5"
+			(at 190.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 190.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 190.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 190.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW5")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 190.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "7f95b124-d572-4e74-b6c7-3ec5f5f1295e")
+		(property "Reference" "#PWR014"
+			(at 190.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 190.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 190.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 190.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR014")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 205.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "be8528b8-0c3a-439b-986e-8d99e2a50390")
+		(property "Reference" "#PWR015"
+			(at 205.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 205.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 205.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 205.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR015")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 212.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "f69ffe7e-39a4-4f91-907f-1106b3dcd7cb")
+		(property "Reference" "R5"
+			(at 212.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 212.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 212.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 212.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R5")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 174.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "9559c434-a644-4e4a-b39d-d09fff971e47")
+		(property "Reference" "C5"
+			(at 174.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 174.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 174.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 174.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C5")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 174.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "7ce133e1-1faa-4311-9b95-5df8fa80c555")
+		(property "Reference" "#PWR016"
+			(at 174.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 174.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 174.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 174.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR016")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 230.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "be06f1c4-82c3-4797-87a9-472a301fde77")
+		(property "Reference" "SW6"
+			(at 230.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 230.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 230.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 230.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW6")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 230.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "feb53c84-b75f-42e2-95f9-ae26a9fb75d1")
+		(property "Reference" "#PWR017"
+			(at 230.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 230.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 230.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 230.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR017")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 245.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3d1232be-d736-4027-97b2-9f28c9d0ba44")
+		(property "Reference" "#PWR018"
+			(at 245.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 245.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 245.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 245.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR018")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 252.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "2330ff94-d5bb-4f40-adfc-7f88bdd2372b")
+		(property "Reference" "R6"
+			(at 252.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 252.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 252.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 252.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R6")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 214.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "4250cdc8-a09e-45fb-83a2-0741a4e2f5ca")
+		(property "Reference" "C6"
+			(at 214.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 214.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 214.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 214.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C6")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 214.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "9bcbcb4c-bdba-4100-8797-0ff1bd3de7b2")
+		(property "Reference" "#PWR019"
+			(at 214.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 214.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 214.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 214.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR019")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 270.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "a553b404-e2b8-49b5-b60f-e54a363df00a")
+		(property "Reference" "SW7"
+			(at 270.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 270.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 270.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 270.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW7")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 270.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "e150215f-5cca-45b2-bc48-17da6ff7e27c")
+		(property "Reference" "#PWR020"
+			(at 270.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 270.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 270.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 270.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR020")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 285.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "dfab74a2-e12f-47b7-9455-b9fd2682cc57")
+		(property "Reference" "#PWR021"
+			(at 285.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 285.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 285.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 285.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR021")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 292.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "90f121fc-41ce-48f0-b30e-b6b875947cda")
+		(property "Reference" "R7"
+			(at 292.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 292.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 292.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 292.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R7")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 254.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "e860d5fc-e246-459b-baed-c4b6784555c8")
+		(property "Reference" "C7"
+			(at 254.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 254.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 254.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 254.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C7")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 254.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "c6388b40-e8cb-4b5a-8844-05521b0215cb")
+		(property "Reference" "#PWR022"
+			(at 254.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 254.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 254.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 254.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR022")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 310.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "5bed8abf-d135-4efa-8929-538baa0e0b59")
+		(property "Reference" "SW8"
+			(at 310.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 310.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 310.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 310.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW8")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 310.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "9df1128a-d36b-4660-808b-0b9eafbb772e")
+		(property "Reference" "#PWR023"
+			(at 310.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 310.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 310.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 310.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR023")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 325.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "72afc553-eee5-4851-ab98-0d0e081957b3")
+		(property "Reference" "#PWR024"
+			(at 325.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 325.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 325.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 325.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR024")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 332.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "4ce6ae1f-0fc0-40af-b5ed-b54650f060a6")
+		(property "Reference" "R8"
+			(at 332.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 332.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 332.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 332.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R8")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 294.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "4916d5e8-6147-4645-8c96-d521e30ac59a")
+		(property "Reference" "C8"
+			(at 294.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 294.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 294.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 294.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C8")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 294.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3fa05d50-1d06-4f97-b04f-001d35d04135")
+		(property "Reference" "#PWR025"
+			(at 294.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 294.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 294.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 294.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR025")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 350.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3e7f9628-fe54-4cc1-a473-ca227f2a41dc")
+		(property "Reference" "SW9"
+			(at 350.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 350.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 350.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 350.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW9")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 350.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "2424fb7f-0ef3-42c3-bcc1-066f4a3af5dd")
+		(property "Reference" "#PWR026"
+			(at 350.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 350.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 350.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 350.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR026")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 365.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "f8873713-1677-4edb-af23-5e9728dff27d")
+		(property "Reference" "#PWR027"
+			(at 365.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 365.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 365.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 365.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR027")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 372.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "69992094-7849-4cb5-be9a-178264f098ad")
+		(property "Reference" "R9"
+			(at 372.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 372.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 372.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 372.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R9")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 334.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "8b6cee06-b0de-44f2-95e2-e0f3bdd82d23")
+		(property "Reference" "C9"
+			(at 334.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 334.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 334.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 334.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C9")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 334.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "456c8aa0-60a2-459f-b595-d60bea37cdd2")
+		(property "Reference" "#PWR028"
+			(at 334.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 334.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 334.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 334.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR028")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:SW_LED")
+		(at 390.0 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "720ffb02-d895-496a-b8d3-68fa82a852c6")
+		(property "Reference" "SW10"
+			(at 390.0 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "SW_LED_12mm"
+			(at 390.0 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:SW_LED_12mm_peg"
+			(at 390.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 390.0 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "SW10")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 390.0 44.76 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "c22910b1-9f7e-4c5d-a016-82108713dfb4")
+		(property "Reference" "#PWR029"
+			(at 390.0 42.22 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 390.0 47.3 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 390.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 390.0 44.76 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR029")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 405.24 57.46 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3c0192b3-ffd3-4174-af15-b4deddef7400")
+		(property "Reference" "#PWR030"
+			(at 405.24 54.92 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 405.24 60.0 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 405.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 405.24 57.46 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR030")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:R")
+		(at 412.86 58.73 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "cc62519c-798a-4fb7-8fde-6d492a0ac60c")
+		(property "Reference" "R10"
+			(at 412.86 56.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100"
+			(at 412.86 61.27 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:R_0805"
+			(at 412.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 412.86 58.73 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "R10")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:C")
+		(at 374.76 60.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "8fbdc553-2957-4d95-8cd6-9fa226d5933a")
+		(property "Reference" "C10"
+			(at 374.76 57.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 374.76 62.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:C_0805"
+			(at 374.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 374.76 60.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "C10")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 374.76 51.11 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "188eed1e-9685-49d3-94d3-4f153e594825")
+		(property "Reference" "#PWR031"
+			(at 374.76 48.57 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 374.76 53.65 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 374.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 374.76 51.11 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR031")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:J")
+		(at 460.0 80.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "d7b91aac-f6bf-433c-afb1-280cdcb4cacf")
+		(property "Reference" "J1"
+			(at 460.0 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "PinHeader_1x05_RA"
+			(at 460.0 82.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:PinHeader_1x05_RA_Back"
+			(at 460.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 460.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "J1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 444.76 74.92 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "fb5b8138-842e-41f7-a061-6178371fd469")
+		(property "Reference" "#PWR032"
+			(at 444.76 72.38 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 444.76 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 444.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 444.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR032")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:J")
+		(at 495.0 80.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "5b571071-a7c1-4053-ab0c-83c14d6d90f1")
+		(property "Reference" "J2"
+			(at 495.0 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "PinHeader_1x05_RA"
+			(at 495.0 82.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:PinHeader_1x05_RA_Back"
+			(at 495.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 495.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "J2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 479.76 74.92 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "faa142ee-ab5e-44c9-95e6-74acd6dd9b66")
+		(property "Reference" "#PWR033"
+			(at 479.76 72.38 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 479.76 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 479.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 479.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR033")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:J")
+		(at 530.0 80.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "9a64f92d-855d-401d-bacc-790d9e0423d8")
+		(property "Reference" "J3"
+			(at 530.0 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "PinHeader_1x05_RA"
+			(at 530.0 82.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:PinHeader_1x05_RA_Back"
+			(at 530.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 530.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "J3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 514.76 74.92 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "89e67d75-2519-4b44-a7a0-f3517259ea7a")
+		(property "Reference" "#PWR034"
+			(at 514.76 72.38 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 514.76 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 514.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 514.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR034")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:J")
+		(at 565.0 80.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "02ff6745-7e37-40eb-9bba-5e7151000bc2")
+		(property "Reference" "J4"
+			(at 565.0 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "PinHeader_1x05_RA"
+			(at 565.0 82.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:PinHeader_1x05_RA_Back"
+			(at 565.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 565.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "J4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 549.76 74.92 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "7451ffb0-44c5-4f0e-9f41-1accc4ecce71")
+		(property "Reference" "#PWR035"
+			(at 549.76 72.38 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 549.76 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 549.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 549.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR035")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:J")
+		(at 600.0 80.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "0d0798ab-850b-4612-8080-4260bdc9189e")
+		(property "Reference" "J5"
+			(at 600.0 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "PinHeader_1x05_RA"
+			(at 600.0 82.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "dial-board:PinHeader_1x05_RA_Back"
+			(at 600.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 600.0 80.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "J5")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 584.76 74.92 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "9e5ffcda-a4d7-4183-b736-cf35848e4e5e")
+		(property "Reference" "#PWR036"
+			(at 584.76 72.38 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 584.76 77.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 584.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 584.76 74.92 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR036")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:PWR_FLAG")
+		(at 20.0 90.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "e024ad52-f7bd-4934-ab55-5000586bdadb")
+		(property "Reference" "#FLG01"
+			(at 20.0 87.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "PWR_FLAG"
+			(at 20.0 92.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 20.0 90.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 20.0 90.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#FLG01")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "dial-board:GND")
+		(at 20.0 97.0 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "7b166928-dea9-46c6-a062-30550e1f9720")
+		(property "Reference" "#PWR037"
+			(at 20.0 94.46 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "GND"
+			(at 20.0 99.54 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 20.0 97.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" "~"
+			(at 20.0 97.0 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(instances
+			(project "dial-board"
+				(path "/3c8a1e2e-7b4a-4d5e-9f10-2b6c8d0e1f23"
+					(reference "#PWR037")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 30.0 70.16) (xy 30.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "6b29e453-9e3d-4ea4-a857-06d26c77533d")
+	)
+	(label "BTN1"
+		(at 30.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "9a246950-7ae2-4dd9-b3ae-3ec665e17463")
+	)
+	(wire
+		(pts (xy 30.0 49.84) (xy 30.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "fd4ee93b-2c27-44af-8fa4-fc032310f474")
+	)
+	(wire
+		(pts (xy 40.16 57.46) (xy 45.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "1a759df4-634a-4148-a77a-2e61a9dcbc3b")
+	)
+	(wire
+		(pts (xy 40.16 62.54) (xy 52.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "f3edfb1b-c588-4053-868e-58578f25a26e")
+	)
+	(wire
+		(pts (xy 52.86 54.92) (xy 52.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "0c25b157-c253-444e-8182-619541b12233")
+	)
+	(label "LED1"
+		(at 52.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "67870a01-fd4b-4bed-a1b0-832af3989523")
+	)
+	(wire
+		(pts (xy 14.76 63.81) (xy 14.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "78681df0-e855-423e-b525-7789fa700a85")
+	)
+	(label "BTN1"
+		(at 14.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "efb5325d-edaa-479f-bd71-8feeea1dda71")
+	)
+	(wire
+		(pts (xy 14.76 56.19) (xy 14.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "350bdb83-8ae1-409f-b642-5898084d4bd2")
+	)
+	(wire
+		(pts (xy 70.0 70.16) (xy 70.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "d18f4694-8138-4380-ab38-9a5d4511819a")
+	)
+	(label "BTN2"
+		(at 70.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "68e712e1-979a-4faf-a45b-3ffa6817cd0d")
+	)
+	(wire
+		(pts (xy 70.0 49.84) (xy 70.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "a54d81c9-85ca-47fb-9933-1fecba5c7408")
+	)
+	(wire
+		(pts (xy 80.16 57.46) (xy 85.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "6a3d919c-2fca-4c44-83df-3f1dc832b9d4")
+	)
+	(wire
+		(pts (xy 80.16 62.54) (xy 92.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "5a27a982-da44-4801-a52c-e0207b4250f2")
+	)
+	(wire
+		(pts (xy 92.86 54.92) (xy 92.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "f1a7323e-3823-4c76-9319-d3ce4fda985e")
+	)
+	(label "LED2"
+		(at 92.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "690956b7-6669-4150-85b7-1c577fa728a5")
+	)
+	(wire
+		(pts (xy 54.76 63.81) (xy 54.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "fa8a4368-f2a8-4ead-8219-97214918ff1b")
+	)
+	(label "BTN2"
+		(at 54.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "0aece29e-5eff-4972-865c-16d8d26cd3e9")
+	)
+	(wire
+		(pts (xy 54.76 56.19) (xy 54.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "86c7d40e-d2d4-4f3e-bce5-f3c1b9e67878")
+	)
+	(wire
+		(pts (xy 110.0 70.16) (xy 110.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "8f0254a2-a00b-40e2-99d7-ba61dd1e0539")
+	)
+	(label "BTN3"
+		(at 110.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "3249daf0-510f-4854-9e85-6bf7743f3115")
+	)
+	(wire
+		(pts (xy 110.0 49.84) (xy 110.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "99e2c34c-faed-4562-ab03-884a6d19de19")
+	)
+	(wire
+		(pts (xy 120.16 57.46) (xy 125.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "a3f4d09d-c2c9-436d-8906-c7697ee526fa")
+	)
+	(wire
+		(pts (xy 120.16 62.54) (xy 132.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "fb8a7ccf-cd5b-4003-b8a6-92ff779148e8")
+	)
+	(wire
+		(pts (xy 132.86 54.92) (xy 132.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "a4c1b024-416b-4d09-8329-0268f954284e")
+	)
+	(label "LED3"
+		(at 132.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "7db08ec2-5e1c-4b21-a4bd-a4dcdcf6d55d")
+	)
+	(wire
+		(pts (xy 94.76 63.81) (xy 94.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "18212016-c134-4786-a315-dadeea2f220c")
+	)
+	(label "BTN3"
+		(at 94.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "04f867db-9142-49d5-a8f1-44d3a66b0497")
+	)
+	(wire
+		(pts (xy 94.76 56.19) (xy 94.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "651f737a-c3a1-441b-b29e-8eb18a3dcc27")
+	)
+	(wire
+		(pts (xy 150.0 70.16) (xy 150.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "b7886bca-654b-4172-99db-162c5951d9da")
+	)
+	(label "BTN4"
+		(at 150.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "64e3dbef-3876-4e58-a943-4a0969810b74")
+	)
+	(wire
+		(pts (xy 150.0 49.84) (xy 150.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "1aba502a-0c3f-4472-9ecf-4b96c516503f")
+	)
+	(wire
+		(pts (xy 160.16 57.46) (xy 165.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "f8afd089-1f5b-48a3-badf-27a5a21fca28")
+	)
+	(wire
+		(pts (xy 160.16 62.54) (xy 172.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "d226731f-b52b-4be7-9e45-cac2e1415aeb")
+	)
+	(wire
+		(pts (xy 172.86 54.92) (xy 172.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "3008215b-4c67-465b-8efa-cdb5ff66ed2d")
+	)
+	(label "LED4"
+		(at 172.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "016267c7-c152-4d76-995f-f4173430fc7c")
+	)
+	(wire
+		(pts (xy 134.76 63.81) (xy 134.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "79b6064c-7cd7-41ed-bade-6cb4c32b183f")
+	)
+	(label "BTN4"
+		(at 134.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "9d8014f8-5d32-4485-9162-1155d08c3648")
+	)
+	(wire
+		(pts (xy 134.76 56.19) (xy 134.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "97fce7cd-d67a-4ab7-a482-e21974b9ea02")
+	)
+	(wire
+		(pts (xy 190.0 70.16) (xy 190.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "0bbd4056-d7c7-49e4-ab66-6b1e34431fa0")
+	)
+	(label "BTN5"
+		(at 190.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "ca5df40e-6162-4075-a006-7faf4fd78c93")
+	)
+	(wire
+		(pts (xy 190.0 49.84) (xy 190.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "77f75b4e-8053-4cf1-a197-099238175af3")
+	)
+	(wire
+		(pts (xy 200.16 57.46) (xy 205.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "80bb699a-f540-497b-a64e-83f3e8d65615")
+	)
+	(wire
+		(pts (xy 200.16 62.54) (xy 212.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "d03ef5c5-3ee4-4af6-a093-c1e0b123ac27")
+	)
+	(wire
+		(pts (xy 212.86 54.92) (xy 212.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "2e9c5b2b-79c0-4f86-9f45-54d1f3a40cc7")
+	)
+	(label "LED5"
+		(at 212.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "7bf35703-3b2c-4365-9046-e5d0a7d7d2c4")
+	)
+	(wire
+		(pts (xy 174.76 63.81) (xy 174.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "e243defa-ffff-4fe4-8490-2f5b5cf6b9e0")
+	)
+	(label "BTN5"
+		(at 174.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "42e3318f-5c54-4a62-9c3f-cd848f9b2aed")
+	)
+	(wire
+		(pts (xy 174.76 56.19) (xy 174.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "9cdac3ca-3b03-4c39-9f74-3b99269d7753")
+	)
+	(wire
+		(pts (xy 230.0 70.16) (xy 230.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "9c8c8bc3-b179-48a4-b659-1b4157467357")
+	)
+	(label "BTN6"
+		(at 230.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "280341d5-ba67-464d-a960-1c88e2df91a3")
+	)
+	(wire
+		(pts (xy 230.0 49.84) (xy 230.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "ca2ca69c-c750-4205-84fd-6b5a95bc8872")
+	)
+	(wire
+		(pts (xy 240.16 57.46) (xy 245.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "cd450ac9-da58-4158-adc0-89d1d40ef13b")
+	)
+	(wire
+		(pts (xy 240.16 62.54) (xy 252.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "eb3df44c-472e-4f9a-8af6-40f1f5fc1fb4")
+	)
+	(wire
+		(pts (xy 252.86 54.92) (xy 252.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "b8891514-3777-4430-961d-322305d44033")
+	)
+	(label "LED6"
+		(at 252.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "af361d89-2f43-4877-bb20-6201ebfd9659")
+	)
+	(wire
+		(pts (xy 214.76 63.81) (xy 214.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "3198093b-0af7-4a59-b0c9-61f0ae77cf9b")
+	)
+	(label "BTN6"
+		(at 214.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "087594cc-9a57-4238-8afb-b042fc0b071a")
+	)
+	(wire
+		(pts (xy 214.76 56.19) (xy 214.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "656a2ee0-7521-4ecb-9a56-eee505c3ec1b")
+	)
+	(wire
+		(pts (xy 270.0 70.16) (xy 270.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "0a2dd69e-3791-4dea-bedc-a08188df2560")
+	)
+	(label "BTN7"
+		(at 270.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "da04ccf8-a0ff-48a3-a0f0-593ded924495")
+	)
+	(wire
+		(pts (xy 270.0 49.84) (xy 270.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "ed4da12d-87fa-46d9-9a7c-5334d16ec25e")
+	)
+	(wire
+		(pts (xy 280.16 57.46) (xy 285.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "f550fb86-066c-4d76-b74a-91aab33b0e91")
+	)
+	(wire
+		(pts (xy 280.16 62.54) (xy 292.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "03632dc5-1492-401b-8ae8-692cd632f7d7")
+	)
+	(wire
+		(pts (xy 292.86 54.92) (xy 292.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "13af2669-986d-4cf5-9919-7d9579b765de")
+	)
+	(label "LED7"
+		(at 292.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "68822465-c5a9-46ae-a52a-98f00819aebc")
+	)
+	(wire
+		(pts (xy 254.76 63.81) (xy 254.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "3faec876-36ae-415d-9dc0-78be3333e535")
+	)
+	(label "BTN7"
+		(at 254.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "65f3ff13-817a-41c2-b44f-7c7e11433ca6")
+	)
+	(wire
+		(pts (xy 254.76 56.19) (xy 254.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "ab8ae856-cb6c-43f2-bd91-d231d0ef6690")
+	)
+	(wire
+		(pts (xy 310.0 70.16) (xy 310.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "ba9fe041-e09c-4044-917a-70eb51c47d99")
+	)
+	(label "BTN8"
+		(at 310.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "e41fb181-9bfd-4065-b1fa-bf914a79f953")
+	)
+	(wire
+		(pts (xy 310.0 49.84) (xy 310.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "439389c5-99b9-443e-a4de-f03a17de399b")
+	)
+	(wire
+		(pts (xy 320.16 57.46) (xy 325.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "22797264-2b60-46d6-a4b8-410082dcd46a")
+	)
+	(wire
+		(pts (xy 320.16 62.54) (xy 332.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "38a22bfc-7712-4bae-ad63-a758b4ad9948")
+	)
+	(wire
+		(pts (xy 332.86 54.92) (xy 332.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "2ac21d4e-cffb-459e-95c2-053bd8020a69")
+	)
+	(label "LED8"
+		(at 332.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "7d8fb007-4ce6-4e5c-b93d-3d83c4a48d4b")
+	)
+	(wire
+		(pts (xy 294.76 63.81) (xy 294.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "8a2be738-c82d-4c70-bf79-7a97f8519430")
+	)
+	(label "BTN8"
+		(at 294.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "e3689951-c96b-4e44-853e-ea35fdfde5a7")
+	)
+	(wire
+		(pts (xy 294.76 56.19) (xy 294.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "f8249331-4393-4209-a33e-452872f1f348")
+	)
+	(wire
+		(pts (xy 350.0 70.16) (xy 350.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "238c1a41-ee0a-4fd1-93d8-d51bc45a172f")
+	)
+	(label "BTN9"
+		(at 350.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "25dc49dc-a524-4df6-9b19-5853fb548a64")
+	)
+	(wire
+		(pts (xy 350.0 49.84) (xy 350.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "0882a6f9-e447-435a-8a10-435c41fff17c")
+	)
+	(wire
+		(pts (xy 360.16 57.46) (xy 365.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "64d3582c-3721-47df-a961-4cfbaf7e8bff")
+	)
+	(wire
+		(pts (xy 360.16 62.54) (xy 372.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "9e200794-c84c-49e8-93e8-47f910b184ec")
+	)
+	(wire
+		(pts (xy 372.86 54.92) (xy 372.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "328d9154-13d4-4aff-8cee-404ed4f26333")
+	)
+	(label "LED9"
+		(at 372.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "317efef9-e368-4e13-b082-ffcd2c6fc671")
+	)
+	(wire
+		(pts (xy 334.76 63.81) (xy 334.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "a57f3198-69dd-4876-a06f-2e9ec6fd44ba")
+	)
+	(label "BTN9"
+		(at 334.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2a6f6b22-7046-4c3c-9d03-90a61d9f3127")
+	)
+	(wire
+		(pts (xy 334.76 56.19) (xy 334.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "b884204a-9a8c-4a21-ab07-788260e9363f")
+	)
+	(wire
+		(pts (xy 390.0 70.16) (xy 390.0 75.24))
+		(stroke (width 0) (type default))
+		(uuid "2e8d678d-70ec-4674-bb07-897b5e539e51")
+	)
+	(label "BTN10"
+		(at 390.0 75.24 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "5a5232f0-c390-43ac-ac7c-ad653e3e816d")
+	)
+	(wire
+		(pts (xy 390.0 49.84) (xy 390.0 44.76))
+		(stroke (width 0) (type default))
+		(uuid "2849a7bd-436c-4996-98ce-427523b7b3a2")
+	)
+	(wire
+		(pts (xy 400.16 57.46) (xy 405.24 57.46))
+		(stroke (width 0) (type default))
+		(uuid "e17386b4-da0c-4a8b-9def-94fbe0a8af9d")
+	)
+	(wire
+		(pts (xy 400.16 62.54) (xy 412.86 62.54))
+		(stroke (width 0) (type default))
+		(uuid "a14b1f95-bc71-46a2-804f-fad82dfb53bd")
+	)
+	(wire
+		(pts (xy 412.86 54.92) (xy 412.86 49.84))
+		(stroke (width 0) (type default))
+		(uuid "1b85c9f5-6b2d-4fb9-aa10-da5a4aa1e228")
+	)
+	(label "LED10"
+		(at 412.86 49.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "c059e2dc-a4f0-4449-a7a9-e2ec7e75bb61")
+	)
+	(wire
+		(pts (xy 374.76 63.81) (xy 374.76 68.89))
+		(stroke (width 0) (type default))
+		(uuid "62841a47-ae37-4a17-a5e6-d413d537e9e3")
+	)
+	(label "BTN10"
+		(at 374.76 68.89 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "f0fdb1a1-c95f-4f04-b774-f5aeeb0d5058")
+	)
+	(wire
+		(pts (xy 374.76 56.19) (xy 374.76 51.11))
+		(stroke (width 0) (type default))
+		(uuid "9c00ebd9-0f8b-49aa-832b-f3c446051dd4")
+	)
+	(wire
+		(pts (xy 460.0 80.0) (xy 444.76 80.0))
+		(stroke (width 0) (type default))
+		(uuid "63bb28ae-1c01-47e9-ad6e-6410cac0566b")
+	)
+	(label "BTN1"
+		(at 444.76 80.0 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "cc1b6e88-c602-4e6e-94a3-8e5d387e4677")
+	)
+	(wire
+		(pts (xy 460.0 77.46) (xy 444.76 77.46))
+		(stroke (width 0) (type default))
+		(uuid "55059226-c0ec-43e4-ab19-31447a8a7114")
+	)
+	(label "LED1"
+		(at 444.76 77.46 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "f52bdf2b-f8f5-44f2-ab7c-3ba862a7dcaa")
+	)
+	(wire
+		(pts (xy 460.0 74.92) (xy 444.76 74.92))
+		(stroke (width 0) (type default))
+		(uuid "f0351d15-d8f1-46b6-9037-f6d8e0a23e0f")
+	)
+	(wire
+		(pts (xy 460.0 72.38) (xy 444.76 72.38))
+		(stroke (width 0) (type default))
+		(uuid "49e4d5fc-441a-473d-aed7-24b97fcea127")
+	)
+	(label "LED2"
+		(at 444.76 72.38 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2d856cb4-66fa-4564-b71c-f70b4f87ae2e")
+	)
+	(wire
+		(pts (xy 460.0 69.84) (xy 444.76 69.84))
+		(stroke (width 0) (type default))
+		(uuid "41b8c35c-7e62-4fca-9db8-d5c90fed5ddc")
+	)
+	(label "BTN2"
+		(at 444.76 69.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "bcc58987-be79-48df-ad94-744622b94f90")
+	)
+	(wire
+		(pts (xy 495.0 80.0) (xy 479.76 80.0))
+		(stroke (width 0) (type default))
+		(uuid "e62d352d-1567-43a5-b590-0fa3fbb6c843")
+	)
+	(label "BTN3"
+		(at 479.76 80.0 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "d3efa675-adaf-4f43-8b14-e728ebf8b5bd")
+	)
+	(wire
+		(pts (xy 495.0 77.46) (xy 479.76 77.46))
+		(stroke (width 0) (type default))
+		(uuid "351dc7f2-8fcb-4c76-9cfd-ee6192dca16c")
+	)
+	(label "LED3"
+		(at 479.76 77.46 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "c73b4f8c-7e33-4263-ab9b-7e46c92a3fd7")
+	)
+	(wire
+		(pts (xy 495.0 74.92) (xy 479.76 74.92))
+		(stroke (width 0) (type default))
+		(uuid "cb91f230-dc0f-4fe9-a9bb-da69aed1aff4")
+	)
+	(wire
+		(pts (xy 495.0 72.38) (xy 479.76 72.38))
+		(stroke (width 0) (type default))
+		(uuid "903f7e08-6014-4204-9971-714b468c33b6")
+	)
+	(label "LED4"
+		(at 479.76 72.38 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "487f0441-2eeb-4fd1-943d-dc145a72ff84")
+	)
+	(wire
+		(pts (xy 495.0 69.84) (xy 479.76 69.84))
+		(stroke (width 0) (type default))
+		(uuid "ba5c3c01-4990-4a28-ab46-2a59987159bb")
+	)
+	(label "BTN4"
+		(at 479.76 69.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "a9f94141-738c-4f29-a07e-ac3a4506db3a")
+	)
+	(wire
+		(pts (xy 530.0 80.0) (xy 514.76 80.0))
+		(stroke (width 0) (type default))
+		(uuid "f4b4e8df-645b-4555-977b-f3df28488388")
+	)
+	(label "BTN5"
+		(at 514.76 80.0 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2a16f559-2147-4cee-9d08-02ac62c8c654")
+	)
+	(wire
+		(pts (xy 530.0 77.46) (xy 514.76 77.46))
+		(stroke (width 0) (type default))
+		(uuid "7388dfc7-c6b3-4f45-b559-d3848ddfca04")
+	)
+	(label "LED5"
+		(at 514.76 77.46 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "ddafdc11-61e2-4eb8-bc71-8ef8a8dbbd7e")
+	)
+	(wire
+		(pts (xy 530.0 74.92) (xy 514.76 74.92))
+		(stroke (width 0) (type default))
+		(uuid "777186fd-d86d-47b8-8254-37268eef3b78")
+	)
+	(wire
+		(pts (xy 530.0 72.38) (xy 514.76 72.38))
+		(stroke (width 0) (type default))
+		(uuid "4e1ef91f-43ba-4a4b-b916-17a33810928d")
+	)
+	(label "LED6"
+		(at 514.76 72.38 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "a0884dc2-30ee-495f-b63c-6c465acb4189")
+	)
+	(wire
+		(pts (xy 530.0 69.84) (xy 514.76 69.84))
+		(stroke (width 0) (type default))
+		(uuid "c96b82e0-197a-4d1c-b090-d20f70012203")
+	)
+	(label "BTN6"
+		(at 514.76 69.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "cf708dd4-edb4-4294-b242-3e24f8dd7226")
+	)
+	(wire
+		(pts (xy 565.0 80.0) (xy 549.76 80.0))
+		(stroke (width 0) (type default))
+		(uuid "d97bca7a-2e68-4589-a7e5-64619b8f029c")
+	)
+	(label "BTN7"
+		(at 549.76 80.0 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "986e6864-f4ce-410e-80cf-0b8d9b069223")
+	)
+	(wire
+		(pts (xy 565.0 77.46) (xy 549.76 77.46))
+		(stroke (width 0) (type default))
+		(uuid "9eac4b34-9d28-40d5-ad60-5a2dfa3bf11c")
+	)
+	(label "LED7"
+		(at 549.76 77.46 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2a3c58c6-8405-4ddf-9ad5-3a852cc68457")
+	)
+	(wire
+		(pts (xy 565.0 74.92) (xy 549.76 74.92))
+		(stroke (width 0) (type default))
+		(uuid "eea8ff8f-5f47-4f4c-bf11-666803252f5a")
+	)
+	(wire
+		(pts (xy 565.0 72.38) (xy 549.76 72.38))
+		(stroke (width 0) (type default))
+		(uuid "9e8c0b7f-6cf1-493d-a938-5bbb6b6e4d0f")
+	)
+	(label "LED8"
+		(at 549.76 72.38 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "0a1234e6-e25c-4012-9b6a-720ec0eb3a84")
+	)
+	(wire
+		(pts (xy 565.0 69.84) (xy 549.76 69.84))
+		(stroke (width 0) (type default))
+		(uuid "a01ba95f-2bdf-423c-9ac4-e0802473163b")
+	)
+	(label "BTN8"
+		(at 549.76 69.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "bd27e4c5-bcd7-474c-9dab-6e32f1d01fdb")
+	)
+	(wire
+		(pts (xy 600.0 80.0) (xy 584.76 80.0))
+		(stroke (width 0) (type default))
+		(uuid "48daec03-30a1-4055-a872-2e2004034d22")
+	)
+	(label "BTN9"
+		(at 584.76 80.0 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "24b4bed5-d1ed-4b9f-b780-449c53c9c5d1")
+	)
+	(wire
+		(pts (xy 600.0 77.46) (xy 584.76 77.46))
+		(stroke (width 0) (type default))
+		(uuid "9fd9047b-9afa-4a8b-b23c-1227eac9e342")
+	)
+	(label "LED9"
+		(at 584.76 77.46 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "b589a93e-e15f-41f0-b3b8-bfce53fe5a9e")
+	)
+	(wire
+		(pts (xy 600.0 74.92) (xy 584.76 74.92))
+		(stroke (width 0) (type default))
+		(uuid "5398100c-5c7d-44cf-b0ad-11852fd51403")
+	)
+	(wire
+		(pts (xy 600.0 72.38) (xy 584.76 72.38))
+		(stroke (width 0) (type default))
+		(uuid "a7491779-d49a-4b3f-8653-985019d68ca1")
+	)
+	(label "LED10"
+		(at 584.76 72.38 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "d37adf8a-53c0-434e-92f8-1e83f69368d9")
+	)
+	(wire
+		(pts (xy 600.0 69.84) (xy 584.76 69.84))
+		(stroke (width 0) (type default))
+		(uuid "4f367e28-32ca-46a4-9e9d-e26bc8258b37")
+	)
+	(label "BTN10"
+		(at 584.76 69.84 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "e868a262-a7cc-4d0a-b754-9438c3a89c92")
+	)
+	(wire
+		(pts (xy 20.0 90.0) (xy 20.0 97.0))
+		(stroke (width 0) (type default))
+		(uuid "ca75ea15-b464-408b-abff-c8d1f8b4286d")
+	)
+	(text "SZBUHNA meter: each switch leg is shorted to the leg 12.5 mm across the body. The contact closes between the 5 mm neighbours only when pressed. Pad 1 (both legs) is BTN, pad 2 (both legs) is GND. LED is white; series resistor is 100 ohm. Silk + marks the resistor-side LED hole. Meter each LED and fit its + leg in that hole; the switch works either way."
+		(at 25.4 110 0)
+		(effects (font (size 1.27 1.27)))
+		(uuid "ccd578f5-8532-4819-80d8-708ad7c79178")
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+)

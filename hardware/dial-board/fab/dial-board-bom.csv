@@ -1,0 +1,8 @@
+Designators,Qty,Value,Fit,LCSC example,Note
+SW1-SW10,10,"12x12 mm 6-pin illuminated tactile, white LED, SZBUHNA / Amazon B0F2P86CCR",hand solder,,"Metered: each leg is shorted to the leg 12.5 mm across the body; the switch closes between the 5 mm neighbours only when pressed. Both legs of each 12.5 mm pair are tied to the same net, so the switch works either way. Before soldering, meter each LED on the diode setting and orient the part so the + leg goes in the silk + hole (the hole on the resistor side)."
+R1-R10,10,100 ohm 1% 0805 (fitted),JLCPCB SMT,C17561,"White LEDs (metered, faint on diode test). Change RES_OHM at the top of tools/gen_dial_board.py and regenerate. Alternate: 220 ohm for red or green. Example LCSC C17561 is 100 ohm 1% 0805; confirm the basic-part number at order time."
+R alt,10,220 ohm 1% 0805,"substitute, do not fit both",C17513,Not fitted. Use instead of 100 ohm if the LEDs are changed to red or green.
+C1-C10,10,100 nF 0805,do not place,C1525,"Debounce capacitors, DNP. Firmware already uses internal pull-ups. Footprints are on the board if a contact chatters."
+J1-J5,5,"Pin header 1x5 male right-angle 2.54 mm, unshrouded",hand solder on BACK,,One header per button pair. Body and Dupont pins point into the centre hole. A straight 1x5 fits the same holes if the case has about 16 mm clear behind the dial.
+MH1-MH4,4,"M2.5 screw, 2.7 mm clearance hole (M2 also fits)",case hardware,,NPTH. 5 mm diameter keepout. Screw length depends on the printed posts.
+jumpers,25,"Female-female Dupont jumper, 2.54 mm, about 20 cm",wiring,,One wire per pin. Each header has its own GND pin; use all five GND wires.

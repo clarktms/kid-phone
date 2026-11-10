@@ -1,15 +1,160 @@
-# Dial board (work in progress)
+# Dial board
 
-This is an incomplete snapshot of the 10-button rotary-dial PCB. It is not ready to order.
+A 2-layer, 1.6 mm ring PCB for the 10-button rotary dial. It sits in the printed dial, one SZBUHNA illuminated switch per pocket, and brings every button and LED out to Dupont jumpers.
 
-KiCad 8.0.9 is installed and `pcbnew` loads. The generator is `tools/gen_dial_board.py`. It builds the board outline, the metered SZBUHNA switch footprint, the right-angle 2×13 header, the four M2.5 mounting holes, and the silkscreen (button numbers, anode `+` on both sides, `TOP` at 12 o'clock). White LEDs use a 100 Ω series resistor (`RES_OHM`), with 220 Ω noted as the red/green alternate. The GPIO map avoids the strapping, USB, and octal-PSRAM pins.
+KiCad 8 project. Regenerate everything with `python3 hardware/dial-board/tools/gen_dial_board.py` (needs KiCad 8 `pcbnew` and `kicad-cli` on `PYTHONPATH`). The only electrical knob is `RES_OHM` at the top of that script.
 
-## What is not done
+## What you are looking at
 
-Signal routing is not finished, so this snapshot does not yet include a DRC-clean board, Gerbers, a BOM, a position file, the fit-test STL, the 1:1 PDF, or renders.
+| | |
+|---|---|
+| Outline | 76.4 mm outer diameter, 1.6 mm thick. The main centre hole is 40.6 mm, with five tabs sticking into it for the headers. |
+| Why those diameters | The DXF wall is R38.5 and there is a second circle at R38. The board outer radius is 38.2 mm: 0.3 mm inside the wall, 0.2 mm outside R38. The hole is 0.3 mm larger than the DXF R20. Confirm the paper template against the printed part before ordering. |
+| Switches | SZBUHNA 12×12 mm, 6-pin, white LED (Amazon B0F2P86CCR). Hand soldered. |
+| LEDs | White. Series resistor is **100 Ω** 0805. Change `RES_OHM` and regenerate; 220 Ω is the alternate if the LEDs are swapped for red or green. |
+| Connector | Five right-angle 1×5 male headers, 2.54 mm, on the **back**. Any 2.54 mm male pins work. Each header serves one pair of buttons and has its own GND pin. |
+| Ground | Solid GND pour on the front and the back, stitched with vias. Switch ground legs and LED cathodes drop into the pour. Each button has two signal wires: the button, and the LED. |
 
-The six lane buttons (1, 6, 7, 8, 9, 10) have an explicit inner-lane route in `build_routes()`. Buttons 2, 3, 4, and 5 do not. On the front copper, the shortest LED paths for buttons 2, 3, and 4 all cross each other, and forcing one of them to avoid the other two leaves no path. The same kind of jam shows up on the back copper for the button nets. `route()` still calls the older grid router, which is not wired to `build_routes()` and is not the path to use.
+The single 2×13 from the first draft is gone. Twenty signals would not fit through one neck. Splitting the connector is what made the board routable.
 
-`PASSIVE_LOCAL` moves button 3's capacitor to local `(-6.5, -11.0)` and button 4's resistor to `(1.4, 13.6)`. Both stay on their own side of the switch. Their pads leave the header-neck rows (`|y| < 2.6`) and they stay out of the inner-lane, mid-lane, and rim bands, so those three corridors are still open. That does not yet yield a disjoint route: once buttons 3 and 4 take a corridor, buttons 2 and 5 lose every path to the header on both copper layers. Button 2's own switch tie has to be treated as the same net as `BTN2`; stamping it as a foreign wall makes `BTN2` look unreachable when it is not.
+## Button order
 
-`images/route-fail.svg` is a debug dump from an earlier failed route, not a fab preview.
+Clockwise from the top. The `TOP` silk and the arrow are 12 o'clock, which is +Y in the dial DXF.
+
+| Silk | Angle | Button GPIO | LED GPIO |
+|---|---|---|---|
+| 1 | 90° (12 o'clock) | GPIO4 | GPIO10 |
+| 2 | 54° | GPIO5 | GPIO11 |
+| 3 | 18° | GPIO6 | GPIO12 |
+| 4 | −18° | GPIO7 | GPIO13 |
+| 5 | −54° | GPIO15 | GPIO14 |
+| 6 | −90° | GPIO16 | GPIO38 |
+| 7 | −126° | GPIO17 | GPIO39 |
+| 8 | −162° | GPIO18 | GPIO40 |
+| 9 | 162° | GPIO8 | GPIO41 |
+| 10, also silk `0` | 126° | GPIO9 | GPIO42 |
+
+This is the map Clark types on the firmware setup page. Stock firmware still defaults to 4 buttons (GPIO 4–7, lights 15–18) until that page is saved. This repo does not change the firmware.
+
+To renumber, edit `BUTTONS` in `tools/gen_dial_board.py` and regenerate. The header a button lands on follows from that list.
+
+## Jumper wiring
+
+Headers are on the back. Pin 1 is the counter-clockwise end of each row. From pin 1 toward pin 5 the order is: button of the CCW switch, its LED, GND, LED of the CW switch, button of the CW switch. Silk on both sides reads `B1` `L1` `GND` `L2` `B2`, and the same pattern on the other headers. `Bn` is the button (shorts to GND when pressed). `Ln` is the LED anode (GPIO drives it high).
+
+Use all five GND wires, one per header.
+
+| Header | Pin | Silk | Net | ESP32 |
+|---|---|---|---|---|
+| J1 | 1 | B1 | BTN1 | GPIO4 |
+| J1 | 2 | L1 | LED1 | GPIO10 |
+| J1 | 3 | GND | GND | GND |
+| J1 | 4 | L2 | LED2 | GPIO11 |
+| J1 | 5 | B2 | BTN2 | GPIO5 |
+| J2 | 1 | B3 | BTN3 | GPIO6 |
+| J2 | 2 | L3 | LED3 | GPIO12 |
+| J2 | 3 | GND | GND | GND |
+| J2 | 4 | L4 | LED4 | GPIO13 |
+| J2 | 5 | B4 | BTN4 | GPIO7 |
+| J3 | 1 | B5 | BTN5 | GPIO15 |
+| J3 | 2 | L5 | LED5 | GPIO14 |
+| J3 | 3 | GND | GND | GND |
+| J3 | 4 | L6 | LED6 | GPIO38 |
+| J3 | 5 | B6 | BTN6 | GPIO16 |
+| J4 | 1 | B7 | BTN7 | GPIO17 |
+| J4 | 2 | L7 | LED7 | GPIO39 |
+| J4 | 3 | GND | GND | GND |
+| J4 | 4 | L8 | LED8 | GPIO40 |
+| J4 | 5 | B8 | BTN8 | GPIO18 |
+| J5 | 1 | B9 | BTN9 | GPIO8 |
+| J5 | 2 | L9 | LED9 | GPIO41 |
+| J5 | 3 | GND | GND | GND |
+| J5 | 4 | L10 | LED10 | GPIO42 |
+| J5 | 5 | B10 | BTN10 | GPIO9 |
+
+The same table is `wiring.csv`.
+
+### How tall the connector is
+
+Right-angle headers are the ones on the board. The plastic body is on the back and the pins run sideways into the centre hole, so a Dupont plug sits in the hole instead of standing off the dial. Allow about **6 mm** behind the board (1.6 mm board + about 2.5 mm of header body, plus solder).
+
+A straight 1×5 fits the same holes if you would rather plug in from behind. That stack is about **14–16 mm**. Do not fit both.
+
+## Switch pinout
+
+Metered on the SZBUHNA part. Each leg is always shorted to the leg directly across the body (the 12.5 mm pair). The contact closes between the 5 mm neighbours only while the button is pressed. Both legs of each 12.5 mm pair share a pad number, so turning the switch 180° still works: one pair is the button net, the other pair is GND.
+
+The LED is the exception. The body is symmetric, so the LED can end up either way round. The hole toward the resistor is marked `+` on **both** sides of the board. Before soldering, test each LED with a meter on the diode setting and drop the positive leg into the `+` hole.
+
+## Mounting holes
+
+Four unplated 2.7 mm holes for M2.5 (M2 also fits). Each has a 5 mm diameter keepout and a silk ring. Exact 90° and exact 120° spacing both land on a button, because the buttons are every 36°. These four sit in the gaps, 72° apart, and leave the wider gap at 3 o'clock empty. Coordinates are millimetres. Board origin is the dial centre. DXF origin is the sketch origin, which is board (0, 0) plus (7.5, 20).
+
+| Hole | Board x, y | DXF x, y |
+|---|---|---|
+| MH1 (72°) | 11.00, 33.86 | 18.50, 53.86 |
+| MH2 (144°) | −28.80, 20.93 | −21.30, 40.93 |
+| MH3 (216°) | −28.80, −20.93 | −21.30, −0.93 |
+| MH4 (288°) | 11.00, −33.86 | 18.50, −13.86 |
+
+The printed part does not have screw posts in the DXF. The switches retain the board; these holes are there if the case grows posts. They are in the fit-test STL.
+
+## Pegs
+
+The two holes in each pocket are the switch's plastic alignment pegs. The real pegs are about 1.5 mm across. The DXF draws them at 2.0 mm because the print swells. The PCB and the STL keep the holes at **exactly 2.0 mm** so a swollen peg still fits. Every other drill in the STL is 0.2 mm larger than the board, for a paper or filament check.
+
+## GPIO check
+
+None of the twenty signals is on a pin the ESP32-S3 needs for itself:
+
+- Not strapping GPIO0, GPIO3, GPIO45, GPIO46.
+- Not USB GPIO19 or GPIO20.
+- Not GPIO35, GPIO36, GPIO37 (octal PSRAM data on the N16R8).
+
+GPIO33 and GPIO34 are the other octal-PSRAM data lines. This board does not use them. GPIO39–GPIO42 are the JTAG pins, used here as LED7–LED10. They are free when the chip is left on the default USB-JTAG eFuse setting, which is how this firmware runs. If you later enable the pad JTAG, those four LEDs have to move.
+
+## Fit check before you order
+
+- `fit-test/dial-board-1to1.pdf` — Letter paper, actual size, 50 mm scale bar. Print at 100%. Do not use fit-to-page. Measure the bar, then hold the sheet up to the printed dial and to a switch.
+- `fit-test/dial-board-outline.dxf` — same outline and every hole, in the original DXF frame (centre at 7.5, 20). Overlay it on `dial.dxf`.
+- `fit-test/dial-board-fit-test.stl` — 1.6 mm, the real outline including the five tabs, every hole through. Peg holes stay 2.0 mm. Other holes are +0.2 mm.
+
+## JLCPCB
+
+| Setting | Value |
+|---|---|
+| Layers | 2 |
+| Thickness | 1.6 mm |
+| Copper | 1 oz |
+| Surface | HASL (lead-free is fine) |
+| Color | whatever you like; the silk is on both sides |
+| Size | 76.4 mm round, fits the 100×100 mm prototype price |
+
+Five boards are on the order of $2 before shipping. The zip is `fab/dial-board-gerbers.zip` (Gerbers, Excellon drill, separate plated and non-plated). The position file for the ten resistors only is `fab/dial-board-cpl.csv`. Do not send the switches, headers, or the DNP capacitors to assembly. BOM is `fab/dial-board-bom.csv`. Example LCSC for the fitted resistor is C17561 (100 Ω 1% 0805); C17513 is 220 Ω if you change `RES_OHM`. Confirm the basic-part number at order time.
+
+## Assembly
+
+1. Print the 1:1 PDF at 100% and check the 50 mm bar. Offer it up to the dial and to one switch.
+2. Meter each LED. Fit it so the positive leg goes in the `+` hole. The switch works either way round.
+3. Solder the ten 100 Ω resistors. Leave C1–C10 empty unless a contact chatters; the firmware already uses internal pull-ups.
+4. Solder the five headers on the **back**, bodies toward the centre hole.
+5. Solder the switches from the front.
+6. Jumper every pin, including all five GND pins, to the ESP32 using the table above. Save the 10-button map on the setup page. Until you do, the firmware still expects 4 buttons.
+
+## Checks already run
+
+KiCad 8.0.9 DRC, errors and warnings: **0 violations, 0 unconnected**. ERC: **0**. Report is `fab/drc-report.txt`.
+
+Geometry audit, separate from DRC: closest copper to the board edge is 0.82 mm (the floor is 0.5 mm). Closest copper to a mounting-hole centre is 3.73 mm (the keepout is 2.5 mm). Pads, traces, and silk stay out of the peg holes and the mounting holes.
+
+Front and back plots: `renders/dial-board-top.png`, `renders/dial-board-bottom.png`.
+
+## What to confirm
+
+- [ ] Paper template at 100% matches the printed dial, including the five header tabs in the centre hole.
+- [ ] A real switch drops into a pocket: legs in the pads, 1.5 mm pegs in the 2.0 mm holes, LED `+` leg in the `+` hole.
+- [ ] 100 Ω is bright enough on the white LEDs. If you change LED colour, set `RES_OHM` to 220 for red or green and regenerate.
+- [ ] Right-angle headers clear the case (about 6 mm behind the board). Use straight headers only if you have 14–16 mm.
+- [ ] The setup page is saved with the 10-button map. Factory firmware is still 4 buttons until then.
+- [ ] GPIO39–GPIO42 staying as LED7–LED10 is acceptable (it is, while USB-JTAG stays the default).
+- [ ] Overlay `fit-test/dial-board-outline.dxf` on the dial DXF and accept R38.2 versus the R38 / R38.5 circles.

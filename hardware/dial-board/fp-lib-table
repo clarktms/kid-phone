@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "dial-board")(type "KiCad")(uri "${KIPRJMOD}/dial-board.pretty")(options "")(descr "Dial board footprints"))
+)

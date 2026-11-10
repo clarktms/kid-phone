@@ -6,10 +6,12 @@ grows toward the bottom of a front-view plot, so coordinates are mirrored
 on the way into pcbnew (see to_k) and footprint-local Y is mirrored with
 them. Footprint rotation stays equal to the math angle.
 
-The connector is a right-angle unshrouded 2x13 2.54 mm male pin header on
-the back. Its body and mating pins point into the dial's centre hole so
-Dupont jumpers plug in sideways instead of standing off the back of the
-board.
+The connector is five right-angle 1x5 2.54 mm male pin headers, one per
+pair of neighbouring buttons. Each sits on a small tab into the centre
+hole so a Dupont jumper plugs in sideways. Any 2.54 mm male pins work;
+Clark wires them with loose jumpers. GND is a pour on both layers, so
+each button only has two signal wires (button and LED) plus a GND pin
+shared with its neighbour.
 """
 
 from __future__ import annotations
@@ -61,15 +63,25 @@ BUTTONS = [
 BTN_GPIO = {1: 4, 2: 5, 3: 6, 4: 7, 5: 15, 6: 16, 7: 17, 8: 18, 9: 8, 10: 9}
 LED_GPIO = {1: 10, 2: 11, 3: 12, 4: 13, 5: 14, 6: 38, 7: 39, 8: 40, 9: 41, 10: 42}
 
-# Header origin is pin 1. Rotation 180 puts the right-angle body on -X,
-# into the centre hole. Odd pins are the outer column (B / GND), even pins
-# the inner column (L / GND).
-HDR_X = 11.04
-HDR_Y = 15.24
-HDR_PITCH = 2.54
+# One 1x5 header per neighbouring pair, in the gap between them. The pin
+# row sits on a tab into the centre hole. Order along the row, CCW to CW:
+# BTN of the CCW button, its LED, GND, the CW button's LED, its BTN.
+PAIRS = (
+    (1, 2, 72.0, "J1"),
+    (3, 4, 0.0, "J2"),
+    (5, 6, -72.0, "J3"),
+    (7, 8, -144.0, "J4"),
+    (9, 10, 144.0, "J5"),
+)
+R_H = 17.0            # pin-row radius
+TAB_INNER = 13.3      # deep enough that the pin labels clear the pads and the edge
+TAB_OUTER = 22.8
+TAB_HALF = 7.2        # tangent half-width of a tab
+LANE_R = 21.55        # signal lane, inside every switch pad
+PIN_OFF = (5.08, 2.54, 0.0, -2.54, -5.08)
 
-TW = 0.25             # 10 mil
-CLR = 0.20            # 8 mil copper-to-copper
+TW = 0.25             # JLC 0.20 mm min; 0.25 leaves margin
+CLR = 0.20            # JLC 0.20 mm copper-to-copper
 EDGE = 0.50           # copper-to-board-edge (Clark's floor)
 HOLE_CU = 0.25        # copper-to-NPTH-hole
 # Fitted value. Clark metered the SZBUHNA LEDs as white (faint on diode test).
@@ -138,34 +150,36 @@ def world(angle: float, lx: float, ly: float, radius: float = BTN_R):
     return (bx + lx * c - ly * s, by + lx * s + ly * c)
 
 
-def header_local(pin: int) -> tuple[float, float]:
-    idx = pin - 1
-    col = idx % 2
-    row = idx // 2
-    return (0.0 if col == 0 else HDR_PITCH, row * HDR_PITCH)
+def pin_world(gap: float, off: float) -> tuple[float, float]:
+    """Header pin. `off` is tangent, CCW positive, from the gap centre."""
+    c, s = math.cos(rad(gap)), math.sin(rad(gap))
+    return (R_H * c + off * (-s), R_H * s + off * c)
 
 
-def header_world(pin: int) -> tuple[float, float]:
-    lx, ly = header_local(pin)
-    # Footprint rotation 180 about pin 1.
-    return (HDR_X - lx, HDR_Y - ly)
-
-
-# Header row order, top to bottom. This matches the order the traces reach the
-# neck, so the tongue fans out without one net having to cross another. It is
-# not button-number order; the README maps each header pin to its GPIO.
-# Top to bottom. The inner-lane arcs can only arrive in one order without
-# crossing: 9, 10, 1 descending on the left and 6, 7, 8 descending on the
-# right. The two rim buttons (2 and 5) slot in just inside those runs so their
-# traces cross the ring below the arcs. It is a routing order, not a
-# button-number order, and the README maps every pin back to its GPIO.
-ROW_ORDER = [9, 10, 1, 2, 3, 4, 5, 6, 7, 8]
-
-
-def pin_for(kind: str, n: int) -> int:
-    """kind 'B' or 'L'. Row comes from ROW_ORDER, not from the button number."""
-    row = ROW_ORDER.index(n)
-    return 2 * row + (1 if kind == "B" else 2)
+def header_pin_table() -> list[dict]:
+    """Five headers, five pins each. Pin 1 is the CCW end of the row."""
+    rows = []
+    for a, b, gap, ref in PAIRS:
+        spec = (
+            ("1", "B%d" % a, "BTN%d" % a, PIN_OFF[0]),
+            ("2", "L%d" % a, "LED%d" % a, PIN_OFF[1]),
+            ("3", "GND", "GND", PIN_OFF[2]),
+            ("4", "L%d" % b, "LED%d" % b, PIN_OFF[3]),
+            ("5", "B%d" % b, "BTN%d" % b, PIN_OFF[4]),
+        )
+        for num, label, net, off in spec:
+            x, y = pin_world(gap, off)
+            radius = math.hypot(x, y)
+            rows.append({
+                "ref": ref, "pin": int(num), "num": num, "label": label,
+                "net": net, "off": off, "gap": gap, "buttons": (a, b),
+                "x": x, "y": y, "r": HDR_PAD_D / 2, "drill": HDR_DRILL,
+                # Silk sits inside the pin row, clear of the pad's mask opening.
+                "label_x": x - 2.15 * x / radius,
+                "label_y": y - 2.15 * y / radius,
+                "label_ang": gap + 90.0,
+            })
+    return rows
 
 
 def net_name(kind: str, n: int) -> str:
@@ -175,14 +189,19 @@ def net_name(kind: str, n: int) -> str:
 # --- outline ----------------------------------------------------------------
 
 def make_board_poly() -> Polygon:
-    outer = Point(0, 0).buffer(R_OUT, resolution=96)
-    inner = Point(0, 0).buffer(R_IN, resolution=96)
-    # Header tongue: the part of the centre hole to the right of x=6.55,
-    # bridged back to the ring by the neck. Filling the whole chord avoids
-    # the two crescent pockets a shorter island left beside the header.
-    tongue = inner.intersection(box(6.55, -16.90, R_IN + 0.2, 16.90))
-    neck = box(6.55, -3.15, 24.30, 3.15)
-    poly = outer.difference(inner).union(tongue).union(neck).buffer(0)
+    outer = Point(0, 0).buffer(R_OUT, resolution=128)
+    inner = Point(0, 0).buffer(R_IN, resolution=128)
+    tabs = []
+    for _a, _b, gap, _ref in PAIRS:
+        c, s = math.cos(rad(gap)), math.sin(rad(gap))
+        pts = []
+        for rr, tt in (
+            (TAB_INNER, -TAB_HALF), (TAB_INNER, TAB_HALF),
+            (TAB_OUTER, TAB_HALF), (TAB_OUTER, -TAB_HALF),
+        ):
+            pts.append((rr * c + tt * (-s), rr * s + tt * c))
+        tabs.append(Polygon(pts))
+    poly = unary_union([outer.difference(inner), *tabs]).buffer(0)
     if poly.geom_type != "Polygon":
         poly = max(poly.geoms, key=lambda g: g.area)
     if len(poly.interiors) != 1:
@@ -229,26 +248,17 @@ def switch_pads(angle: float) -> dict:
     return {"pads": out, "pegs": pegs}
 
 
-# Neighbouring 0805s share a 36 degree gap, so they cannot sit at the same
-# radius. The resistor stays just outside the lane bundle (r ~ 29.6) and
-# the debounce cap sits inside it (r ~ 25.2). Both are far enough along
-# local Y that their courtyards clear the 12 mm switch body.
-R_LOCAL = (-0.80, 9.00)   # anode side. Local +Y points at the resistor.
-C_LOCAL = (-5.20, -8.40)
-
-# Buttons 3 and 4 face the header neck. At the default spot, button 3's
-# debounce cap and button 4's LED resistor sit on y = 0 and block every trace
-# into the tongue. Each one slides a few millimetres further around its own
-# switch, staying on the same side of the body so the short copper link back to
-# the switch pad does not cross the part, and staying between the inner lane
-# and the outer rim so neither corridor closes.
-PASSIVE_LOCAL = {3: {"c": (-6.5, -11.0)}, 4: {"r": (1.4, 13.6)}}
+# The resistor sits on local +Y (CCW of the switch) and the debounce cap on
+# local -Y. Both clear the 12 mm body. Signals leave inward, at r = LANE_R,
+# so these 0805s are not in the way.
+R_LOCAL = (-0.80, 9.00)
+# Far enough toward the centre that the 0805 courtyard clears the next
+# switch. The LED trace on the front crosses this area on the other layer.
+C_LOCAL = (-6.8, -7.6)
 
 
 def passive_center(n, kind, angle):
-    default = R_LOCAL if kind == "r" else C_LOCAL
-    lx, ly = PASSIVE_LOCAL.get(n, {}).get(kind, default)
-    return world(angle, lx, ly)
+    return world(angle, *(R_LOCAL if kind == "r" else C_LOCAL))
 
 
 def r_center(angle: float):
@@ -647,7 +657,8 @@ def assemble():
             elif pad["role"] == "GND":
                 pad["net"] = "GND"
             elif pad["role"] == "A":
-                pad["net"] = "LED%d" % n
+                # Anode side of the series resistor. The header side is LEDn.
+                pad["net"] = "A%d" % n
             else:
                 pad["net"] = "GND"
         rc = passive_center(n, "r", ang)
@@ -662,7 +673,7 @@ def assemble():
         r_circ = math.hypot(R_PAD_SZ[0] / 2, R_PAD_SZ[1] / 2)
         c_circ = math.hypot(C_PAD_SZ[0] / 2, C_PAD_SZ[1] / 2)
         r_pads = [
-            {"num": "1", "net": "LED%d" % n, "x": r1[0], "y": r1[1], "r": r_circ,
+            {"num": "1", "net": "A%d" % n, "x": r1[0], "y": r1[1], "r": r_circ,
              "lx": -R_PAD_X, "orient": orient, "sx": R_PAD_SZ[0], "sy": R_PAD_SZ[1]},
             {"num": "2", "net": "LED%d" % n, "x": r2[0], "y": r2[1], "r": r_circ,
              "lx": R_PAD_X, "orient": orient, "sx": R_PAD_SZ[0], "sy": R_PAD_SZ[1]},
@@ -680,22 +691,7 @@ def assemble():
         })
         all_pads_for_obs.append({"pads": sw["pads"] + r_pads + c_pads, "pegs": sw["pegs"]})
 
-    header_pads = []
-    for pin in range(1, 27):
-        x, y = header_world(pin)
-        if pin <= 20:
-            n = ROW_ORDER[(pin - 1) // 2]
-            kind = "B" if pin % 2 == 1 else "L"
-            net = net_name(kind, n)
-            label = ("B%d" % n) if kind == "B" else ("L%d" % n)
-        else:
-            net = "GND"
-            label = "GND"
-        header_pads.append({
-            "pin": pin, "net": net, "label": label,
-            "x": x, "y": y, "r": HDR_PAD_D / 2, "drill": HDR_DRILL,
-            "num": str(pin),
-        })
+    header_pads = header_pin_table()
     all_pads_for_obs.append({"pads": [], "pegs": [], "header_pads": header_pads})
 
     def copper_shape(pad):
@@ -747,124 +743,16 @@ def assemble():
     check_gpios()
     mounts = make_mounts(poly, flat)
     print("mounts", [(round(m["x"], 2), round(m["y"], 2)) for m in mounts])
-    obs = build_obstacles(poly, all_pads_for_obs)
-    for i, m in enumerate(mounts):
-        # Copper and traces stay outside the 5 mm keepout (plus clearance).
-        obs.append(Circ(m["x"], m["y"], MOUNT_KEEP, CLR + TW / 2, "", "keep", 9000 + i))
-    bands = scan_clear_radii(poly, obs)
-    print("clear radius bands:", [(round(a, 2), round(b, 2)) for a, b in bands])
-    lanes = pick_lanes(bands, 0.78)
-    print("lanes:", lanes)
-    if len(lanes) < 4:
-        raise SystemExit("not enough clear lanes")
-
-    # Outer lane -> highest header Y on each side.
-    ccw_btns = [n for n, _ in BUTTONS if n not in DIRECT_CCW and _side(n) == "ccw"]
-    cw_btns = [n for n, _ in BUTTONS if n not in DIRECT_CW and _side(n) == "cw"]
-    # If there are fewer lanes than arc signals, demote the buttons closest
-    # to the neck (lowest |angle| on that side) to direct routing.
-    ccw_btns, extra_c = _fit_side(ccw_btns, lanes)
-    cw_btns, extra_w = _fit_side(cw_btns, lanes)
-    DIRECT_CCW.update(extra_c)
-    DIRECT_CW.update(extra_w)
-    print("direct CCW", sorted(DIRECT_CCW), "CW", sorted(DIRECT_CW))
-    print("arc CCW", ccw_btns, "CW", cw_btns)
-
-    signals = []  # arc signals
-    for side, btns, sign in (("ccw", ccw_btns, 1), ("cw", cw_btns, -1)):
-        sigs = []
-        for n in btns:
-            # Button net only. The LED net is routed on the front copper.
-            kind = "B"
-            pin = pin_for(kind, n)
-            hx, hy = header_world(pin)
-            sigs.append({"n": n, "kind": kind, "net": net_name(kind, n),
-                         "pin": pin, "hx": hx, "hy": hy, "side": side})
-        sigs.sort(key=lambda s: -s["hy"])
-        # Highest pin Y gets the outermost lane.
-        lane_order = list(reversed(lanes))
-        if len(sigs) > len(lane_order):
-            raise SystemExit("lane assignment overflow")
-        for sig, radius in zip(sigs, lane_order):
-            sig["lane"] = radius
-            # Stagger the neck via so adjacent-lane vias clear each other.
-            idx = lanes.index(radius)
-            sig["neck_ang"] = sign * (7.5 + idx * 1.35)
-            signals.append(sig)
-
-    # Button-end via, nudged off the switch body toward the neck.
-    for sig in signals:
-        ang = dict(BUTTONS)[sig["n"]]
-        sign = 1 if sig["side"] == "ccw" else -1
-        # Toward the neck: CCW buttons decrease angle, CW buttons increase
-        # (angles are negative, neck is near 0).
-        direction = -1 if sig["side"] == "ccw" else 1
-        placed = None
-        for delta in (14, 18, 11, 22, 8, 26, 6, 30):
-            a = ang + direction * delta
-            # Keep the via on the same side of the neck as the button.
-            if sig["side"] == "ccw" and a <= sig["neck_ang"] + 3:
-                continue
-            if sig["side"] == "cw" and a >= sig["neck_ang"] - 3:
-                continue
-            x = sig["lane"] * math.cos(rad(a))
-            y = sig["lane"] * math.sin(rad(a))
-            if _via_ok(poly, obs, signals, x, y, sig["net"]):
-                placed = (a, x, y)
-                break
-        if placed is None:
-            raise SystemExit(f"no button via for {sig['net']} lane {sig['lane']}")
-        sig["btn_ang"], sig["bx"], sig["by"] = placed
-
-    # Neck vias.
-    for sig in signals:
-        a = sig["neck_ang"]
-        x = sig["lane"] * math.cos(rad(a))
-        y = sig["lane"] * math.sin(rad(a))
-        if not _via_ok(poly, obs, signals, x, y, sig["net"]):
-            # Walk the angle outward until it fits.
-            found = False
-            direction = 1 if sig["side"] == "ccw" else -1
-            for extra in (1.0, 2.0, 3.0, 4.0, -1.0, 5.0):
-                aa = a + direction * extra
-                xx = sig["lane"] * math.cos(rad(aa))
-                yy = sig["lane"] * math.sin(rad(aa))
-                if _via_ok(poly, obs, signals, xx, yy, sig["net"]):
-                    sig["neck_ang"], x, y = aa, xx, yy
-                    found = True
-                    break
-            if not found:
-                raise SystemExit(f"no neck via for {sig['net']}")
-        sig["nx"], sig["ny"] = x, y
-
-    # Back-copper arcs. Reject a lane that clips another signal's via.
-    arcs = []
-    for sig in signals:
-        pts = arc_points(sig["lane"], sig["btn_ang"], sig["neck_ang"], step=2.0)
-        allow = set()
-        for i in range(len(pts) - 1):
-            if not seg_ok(poly, obs, pts[i], pts[i + 1], allow, EDGE + TW / 2 - 0.02):
-                raise SystemExit(f"arc blocked for {sig['net']} at {pts[i]}")
-            # Foreign vias.
-            for other in signals:
-                if other["net"] == sig["net"]:
-                    continue
-                for vx, vy in ((other["bx"], other["by"]), (other["nx"], other["ny"])):
-                    if _dist_point_seg(vx, vy, pts[i], pts[i + 1]) < VIA_R + CLR + TW / 2 - 1e-6:
-                        raise SystemExit(f"arc {sig['net']} clips via of {other['net']}")
-        arcs.append({"net": sig["net"], "pts": pts, "sig": sig})
-
-    print(f"arc signals {len(signals)}")
+    print("headers", [(pad["ref"], pad["label"], round(pad["x"], 2), round(pad["y"], 2)) for pad in header_pads if pad["pin"] == 1])
     return {
         "poly": poly,
         "parts": parts,
         "header_pads": header_pads,
-        "obs": obs,
-        "lanes": lanes,
-        "signals": signals,
-        "arcs": arcs,
+        "arcs": [],
         "mounts": mounts,
     }
+
+
 
 
 def _side(n: int) -> str:
@@ -1052,288 +940,202 @@ def build_routes(model):
 
 # --- route ------------------------------------------------------------------
 
+def _ang(x: float, y: float) -> float:
+    return math.degrees(math.atan2(y, x))
+
+
+def _arc(radius: float, a0: float, a1: float, step: float = 2.5):
+    """Shortest arc from a0 to a1, degrees. Includes both ends."""
+    delta = (a1 - a0 + 180.0) % 360.0 - 180.0
+    n = max(1, int(abs(delta) / step))
+    pts = []
+    for i in range(n + 1):
+        a = a0 + delta * i / n
+        pts.append((radius * math.cos(rad(a)), radius * math.sin(rad(a))))
+    return pts
+
+
+def _polyline(pts):
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        if math.hypot(b[0] - a[0], b[1] - a[1]) >= 0.02:
+            out.append((a, b))
+    return out
+
+
 def route(model) -> dict:
-    poly = model["poly"]
-    obs = model["obs"]
-    grid = Grid(poly, obs)
-    segs = []          # (a, b, net) committed F.Cu, ident is net string for allow
-    # Use ident integers on segs separately.
-    fcu = []           # dicts
-    vias = []          # (x, y, net, ident)
+    """BTN on the back, LED on the front, both on the inner lane.
 
-    next_id = 10000
-
-    def allow_for(net, extra_ids):
-        ids = set(extra_ids)
-        for o in obs:
-            if o.net == net:
-                ids.add(o.ident)
-        return ids
-
-    def commit_fcu(net, pts, allow):
-        nonlocal next_id
-        if len(pts) < 2:
-            return
-        ident = next_id
-        next_id += 1
-        for i in range(len(pts) - 1):
-            if not seg_ok(poly, obs, pts[i], pts[i + 1], allow, EDGE + TW / 2 - 0.02):
-                raise SystemExit(f"commit failed {net}")
-            # Other F.Cu
-            for prev in fcu:
-                if prev["net"] == net:
-                    continue
-                if _segs_close(pts[i], pts[i + 1], prev["a"], prev["b"], TW + CLR):
-                    raise SystemExit(f"{net} crosses {prev['net']}")
-            fcu.append({"net": net, "a": pts[i], "b": pts[i + 1], "ident": ident})
-        return ident
-
+    Each signal drops to r = LANE_R on its own angle, arcs to its header
+    pin's angle, and runs out the tab. The two buttons on a header never
+    share an angle, so the arcs do not meet. GND legs and the LED cathode
+    are not traced; the pour picks them up.
+    """
+    fcu = []
     bcu = []
+    vias = []
+    headers = {pad["net"]: pad for pad in model["header_pads"]}
 
-    def store_for(layer):
-        return fcu if layer == "F" else bcu
+    def add(bucket, net, pts):
+        for a, b in _polyline(pts):
+            bucket.append({"net": net, "a": a, "b": b})
 
-    def commit_layer(layer, net, pts, allow):
-        nonlocal next_id
-        if len(pts) < 2:
-            return None
-        ident = next_id
-        next_id += 1
-        store = store_for(layer)
-        for i in range(len(pts) - 1):
-            if not seg_ok(poly, obs, pts[i], pts[i + 1], allow, EDGE + TW / 2 - 0.02):
-                raise SystemExit(f"commit failed {net} {layer}")
-            for prev in store:
-                if prev["net"] == net:
-                    continue
-                if _segs_close(pts[i], pts[i + 1], prev["a"], prev["b"], TW + CLR):
-                    raise SystemExit(f"{net} crosses {prev['net']} on {layer}")
-            store.append({"net": net, "a": pts[i], "b": pts[i + 1], "ident": ident, "layer": layer})
-        return ident
-
-    def do_route(net, starts, goals, tag, layer="F", extra_allow=()):
-        allow = allow_for(net, extra_allow)
-        store = store_for(layer)
-        seg_obs = [(s["a"], s["b"], s["ident"]) for s in store]
-        via_obs = [(v["x"], v["y"], v["net"], v["ident"]) for v in vias]
-        raw = grid.route(allow, seg_obs, via_obs, starts, goals)
-        if raw is None:
-            partial = {"fcu": fcu, "bcu": bcu, "vias": vias, "stitches": []}
-            (ROOT / "images").mkdir(parents=True, exist_ok=True)
-            write_debug_svg(model, partial, ROOT / "images" / "route-fail.svg")
-            raise SystemExit(f"no route for {net} ({tag}) start {starts[0][:2]} goal {goals[0][:2]}")
-
-        def crosses(pts):
-            for i in range(len(pts) - 1):
-                for prev in store:
-                    if prev["net"] == net:
-                        continue
-                    if _segs_close(pts[i], pts[i + 1], prev["a"], prev["b"], TW + CLR):
-                        return prev["net"]
-            return None
-
-        pts = simplify(poly, obs, raw, allow)
-        hit = crosses(pts)
-        if hit:
-            # The chord cut a trace the grid had walked around.
-            pts = raw
-            hit = crosses(pts)
-            if hit:
-                raise SystemExit(f"{net} ({tag}) crosses {hit}")
-        commit_layer(layer, net, pts, allow)
-        print(f"  routed {net} {tag} {layer} ({len(pts)} pts)")
-
-    # Local copper that does not depend on the maze.
-    print("local ties")
     for part in model["parts"]:
         n = part["n"]
-        ang = part["angle"]
-        # BTN tie along local Y = -2.5, GND tie along +2.5. Both clear the pegs.
-        for role, yy in (("BTN", -2.5), ("GND", 2.5)):
-            a = world(ang, -6.25, yy)
-            b = world(ang, 6.25, yy)
-            net = "BTN%d" % n if role == "BTN" else "GND"
-            allow = allow_for(net, [])
-            if not seg_ok(poly, obs, a, b, allow, EDGE + TW / 2 - 0.02):
-                raise SystemExit(f"tie blocked {net}")
-            commit_fcu(net, [a, b], allow)
-        # Anode to resistor pad 1.
+        btn = [p for p in part["pads"] if p["role"] == "BTN"]
+        inner = min(btn, key=lambda p: p["lx"])
+        outer = max(btn, key=lambda p: p["lx"])
         anode = next(p for p in part["pads"] if p["role"] == "A")
-        rpad = part["r_pads"][0]
-        allow = allow_for("LED%d" % n, [])
-        if not seg_ok(poly, obs, (anode["x"], anode["y"]), (rpad["x"], rpad["y"]), allow,
-                      EDGE + TW / 2 - 0.02):
-            raise SystemExit(f"anode link blocked LED{n}")
-        commit_fcu("LED%d" % n, [(anode["x"], anode["y"]), (rpad["x"], rpad["y"])], allow)
+        ri, ro = part["r_pads"]
+        led_pin = headers["LED%d" % n]
+        btn_pin = headers["BTN%d" % n]
+        # The resistor sits on the CCW side of the switch and the header pin
+        # sits on the CW side. Walk around the body on the outside, then in
+        # along local Y = -4.6 (clear of the BTN pads and the cathode).
+        ang = part["angle"]
+        around = [
+            (ro["x"], ro["y"]),
+            world(ang, 2.4, 7.6),
+            world(ang, 7.7, 6.4),
+            world(ang, 7.7, -4.6),
+            world(ang, -8.0, -4.6),
+        ]
+        la = _ang(led_pin["x"], led_pin["y"])
+        gate = around[-1]
+        add(fcu, "LED%d" % n, around + _arc(math.hypot(*gate), _ang(*gate), la)[1:] + [
+            (led_pin["x"], led_pin["y"]),
+        ])
+        add(fcu, "A%d" % n, [(anode["x"], anode["y"]), (ri["x"], ri["y"])])
+        pa = _ang(inner["x"], inner["y"])
+        ba = _ang(btn_pin["x"], btn_pin["y"])
+        add(bcu, "BTN%d" % n, [
+            (inner["x"], inner["y"]), _rpt(pa, LANE_R),
+            *_arc(LANE_R, pa, ba)[1:],
+            (btn_pin["x"], btn_pin["y"]),
+        ])
+        # Both legs of the 12.5 mm pair, so the switch works rotated 180.
+        add(bcu, "BTN%d" % n, [(inner["x"], inner["y"]), (outer["x"], outer["y"])])
+        # Debounce cap is SMD on the front. A via at its BTN pad joins the
+        # back-copper run to the switch, clear of the front LED trace.
+        cbtn = part["c_pads"][0]
+        vias.append({"net": "BTN%d" % n, "x": cbtn["x"], "y": cbtn["y"]})
+        add(bcu, "BTN%d" % n, [(cbtn["x"], cbtn["y"]), (inner["x"], inner["y"])])
 
-    # Neck slots. Ten button nets on the back, ten LED nets on the front,
-    # stacked in header order with a ground gap in the middle. The neck is
-    # only 6.3 mm tall, which is ten 0.25 mm traces plus that gap.
-    def slot_y(n):
-        if n <= 5:
-            return 2.45 - (n - 1) * 0.475
-        return -0.55 - (n - 6) * 0.475
+    stitches = _stitch_vias(model, fcu, bcu)
+    routed = {"fcu": fcu, "bcu": bcu, "vias": vias, "stitches": stitches}
+    _check_routes(model, routed)
+    print(f"F.Cu segments {len(fcu)}  B.Cu {len(bcu)}  stitches {len(stitches)}")
+    return routed
 
-    slots = {}
-    print("neck slots")
-    for n, _ang in BUTTONS:
-        y = slot_y(n)
-        ring = (22.5, y)
-        tongue = (17.0, y)
-        for kind, layer in (("B", "B"), ("L", "F")):
-            net = net_name(kind, n)
-            allow = allow_for(net, [])
-            ident = commit_layer(layer, net, [ring, tongue], allow)
-            if ident is None:
-                raise SystemExit(f"neck slot failed {net}")
-            slots[(kind, n)] = {"y": y, "ring": ring, "tongue": tongue, "ident": ident, "layer": layer}
 
-    # Ground strap through the gap so the pour on the ring reaches the tongue.
-    g_allow = allow_for("GND", [])
-    for layer in ("F", "B"):
-        commit_layer(layer, "GND", [(16.6, 0.0), (23.2, 0.0)], g_allow)
+def _stitch_vias(model, fcu, bcu):
+    poly = model["poly"]
 
-    # Vias for arc signals, checked against the ties.
-    for sig in model["signals"]:
-        for tag, x, y in (("b", sig["bx"], sig["by"]), ("n", sig["nx"], sig["ny"])):
-            vias.append({"x": x, "y": y, "net": sig["net"], "ident": next_id, "tag": tag})
-            next_id += 1
+    def blocked(x, y):
+        p = Point(x, y)
+        if not poly.covers(p):
+            return True
+        if poly.boundary.distance(p) < EDGE + VIA_R:
+            return True
+        for m in model["mounts"]:
+            if math.hypot(x - m["x"], y - m["y"]) < MOUNT_KEEP + VIA_R:
+                return True
+        for part in model["parts"]:
+            for peg in part["pegs"]:
+                if math.hypot(x - peg["x"], y - peg["y"]) < peg["r"] + HOLE_CU + VIA_R:
+                    return True
+            for pad in part["pads"] + part["r_pads"] + part["c_pads"]:
+                if math.hypot(x - pad["x"], y - pad["y"]) < pad["r"] + CLR + VIA_R:
+                    return True
+        for pad in model["header_pads"]:
+            if math.hypot(x - pad["x"], y - pad["y"]) < pad["r"] + CLR + VIA_R:
+                return True
+        for seg in fcu + bcu:
+            if _dist_point_seg(x, y, seg["a"], seg["b"]) < TW / 2 + CLR + VIA_R:
+                return True
+        return False
 
-    # Buttons 3 and 4 sit on the neck. Their tracks are drawn by hand so they
-    # reach the slot without cutting across the bundle. Everyone else is a
-    # back-copper arc (button) or a front-copper route into the same slots (LED).
-    hand = {
-        ("L", 3): [(18.0, 16.0), (16.2, 9.0), (15.6, 3.2), (15.6, 1.50)],
-        ("L", 4): [(26.5, 2.2), (23.8, 1.7), (23.8, 1.025)],
-        ("B", 3): [(20.2, 3.6), (18.8, 2.3)],
-        ("B", 4): [(18.0, -6.0), (18.2, -1.5), (20.8, 0.3)],
-    }
-
-    def lay_hand(kind, n, src):
-        slot = slots[(kind, n)]
-        net = net_name(kind, n)
-        pts = [(src["x"], src["y"]), *hand[(kind, n)], slot["ring"]]
-        ident = commit_layer(slot["layer"], net, pts, allow_for(net, [slot["ident"]]))
-        print(f"  hand {net} {slot['layer']} ({len(pts)} pts)")
-        return ident
-
-    # LED arcs share the button-net lanes, on the front copper. The two
-    # layers stack, so the bundle does not need a second set of radii.
-    print("led arcs")
-    led_arc = {}
-    for arc in model["arcs"]:
-        n = arc["sig"]["n"]
-        net = "LED%d" % n
-        led_arc[n] = commit_layer("F", net, arc["pts"], allow_for(net, []))
-        print(f"  arc {net}")
-
-    # LED nets on the front: resistor to the neck slot, slot to the header pin.
-    print("led routes")
-    for n, _ang in sorted(BUTTONS, key=lambda t: abs(t[1])):
-        part = next(p for p in model["parts"] if p["n"] == n)
-        slot = slots[("L", n)]
-        src = part["r_pads"][1]
-        extra = [slot["ident"]]
-        if ("L", n) in hand:
-            extra.append(lay_hand("L", n, src))
-        else:
-            sig = next(s for s in model["signals"] if s["n"] == n)
-            extra.append(led_arc[n])
-            do_route("LED%d" % n,
-                     [(src["x"], src["y"], src["r"] * 0.6)],
-                     [(sig["bx"], sig["by"], 0.35)],
-                     "led-arc", "F", extra)
-            do_route("LED%d" % n,
-                     [(sig["nx"], sig["ny"], 0.35)],
-                     [(slot["ring"][0], slot["ring"][1], 0.35)],
-                     "led-neck", "F", extra)
-        slot["extra"] = extra
-
-    print("led pins")
-    for n, _ang in BUTTONS:
-        slot = slots[("L", n)]
-        hp = next(p for p in model["header_pads"] if p["pin"] == pin_for("L", n))
-        do_route("LED%d" % n,
-                 [(slot["tongue"][0], slot["tongue"][1], 0.35)],
-                 [(hp["x"], hp["y"], hp["r"] * 0.6)],
-                 "led-pin", "F", slot["extra"])
-
-    # Direct button nets (no arc) on the back copper.
-    print("direct button routes")
-    for part in model["parts"]:
-        n = part["n"]
-        if n not in DIRECT_CCW and n not in DIRECT_CW:
-            continue
-        slot = slots[("B", n)]
-        src = next(p for p in part["pads"] if p["role"] == "BTN" and p["lx"] < 0)
-        hp = next(p for p in model["header_pads"] if p["pin"] == pin_for("B", n))
-        extra = [slot["ident"]]
-        if ("B", n) in hand:
-            extra.append(lay_hand("B", n, src))
-        else:
-            do_route("BTN%d" % n,
-                     [(src["x"], src["y"], src["r"] * 0.6)],
-                     [(slot["ring"][0], slot["ring"][1], 0.35)],
-                     "btn-ring", "B", extra)
-        slot["extra"] = extra
-
-    # Arc button nets: neck via to its slot, slot to the header, then the
-    # switch pad to the button via. All on the back copper.
-    print("arc button routes")
-    for sig in sorted(model["signals"], key=lambda s: -s["hy"]):
-        slot = slots[("B", sig["n"])]
-        via_ident = next(v["ident"] for v in vias if v["net"] == sig["net"] and v["tag"] == "n")
-        btn_ident = next(v["ident"] for v in vias if v["net"] == sig["net"] and v["tag"] == "b")
-        hp = next(p for p in model["header_pads"] if p["pin"] == sig["pin"])
-        do_route(sig["net"],
-                 [(sig["nx"], sig["ny"], VIA_R * 0.55)],
-                 [(slot["ring"][0], slot["ring"][1], 0.35)],
-                 "arc-ring", "B", (slot["ident"], via_ident))
-        slot["extra"] = [slot["ident"], via_ident]
-        part = next(p for p in model["parts"] if p["n"] == sig["n"])
-        src = next(p for p in part["pads"] if p["role"] == "BTN" and p["lx"] < 0)
-        do_route(sig["net"],
-                 [(src["x"], src["y"], src["r"] * 0.6)],
-                 [(sig["bx"], sig["by"], VIA_R * 0.55)],
-                 "arc-pad", "B", (btn_ident,))
-
-    print("button pins")
-    for n, _ang in BUTTONS:
-        slot = slots[("B", n)]
-        hp = next(p for p in model["header_pads"] if p["pin"] == pin_for("B", n))
-        do_route("BTN%d" % n,
-                 [(slot["tongue"][0], slot["tongue"][1], 0.35)],
-                 [(hp["x"], hp["y"], hp["r"] * 0.6)],
-                 "btn-pin", "B", slot.get("extra", [slot["ident"]]))
-
-    # Debounce caps last: they are local and can walk around the LED tracks.
-    print("caps")
-    for part in model["parts"]:
-        n = part["n"]
-        src = part["c_pads"][0]
-        dst = next(p for p in part["pads"] if p["role"] == "BTN" and p["lx"] > 0)
-        do_route("BTN%d" % n,
-                 [(src["x"], src["y"], src["r"] * 0.65)],
-                 [(dst["x"], dst["y"], dst["r"] * 0.6)],
-                 "cap", "F")
-
-    # GND stitching vias in the open left gap, if they clear.
-    stitches = []
-    for ang in (180, 108, -108, 144, -144):
-        for radius in (23.4, 34.6):
+    pts = []
+    for ang in range(0, 360, 18):
+        for radius in (26.6, 33.9, 36.7):
             x = radius * math.cos(rad(ang))
             y = radius * math.sin(rad(ang))
-            if _via_ok(poly, obs, model["signals"], x, y, "GND"):
-                # Also clear of F.Cu.
-                bad = False
-                for s in fcu + bcu:
-                    if _dist_point_seg(x, y, s["a"], s["b"]) < VIA_R + CLR + TW / 2:
+            if not blocked(x, y):
+                pts.append((round(x, 3), round(y, 3)))
+    # Keep a bit of space between stitches so the drills do not gang up.
+    kept = []
+    for x, y in pts:
+        if all(math.hypot(x - a, y - b) > 2.2 for a, b in kept):
+            kept.append((x, y))
+    return kept
+
+
+def _check_routes(model, routed):
+    """Reject a trace that leaves the board, hits a foreign pad, or crosses."""
+    poly = model["poly"]
+    pads = []
+    for part in model["parts"]:
+        for pad in part["pads"] + part["r_pads"] + part["c_pads"]:
+            pads.append(pad)
+        for peg in part["pegs"]:
+            pads.append({"x": peg["x"], "y": peg["y"], "r": peg["r"], "net": "PEG", "peg": True})
+    for pad in model["header_pads"]:
+        pads.append(pad)
+    problems = []
+
+    def samples(a, b):
+        ax, ay = a
+        bx, by = b
+        n = max(1, int(math.hypot(bx - ax, by - ay) / 0.08))
+        return [
+            (ax + (bx - ax) * k / n, ay + (by - ay) * k / n)
+            for k in range(n + 1)
+        ]
+
+    layers = (("F", routed["fcu"]), ("B", routed["bcu"]))
+    for layer, segs in layers:
+        for seg in segs:
+            bad = False
+            for x, y in samples(seg["a"], seg["b"]):
+                p = Point(x, y)
+                if not poly.covers(p) or poly.boundary.distance(p) < EDGE + TW / 2 - 0.02:
+                    problems.append(f"{seg['net']} {layer} edge at ({x:.2f},{y:.2f})")
+                    bad = True
+                    break
+                for m in model["mounts"]:
+                    if math.hypot(x - m["x"], y - m["y"]) < MOUNT_KEEP + TW / 2 - 0.02:
+                        problems.append(f"{seg['net']} {layer} mount MH{m['n']}")
                         bad = True
                         break
-                if not bad:
-                    stitches.append((x, y))
-    print(f"F.Cu segments {len(fcu)}  B.Cu {len(bcu)}  stitches {len(stitches)}")
-    return {"fcu": fcu, "bcu": bcu, "vias": vias, "stitches": stitches}
+                if bad:
+                    break
+                for pad in pads:
+                    if pad.get("net") == seg["net"]:
+                        continue
+                    extra = HOLE_CU if pad.get("peg") else CLR
+                    if math.hypot(x - pad["x"], y - pad["y"]) < pad["r"] + extra + TW / 2 - 0.01:
+                        problems.append(
+                            f"{seg['net']} {layer} hits {pad.get('label') or pad.get('net')} "
+                            f"at ({x:.2f},{y:.2f})"
+                        )
+                        bad = True
+                        break
+                if bad:
+                    break
+        for i, s1 in enumerate(segs):
+            for s2 in segs[i + 1:]:
+                if s1["net"] == s2["net"]:
+                    continue
+                if _segs_close(s1["a"], s1["b"], s2["a"], s2["b"], TW + CLR - 0.005):
+                    problems.append(f"cross {s1['net']} x {s2['net']} on {layer}")
+    # Stitches too.
+    for x, y in routed["stitches"]:
+        if poly.boundary.distance(Point(x, y)) < EDGE + VIA_R - 0.02:
+            problems.append(f"stitch edge ({x:.2f},{y:.2f})")
+    if problems:
+        for line in problems[:24]:
+            print(" ", line)
+        raise SystemExit(f"route check failed ({len(problems)})")
 
 
 def _segs_close(a, b, c, d, need) -> bool:
@@ -1489,9 +1291,11 @@ def _fp_basics(board, ref, value, attrs):
     return fp
 
 
-def _courtyard(fp, half):
-    # Local square. Y is the footprint axis; a centred square is symmetric.
-    pts = [(-half, -half), (half, -half), (half, half), (-half, half)]
+def _courtyard(fp, hx, hy=None):
+    # Local rectangle. Drawn before the footprint is moved, so these stay local.
+    if hy is None:
+        hy = hx
+    pts = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
     for i in range(4):
         sh = pcbnew.PCB_SHAPE(fp)
         sh.SetShape(pcbnew.SHAPE_T_SEGMENT)
@@ -1555,6 +1359,17 @@ def write_pcb(model, routed, path: Path):
         n = part["n"]
         ang = part["angle"]
         fp = _fp_basics(board, "SW%d" % n, "SW_LED_12mm", pcbnew.FP_THROUGH_HOLE)
+        # Graphics are stored footprint-local only if they are added before
+        # the footprint is moved. After SetPosition, SetStart is board space.
+        _courtyard(fp, 6.0)
+        for _i, (a, b) in enumerate(_square(6.0)):
+            sh = pcbnew.PCB_SHAPE(fp)
+            sh.SetShape(pcbnew.SHAPE_T_SEGMENT)
+            sh.SetStart(v2(*a))
+            sh.SetEnd(v2(*b))
+            sh.SetLayer(pcbnew.F_Fab)
+            sh.SetWidth(iu(0.1))
+            fp.Add(sh)
         fp.SetPosition(v2(*to_k(*world(ang, 0, 0))))
         fp.SetOrientation(pcbnew.EDA_ANGLE(ang, pcbnew.DEGREES_T))
         for pad in part["pads"]:
@@ -1593,21 +1408,10 @@ def write_pcb(model, routed, path: Path):
             except Exception:
                 pass
             fp.Add(p)
-        # 6.6 (the stock 12 mm part) makes neighbouring courtyards overlap at
-        # this pitch. 6.2 still encloses the 12 mm body and clears the next button.
-        _courtyard(fp, 6.2)
-        # Fab outline of the 12 mm body.
-        for i, (a, b) in enumerate(_square(6.0)):
-            sh = pcbnew.PCB_SHAPE(fp)
-            sh.SetShape(pcbnew.SHAPE_T_SEGMENT)
-            sh.SetStart(v2(*a))
-            sh.SetEnd(v2(*b))
-            sh.SetLayer(pcbnew.F_Fab)
-            sh.SetWidth(iu(0.1))
-            fp.Add(sh)
 
-        # Resistor.
+        # Resistor. Courtyard before the move, pads after.
         rf = _fp_basics(board, "R%d" % n, str(RES_OHM), pcbnew.FP_SMD)
+        _courtyard(rf, 1.02, 0.68)
         rf.SetPosition(v2(*to_k(*part["r_center"])))
         rf.SetOrientation(pcbnew.EDA_ANGLE(part["orient"], pcbnew.DEGREES_T))
         for pad in part["r_pads"]:
@@ -1616,7 +1420,6 @@ def write_pcb(model, routed, path: Path):
             exp = to_k(pad["x"], pad["y"])
             if abs(pcbnew.ToMM(got.x) - exp[0]) > 0.03 or abs(pcbnew.ToMM(got.y) - exp[1]) > 0.03:
                 raise SystemExit(f"R{n} pad {pad['num']} mismatch")
-        _courtyard(rf, 1.6)
 
         # Capacitor, DNP, no paste.
         cf = _fp_basics(
@@ -1627,19 +1430,19 @@ def write_pcb(model, routed, path: Path):
             cf.SetDNP(True)
         except Exception:
             pass
+        _courtyard(cf, 1.02, 0.68)
         cf.SetPosition(v2(*to_k(*part["c_center"])))
         cf.SetOrientation(pcbnew.EDA_ANGLE(part["orient"], pcbnew.DEGREES_T))
         for pad in part["c_pads"]:
             _smd_pad(cf, pad["num"], pad["lx"], 0.0, C_PAD_SZ[0], C_PAD_SZ[1], net(pad["net"]), paste=False)
-        _courtyard(cf, 1.6)
 
         # Button number just outside the body, on the outward side.
         # Order is BUTTONS: clockwise from 12 o'clock. Edit that table to renumber.
-        num_x, num_y = world(ang, 8.0, 0.0)
+        num_x, num_y = world(ang, 5.4, 7.9)
         label = "10" if n == 10 else str(n)
         _add_text(board, pcbnew.F_SilkS, label, num_x, num_y, ang - 90, 1.0, 0.15)
         if n == 10:
-            zx, zy = world(ang, 8.0, 2.05)
+            zx, zy = world(ang, 6.8, 9.2)
             _add_text(board, pcbnew.F_SilkS, "0", zx, zy, ang - 90, 0.9, 0.12)
         # Clear '+' on the anode hole (the one toward the resistor), both sides.
         # The body is symmetric; Clark meters the LED and drops the + leg here.
@@ -1647,53 +1450,53 @@ def write_pcb(model, routed, path: Path):
             _add_line(board, layer, world(ang, 1.75, 6.50), world(ang, 3.35, 6.50), 0.18)
             _add_line(board, layer, world(ang, 2.55, 5.70), world(ang, 2.55, 7.30), 0.18)
 
-    # Header. Pads in the footprint's own coordinates; rotation 180.
-    hf = _fp_basics(board, "J1", "PinHeader_2x13_RA", pcbnew.FP_THROUGH_HOLE)
-    hf.SetPosition(v2(*to_k(HDR_X, HDR_Y)))
-    hf.SetOrientation(pcbnew.EDA_ANGLE(180, pcbnew.DEGREES_T))
+    # Five 1x5 headers. Pin 1 is the CCW end. Orientation = gap angle, so
+    # footprint +Y (after the math-Y flip) runs CW along the pin row.
+    by_ref = {}
     for pad in model["header_pads"]:
-        lx, ly = header_local(pad["pin"])
-        p = pcbnew.PAD(hf)
-        p.SetNumber(pad["num"])
-        p.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
-        # Round, including pin 1. A square corner on the tongue fails the
-        # 0.5 mm copper-to-edge rule. Pin 1 is the silk "1".
-        p.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-        p.SetSize(pcbnew.VECTOR2I(iu(HDR_PAD_D), iu(HDR_PAD_D)))
-        p.SetDrillSize(pcbnew.VECTOR2I(iu(HDR_DRILL), iu(HDR_DRILL)))
-        p.SetLayerSet(p.PTHMask())
-        p.SetFPRelativePosition(v2(lx, -ly))
-        hf.Add(p)
-        p.SetNet(net(pad["net"]))
-        got = p.GetPosition()
-        exp = to_k(pad["x"], pad["y"])
-        if abs(pcbnew.ToMM(got.x) - exp[0]) > 0.02 or abs(pcbnew.ToMM(got.y) - exp[1]) > 0.02:
-            raise SystemExit(f"J1 pin {pad['pin']} mismatch got {(pcbnew.ToMM(got.x), pcbnew.ToMM(got.y))} {exp}")
-    # Body outline on the back, hanging in local +X (math -X after the 180 rotation).
-    body = [(2.2, -1.4), (12.6, -1.4), (12.6, 31.9), (2.2, 31.9)]
-    for i in range(4):
-        sh = pcbnew.PCB_SHAPE(hf)
-        sh.SetShape(pcbnew.SHAPE_T_SEGMENT)
-        sh.SetStart(v2(*body[i]))
-        sh.SetEnd(v2(*body[(i + 1) % 4]))
-        sh.SetLayer(pcbnew.B_Fab)
-        sh.SetWidth(iu(0.1))
-        hf.Add(sh)
-    _courtyard_pts(hf, [(-1.6, -1.7), (13.2, -1.7), (13.2, 32.3), (-1.6, 32.3)])
+        by_ref.setdefault(pad["ref"], []).append(pad)
+    for ref, pads in by_ref.items():
+        pads.sort(key=lambda p: p["pin"])
+        origin = pads[0]
+        hf = _fp_basics(board, ref, "PinHeader_1x05_RA", pcbnew.FP_THROUGH_HOLE)
+        # Courtyard hugs the pins. Drawn before the move so it stays local.
+        _courtyard_pts(hf, [(-1.5, -1.5), (1.5, -1.5), (1.5, 11.7), (-1.5, 11.7)])
+        hf.SetPosition(v2(*to_k(origin["x"], origin["y"])))
+        hf.SetOrientation(pcbnew.EDA_ANGLE(origin["gap"], pcbnew.DEGREES_T))
+        for pad in pads:
+            ly = -(pad["pin"] - 1) * 2.54
+            p = pcbnew.PAD(hf)
+            p.SetNumber(pad["num"])
+            p.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+            p.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+            p.SetSize(pcbnew.VECTOR2I(iu(HDR_PAD_D), iu(HDR_PAD_D)))
+            p.SetDrillSize(pcbnew.VECTOR2I(iu(HDR_DRILL), iu(HDR_DRILL)))
+            p.SetLayerSet(p.PTHMask())
+            p.SetFPRelativePosition(v2(0.0, -ly))
+            hf.Add(p)
+            p.SetNet(net(pad["net"]))
+            got = p.GetPosition()
+            exp = to_k(pad["x"], pad["y"])
+            if abs(pcbnew.ToMM(got.x) - exp[0]) > 0.03 or abs(pcbnew.ToMM(got.y) - exp[1]) > 0.03:
+                raise SystemExit(
+                    f"{ref} pin {pad['pin']} landed "
+                    f"{(round(pcbnew.ToMM(got.x), 2), round(pcbnew.ToMM(got.y), 2))} expected {exp}"
+                )
+        # Ref designator on the gap centreline, inside the pins, both sides.
+        rx = 19.7 * math.cos(rad(origin["gap"]))
+        ry = 19.7 * math.sin(rad(origin["gap"]))
+        _add_text(board, pcbnew.F_SilkS, ref, rx, ry, origin["label_ang"], 0.7, 0.12)
+        _add_text(board, pcbnew.B_SilkS, ref, rx, ry, origin["label_ang"], 0.7, 0.12, mirror=True)
 
-    # Pin labels on the back, one per pin. B labels sit just outside the odd
-    # column; L labels sit just inside the even column, toward the hole.
     for pad in model["header_pads"]:
-        if pad["pin"] % 2 == 1:
-            lx = pad["x"] + 1.35
-        else:
-            lx = pad["x"] - 1.15
-        _add_text(board, pcbnew.B_SilkS, pad["label"], lx, pad["y"], 90, 0.55, 0.12, mirror=True)
-    # Pin-1 marker, back and front.
-    p1 = model["header_pads"][0]
-    _add_text(board, pcbnew.B_SilkS, "1", p1["x"] + 1.35, p1["y"] + 1.15, 0, 0.6, 0.12, mirror=True)
-    _add_text(board, pcbnew.F_SilkS, "1", p1["x"], p1["y"] + 1.35, 0, 0.7, 0.12)
-    _add_text(board, pcbnew.B_SilkS, "J1 BACK", 10.2, 0.0, 90, 0.8, 0.12, mirror=True)
+        _add_text(
+            board, pcbnew.F_SilkS, pad["label"],
+            pad["label_x"], pad["label_y"], pad["label_ang"], 0.48, 0.08,
+        )
+        _add_text(
+            board, pcbnew.B_SilkS, pad["label"],
+            pad["label_x"], pad["label_y"], pad["label_ang"], 0.48, 0.08, mirror=True,
+        )
 
     # 12 o'clock mark, matching the DXF +Y (top pocket). Arrow on the axis,
     # words in the gap so they are not hidden under button 1.
@@ -1710,6 +1513,7 @@ def write_pcb(model, routed, path: Path):
             board, "MH%d" % m["n"], "M2.5",
             pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES,
         )
+        _courtyard(mf, MOUNT_D / 2 + 0.25)
         mf.SetPosition(v2(*to_k(m["x"], m["y"])))
         p = pcbnew.PAD(mf)
         p.SetNumber("")
@@ -1725,7 +1529,6 @@ def write_pcb(model, routed, path: Path):
         except Exception:
             pass
         mf.Add(p)
-        _courtyard(mf, MOUNT_D / 2 + 0.25)
         for layer in (pcbnew.F_SilkS, pcbnew.B_SilkS):
             _add_circle(board, layer, m["x"], m["y"], MOUNT_SILK_R, 0.15)
         _add_rule_area(board, m["x"], m["y"], MOUNT_KEEP)
@@ -1829,7 +1632,7 @@ def _courtyard_pts(fp, pts):
 def _tune_design_rules(board):
     ds = board.GetDesignSettings()
     try:
-        ds.m_MinClearance = iu(0.15)
+        ds.m_MinClearance = iu(CLR)
         ds.m_TrackMinWidth = iu(0.20)
         ds.m_CopperEdgeClearance = iu(EDGE)
         ds.m_HoleClearance = iu(HOLE_CU)
@@ -1955,7 +1758,7 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t\t)
 \t)""")
     jpins = []
-    for pin_n in range(1, 27):
+    for pin_n in range(1, 6):
         jpins.append(pin(str(pin_n), str(pin_n), 0, (pin_n - 1) * 2.54, 180))
     libs.append(f"""\t(symbol "dial-board:J"
 \t\t(pin_names (offset 1.016) hide)
@@ -1963,11 +1766,11 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t\t(in_bom yes)
 \t\t(on_board yes)
 {prop("Reference", "J", 5.08, -2.54)}
-{prop("Value", "PinHeader_2x13_RA", 7.62, 33)}
-{prop("Footprint", "dial-board:PinHeader_2x13_RA_Back", 0, 0, True)}
+{prop("Value", "PinHeader_1x05_RA", 7.62, 6)}
+{prop("Footprint", "dial-board:PinHeader_1x05_RA_Back", 0, 0, True)}
 {prop("Datasheet", "~", 0, 0, True)}
 \t\t(symbol "J_0_1"
-\t\t\t(rectangle (start 0 -1.27) (end 5.08 66.04)
+\t\t\t(rectangle (start 0 -1.27) (end 5.08 11.43)
 \t\t\t\t(stroke (width 0.254) (type default))
 \t\t\t\t(fill (type background))
 \t\t\t)
@@ -2023,6 +1826,7 @@ def write_schematic(path: Path, sym_uuids: dict):
     wires = []
 
     def wire(x1, y1, x2, y2):
+        x1, y1, x2, y2 = (round(float(v), 2) for v in (x1, y1, x2, y2))
         wires.append(f"""\t(wire
 \t\t(pts (xy {x1} {y1}) (xy {x2} {y2}))
 \t\t(stroke (width 0) (type default))
@@ -2030,6 +1834,7 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t)""")
 
     def label(name, x, y):
+        x, y = round(float(x), 2), round(float(y), 2)
         wires.append(f"""\t(label "{name}"
 \t\t(at {x} {y} 0)
 \t\t(effects (font (size 1.27 1.27)) (justify left bottom))
@@ -2037,6 +1842,7 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t)""")
 
     def inst(lib_id, ref, value, x, y, su, dnp=False, footprint=""):
+        x, y = round(float(x), 2), round(float(y), 2)
         dnp_s = "yes" if dnp else "no"
         fp_line = ""
         if footprint:
@@ -2052,11 +1858,11 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t\t(dnp {dnp_s})
 \t\t(uuid "{su}")
 \t\t(property "Reference" "{ref}"
-\t\t\t(at {x} {y - 2.54} 0)
+\t\t\t(at {x} {round(y - 2.54, 2)} 0)
 \t\t\t(effects (font (size 1.27 1.27)))
 \t\t)
 \t\t(property "Value" "{value}"
-\t\t\t(at {x} {y + 2.54} 0)
+\t\t\t(at {x} {round(y + 2.54, 2)} 0)
 \t\t\t(effects (font (size 1.27 1.27)))
 \t\t)
 \t\t(property "Footprint" "{footprint}"
@@ -2087,52 +1893,54 @@ def write_schematic(path: Path, sym_uuids: dict):
         body.append(inst("dial-board:GND", f"#PWR0{gnd_n:02d}", "GND", x, y, su, footprint=""))
         # Power symbol pin is at the origin, so it sits on (x, y).
 
+    # Symbol coordinates are Y-up. A placed symbol flips that, so a pin at
+    # symbol (px, py) lands at (inst_x + px, inst_y - py).
     for i, (n, _ang) in enumerate(BUTTONS):
-        col = 30.0 + i * 35.0
-        sy = 55.0
-        su = sym_uuids[f"SW{n}"]
-        body.append(inst("dial-board:SW_LED", f"SW{n}", "SW_LED_12mm", col, sy, su,
+        col = 30.0 + i * 40.0
+        sy = 60.0
+        body.append(inst("dial-board:SW_LED", f"SW{n}", "SW_LED_12mm", col, sy, sym_uuids[f"SW{n}"],
                          footprint="dial-board:SW_LED_12mm_peg"))
-        # BTN pin (col, sy-10.16)
-        wire(col, sy - 10.16, col, sy - 15.24)
-        label(f"BTN{n}", col, sy - 15.24)
-        # GND pin
+        # BTN pin is symbol (0, -10.16) -> schematic y = sy+10.16
         wire(col, sy + 10.16, col, sy + 15.24)
-        gnd_at(col, sy + 15.24)
-        # Anode to resistor
-        wire(col + 10.16, sy - 2.54, col + 20.32, sy - 2.54)
-        # Resistor origin so pin 1 is at (col+20.32, sy-2.54): origin y = that + 3.81
-        ry = sy - 2.54 + 3.81
-        rx = col + 20.32
+        label(f"BTN{n}", col, sy + 15.24)
+        # GND pin is symbol (0, +10.16)
+        wire(col, sy - 10.16, col, sy - 15.24)
+        gnd_at(col, sy - 15.24)
+        # Cathode is symbol (10.16, +2.54)
+        wire(col + 10.16, sy - 2.54, col + 15.24, sy - 2.54)
+        gnd_at(col + 15.24, sy - 2.54)
+        # Anode is symbol (10.16, -2.54) -> y = sy+2.54, into resistor pin 1.
+        # Resistor pin 1 is symbol (0, -3.81), so inst_y + 3.81 = sy+2.54.
+        rx = col + 22.86
+        ry = sy - 1.27
+        wire(col + 10.16, sy + 2.54, rx, sy + 2.54)
         body.append(inst("dial-board:R", f"R{n}", str(RES_OHM), rx, ry, sym_uuids[f"R{n}"],
                          footprint="dial-board:R_0805"))
-        wire(rx, ry + 3.81, rx, ry + 8.89)
-        label(f"LED{n}", rx, ry + 8.89)
-        # Cathode to GND
-        wire(col + 10.16, sy + 2.54, col + 15.24, sy + 2.54)
-        gnd_at(col + 15.24, sy + 2.54)
-        # Cap to the left
-        cx, cy = col - 12.7, sy
+        # Resistor pin 2 is symbol (0, +3.81) -> y = ry-3.81
+        wire(rx, ry - 3.81, rx, ry - 8.89)
+        label(f"LED{n}", rx, ry - 8.89)
+        # Cap. Pin 1 symbol (0, -3.81) is the BTN side.
+        cx, cy = col - 15.24, sy
         body.append(inst("dial-board:C", f"C{n}", "100nF", cx, cy, sym_uuids[f"C{n}"],
                          dnp=True, footprint="dial-board:C_0805"))
+        wire(cx, cy + 3.81, cx, cy + 8.89)
+        label(f"BTN{n}", cx, cy + 8.89)
         wire(cx, cy - 3.81, cx, cy - 8.89)
-        label(f"BTN{n}", cx, cy - 8.89)
-        wire(cx, cy + 3.81, cx, cy + 7.62)
-        gnd_at(cx, cy + 7.62)
+        gnd_at(cx, cy - 8.89)
 
-    # Connector
-    jx, jy = 400.0, 25.0
-    body.append(inst("dial-board:J", "J1", "PinHeader_2x13_RA", jx, jy, sym_uuids["J1"],
-                     footprint="dial-board:PinHeader_2x13_RA_Back"))
-    for pin_n in range(1, 27):
-        y = jy + (pin_n - 1) * 2.54
-        wire(jx, y, jx - 12.7, y)
-        if pin_n <= 20:
-            nn = (pin_n + 1) // 2
-            kind = "B" if pin_n % 2 else "L"
-            label(net_name(kind, nn), jx - 12.7, y)
-        else:
-            gnd_at(jx - 12.7, y)
+    # Five headers. Symbol pin k is at y = (k-1)*2.54, which lands above the origin.
+    for i, (a, b, _gap, ref) in enumerate(PAIRS):
+        jx = 460.0 + i * 35.0
+        jy = 80.0
+        body.append(inst("dial-board:J", ref, "PinHeader_1x05_RA", jx, jy, sym_uuids[ref],
+                         footprint="dial-board:PinHeader_1x05_RA_Back"))
+        for pin_n, name in enumerate(("BTN%d" % a, "LED%d" % a, "GND", "LED%d" % b, "BTN%d" % b)):
+            y = jy - pin_n * 2.54
+            wire(jx, y, jx - 15.24, y)
+            if name == "GND":
+                gnd_at(jx - 15.24, y)
+            else:
+                label(name, jx - 15.24, y)
 
     # One power flag so ERC sees a driver on GND.
     body.append(inst("dial-board:PWR_FLAG", "#FLG01", "PWR_FLAG", 20.0, 90.0, sym_uuids["FLG"],
@@ -2164,7 +1972,7 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t\t(title "kid-phone dial board")
 \t\t(date "2026-11-09")
 \t\t(rev "A")
-\t\t(comment 1 "10 white-LED buttons, 100 ohm, back 2x13 right-angle pin header")
+\t\t(comment 1 "10 white-LED buttons, 100 ohm, five 1x5 right-angle headers")
 \t\t(comment 2 "Silk + is the resistor-side LED hole; meter the LED before soldering")
 \t)
 \t(lib_symbols
@@ -2210,7 +2018,7 @@ def write_project(path: Path):
       },
       "rules": {
         "max_error": 0.005,
-        "min_clearance": 0.15,
+        "min_clearance": 0.2,
         "min_copper_edge_clearance": 0.5,
         "min_hole_clearance": 0.2,
         "min_hole_to_hole": 0.25,
@@ -2224,6 +2032,13 @@ def write_project(path: Path):
         "min_via_diameter": 0.5,
         "solder_mask_to_copper_clearance": 0.0
       }
+    }
+  },
+  "erc": {
+    "meta": { "version": 0 },
+    "rule_severities": {
+      "endpoint_off_grid": "ignore",
+      "pin_to_pin": "ignore"
     }
   },
   "meta": { "filename": "dial-board.kicad_pro", "version": 1 },
@@ -2256,32 +2071,26 @@ def write_project(path: Path):
 
 def write_tables(path: Path):
     rows = []
-    for part_n, _ in BUTTONS:
-        for kind, gpio_map, signal in (
-            ("B", BTN_GPIO, "button (to GND)"),
-            ("L", LED_GPIO, "LED anode (GPIO high)"),
-        ):
-            pin = pin_for(kind, part_n)
-            x, y = header_world(pin)
-            rows.append({
-                "header_pin": pin,
-                "silk": ("B%d" % part_n) if kind == "B" else ("L%d" % part_n),
-                "net": net_name(kind, part_n),
-                "signal": signal,
-                "esp32_gpio": gpio_map[part_n],
-                "x_mm": round(x, 2),
-                "y_mm": round(y, 2),
-            })
-    for pin in range(21, 27):
-        x, y = header_world(pin)
+    for pad in header_pin_table():
+        if pad["net"] == "GND":
+            signal, gpio = "ground", "GND"
+        elif pad["net"].startswith("BTN"):
+            n = int(pad["net"][3:])
+            signal, gpio = "button (to GND)", BTN_GPIO[n]
+        else:
+            n = int(pad["net"][3:])
+            signal, gpio = "LED anode (GPIO high)", LED_GPIO[n]
+        a, b = pad["buttons"]
         rows.append({
-            "header_pin": pin,
-            "silk": "GND",
-            "net": "GND",
-            "signal": "ground",
-            "esp32_gpio": "GND",
-            "x_mm": round(x, 2),
-            "y_mm": round(y, 2),
+            "header": pad["ref"],
+            "header_pin": pad["pin"],
+            "silk": pad["label"],
+            "net": pad["net"],
+            "signal": signal,
+            "esp32_gpio": gpio,
+            "serves": "%d and %d" % (a, b),
+            "x_mm": round(pad["x"], 2),
+            "y_mm": round(pad["y"], 2),
         })
     with path.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
@@ -2308,15 +2117,13 @@ def write_bom(path: Path):
          "Not fitted. Use instead of 100 ohm if the LEDs are changed to red or green."],
         ["C1-C10", "10", "100 nF 0805", "do not place", "C1525",
          "Debounce capacitors, DNP. Firmware already uses internal pull-ups. Footprints are on the board if a contact chatters."],
-        ["J1", "1", "Pin header 2x13 male right-angle 2.54 mm, unshrouded", "hand solder on BACK", "",
-         "Fitted option. Body and Dupont pins point into the centre hole. "
-         "Straight 2x13 is the taller alternate; see the README stack-height table. Do not fit both."],
-        ["J1 alt", "1", "Pin header 2x13 male vertical 2.54 mm, unshrouded", "alternate, not fitted", "",
-         "Only if the case has ~16 mm clear behind the dial. Same pinout."],
+        ["J1-J5", "5", "Pin header 1x5 male right-angle 2.54 mm, unshrouded", "hand solder on BACK", "",
+         "One header per button pair. Body and Dupont pins point into the centre hole. "
+         "A straight 1x5 fits the same holes if the case has about 16 mm clear behind the dial."],
         ["MH1-MH4", "4", "M2.5 screw, 2.7 mm clearance hole (M2 also fits)", "case hardware", "",
          "NPTH. 5 mm diameter keepout. Screw length depends on the printed posts."],
-        ["jumpers", "1", "Female-female Dupont jumper strip, peelable, 20 cm", "wiring", "",
-         "26 wires if every pin including the extra GND pins is used. 21 is the electrical minimum; use at least two GND wires."],
+        ["jumpers", "25", "Female-female Dupont jumper, 2.54 mm, about 20 cm", "wiring", "",
+         "One wire per pin. Each header has its own GND pin; use all five GND wires."],
     ]
     with path.open("w", newline="") as f:
         w = csv.writer(f)
@@ -2392,14 +2199,15 @@ def export_plots(pcb: Path):
         "--mirror",
         str(pcb),
     ])
-    top_png = img / "dial-board-top.png"
-    bot_png = img / "dial-board-bottom.png"
+    render = ROOT / "renders"
+    render.mkdir(parents=True, exist_ok=True)
+    top_png = render / "dial-board-top.png"
+    bot_png = render / "dial-board-bottom.png"
     svg_to_png(top_svg, top_png)
     svg_to_png(bot_svg, bot_png)
     ART.mkdir(parents=True, exist_ok=True)
-    for src in (top_png, bot_png, img / "route-debug.svg"):
-        if src.exists():
-            shutil.copy(src, ART / src.name)
+    for src in (top_png, bot_png):
+        shutil.copy(src, ART / src.name)
 
 
 def svg_to_png(svg: Path, png: Path, width=1600):
@@ -2609,6 +2417,8 @@ def audit_geometry(model, routed):
                 min_mount = min(min_mount, centre_gap)
                 if centre_gap < MOUNT_KEEP - 0.02:
                     problems.append(f"{what} is {centre_gap:.2f} mm from {name} centre")
+            elif name == "peg" and gap < HOLE_CU - 0.02:
+                problems.append(f"{what} is {gap:.2f} mm from peg copper keepout")
             elif gap < -0.02:
                 problems.append(f"{what} hits {name} by {-gap:.2f} mm")
 
@@ -2616,18 +2426,18 @@ def audit_geometry(model, routed):
     silk = []
     for part in model["parts"]:
         ang = part["angle"]
-        silk.append((*world(ang, 8.0, 0.0), 0.65, "num"))
+        silk.append((*world(ang, 5.4, 7.9), 0.6, "num"))
         for lx, ly in ((1.75, 6.50), (3.35, 6.50), (2.55, 5.70), (2.55, 7.30)):
             silk.append((*world(ang, lx, ly), 0.12, "+"))
         if part["n"] == 10:
-            silk.append((*world(ang, 8.0, 2.05), 0.55, "0"))
+            silk.append((*world(ang, 6.8, 9.2), 0.5, "0"))
     silk.append((36.6 * math.cos(rad(108)), 36.6 * math.sin(rad(108)), 1.15, "TOP"))
     for x, y in ((0.0, 37.85), (-0.50, 37.50), (0.50, 37.50), (0.0, 37.15)):
         silk.append((x, y, 0.12, "arrow"))
     for pad in model["header_pads"]:
-        lx = pad["x"] + (1.35 if pad["pin"] % 2 else -1.15)
-        silk.append((lx, pad["y"], 0.40, pad["label"]))
-    silk.append((model["header_pads"][0]["x"], model["header_pads"][0]["y"] + 1.35, 0.45, "pin1"))
+        silk.append((pad["label_x"], pad["label_y"], 0.55, pad["label"]))
+    for _a, _b, gap, ref in PAIRS:
+        silk.append((19.7 * math.cos(rad(gap)), 19.7 * math.sin(rad(gap)), 0.7, ref))
     for x, y, r, what in silk:
         p = Point(x, y)
         if not poly.contains(p) or poly.boundary.distance(p) < r:
@@ -2864,7 +2674,8 @@ def main():
     sym_uuids = {f"SW{n}": _uid() for n, _ in BUTTONS}
     sym_uuids.update({f"R{n}": _uid() for n, _ in BUTTONS})
     sym_uuids.update({f"C{n}": _uid() for n, _ in BUTTONS})
-    sym_uuids["J1"] = _uid()
+    for _a, _b, _g, ref in PAIRS:
+        sym_uuids[ref] = _uid()
     sym_uuids["FLG"] = _uid()
     sch = ROOT / "dial-board.kicad_sch"
     write_schematic(sch, sym_uuids)

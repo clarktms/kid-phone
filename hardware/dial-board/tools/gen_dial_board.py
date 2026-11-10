@@ -6,12 +6,13 @@ grows toward the bottom of a front-view plot, so coordinates are mirrored
 on the way into pcbnew (see to_k) and footprint-local Y is mirrored with
 them. Footprint rotation stays equal to the math angle.
 
-The connector is five right-angle 1x5 2.54 mm male pin headers, one per
-pair of neighbouring buttons. Each sits on a small tab into the centre
-hole so a Dupont jumper plugs in sideways. Any 2.54 mm male pins work;
-Clark wires them with loose jumpers. GND is a pour on both layers, so
-each button only has two signal wires (button and LED) plus a GND pin
-shared with its neighbour.
+The connectors are five JST-XH 4-pin vertical sockets (B4B-XH-A), one
+per pair of neighbouring buttons, plus one JST-XH 2-pin (B2B-XH-A) for
+the shared ground. Pin order on each 4-pin, counter-clockwise to
+clockwise, is button, LED, LED, button. Both pins of the 2-pin are GND.
+The housings are top-entry and stand on the tabs. A side-entry S4B-XH-A
+would push its shroud about 9 mm further into the centre hole, so the
+vertical part is the one that fits. GND is a pour on both layers.
 """
 
 from __future__ import annotations
@@ -63,9 +64,9 @@ BUTTONS = [
 BTN_GPIO = {1: 4, 2: 5, 3: 6, 4: 7, 5: 15, 6: 16, 7: 17, 8: 18, 9: 8, 10: 9}
 LED_GPIO = {1: 10, 2: 11, 3: 12, 4: 13, 5: 14, 6: 38, 7: 39, 8: 40, 9: 41, 10: 42}
 
-# One 1x5 header per neighbouring pair, in the gap between them. The pin
-# row sits on a tab into the centre hole. Order along the row, CCW to CW:
-# BTN of the CCW button, its LED, GND, the CW button's LED, its BTN.
+# One JST-XH 4-pin per neighbouring pair, in the gap between them.
+# Order along the row, CCW to CW: BTN, LED, LED, BTN. No ground pin.
+# J6 (2-pin, both pins GND) shares the J2 tab, on its clockwise side.
 PAIRS = (
     (1, 2, 72.0, "J1"),
     (3, 4, 0.0, "J2"),
@@ -73,12 +74,24 @@ PAIRS = (
     (7, 8, -144.0, "J4"),
     (9, 10, 144.0, "J5"),
 )
-R_H = 17.0            # pin-row radius
-TAB_INNER = 13.3      # deep enough that the pin labels clear the pads and the edge
+PIN_R = 17.20         # pin-row radius. The latch side of the housing points inward;
+                      # this keeps that silk inside the tab, not in the hole.
+PITCH = 2.50
+# Tangent offsets from a centred 4-pin, CCW positive. Pin 1 is +3.75.
+SOCK4_OFF = (3.75, 1.25, -1.25, -3.75)
+# J2 slides CCW, J6 sits CW, so the two courtyards share one tab.
+J2_SHIFT = 4.45
+J6_SHIFT = -6.95
+SOCK2_OFF = (1.25, -1.25)
+JST_LIB = "/usr/share/kicad/footprints/Connector_JST.pretty"
+FP_4 = "JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"
+FP_2 = "JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical"
+TAB_INNER = 13.3      # unchanged: tabs still end 7.0 mm into the 20.3 mm hole
 TAB_OUTER = 22.8
-TAB_HALF = 7.2        # tangent half-width of a tab
+TAB_HALF = 7.2        # tangent half-width of a normal tab
+J2_TAB_HALF = 11.55   # J2 tab, wide enough for J2 and J6
+J2_WIDE_R = 20.45     # wide only while still clear of the switch bodies
 LANE_R = 21.55        # signal lane, inside every switch pad
-PIN_OFF = (5.08, 2.54, 0.0, -2.54, -5.08)
 
 TW = 0.25             # JLC 0.20 mm min; 0.25 leaves margin
 CLR = 0.20            # JLC 0.20 mm copper-to-copper
@@ -96,8 +109,6 @@ SW_DRILL = 1.10
 # so a 1.90 mm pad would clear the hole by only 0.20 mm. 1.80 mm leaves the
 # 0.25 mm copper-to-hole floor. Drill stays 1.10 mm (0.35 mm annular ring).
 LED_PAD_D = 1.80
-HDR_PAD_D = 1.70
-HDR_DRILL = 1.00
 PEG_D = 2.00          # real peg is ~1.5 mm; hole stays 2.0 so it cannot swell shut
 
 R_PAD_X = 0.9125      # KiCad R_0805
@@ -154,35 +165,50 @@ def world(angle: float, lx: float, ly: float, radius: float = BTN_R):
     return (bx + lx * c - ly * s, by + lx * s + ly * c)
 
 
-def pin_world(gap: float, off: float) -> tuple[float, float]:
-    """Header pin. `off` is tangent, CCW positive, from the gap centre."""
+def pin_world(gap: float, off: float, radius: float = PIN_R) -> tuple[float, float]:
+    """Socket pin. `off` is tangent, CCW positive, from the gap centre."""
     c, s = math.cos(rad(gap)), math.sin(rad(gap))
-    return (R_H * c + off * (-s), R_H * s + off * c)
+    return (radius * c + off * (-s), radius * s + off * c)
+
+
+def _pin_row(ref, num, label, net, off, gap, buttons, sx, sy, drill) -> dict:
+    x, y = pin_world(gap, off)
+    # Outward of the housing, on the gap side of this pin, for the silk name.
+    radius = math.hypot(x, y)
+    ux, uy = x / radius, y / radius
+    return {
+        "ref": ref, "pin": int(num), "num": str(num), "label": label,
+        "net": net, "off": off, "gap": gap, "buttons": buttons,
+        "x": x, "y": y,
+        # Footprint +X runs clockwise along the pin row, so the pad's long
+        # axis (sy) is radial. `r` is the circumradius for the trace checker.
+        "orient": gap - 90.0,
+        "r": math.hypot(sx, sy) / 2,
+        "sx": sx, "sy": sy, "drill": drill,
+        "label_x": x + 4.8 * ux,
+        "label_y": y + 4.8 * uy,
+        "label_ang": gap,
+    }
 
 
 def header_pin_table() -> list[dict]:
-    """Five headers, five pins each. Pin 1 is the CCW end of the row."""
+    """Five 4-pin sockets plus J6. Pin 1 of each 4-pin is the CCW end."""
     rows = []
     for a, b, gap, ref in PAIRS:
+        shift = J2_SHIFT if ref == "J2" else 0.0
         spec = (
-            ("1", "B%d" % a, "BTN%d" % a, PIN_OFF[0]),
-            ("2", "L%d" % a, "LED%d" % a, PIN_OFF[1]),
-            ("3", "GND", "GND", PIN_OFF[2]),
-            ("4", "L%d" % b, "LED%d" % b, PIN_OFF[3]),
-            ("5", "B%d" % b, "BTN%d" % b, PIN_OFF[4]),
+            ("1", "B%d" % a, "BTN%d" % a, shift + SOCK4_OFF[0]),
+            ("2", "L%d" % a, "LED%d" % a, shift + SOCK4_OFF[1]),
+            ("3", "L%d" % b, "LED%d" % b, shift + SOCK4_OFF[2]),
+            ("4", "B%d" % b, "BTN%d" % b, shift + SOCK4_OFF[3]),
         )
         for num, label, net, off in spec:
-            x, y = pin_world(gap, off)
-            radius = math.hypot(x, y)
-            rows.append({
-                "ref": ref, "pin": int(num), "num": num, "label": label,
-                "net": net, "off": off, "gap": gap, "buttons": (a, b),
-                "x": x, "y": y, "r": HDR_PAD_D / 2, "drill": HDR_DRILL,
-                # Silk sits inside the pin row, clear of the pad's mask opening.
-                "label_x": x - 2.15 * x / radius,
-                "label_y": y - 2.15 * y / radius,
-                "label_ang": gap + 90.0,
-            })
+            rows.append(_pin_row(ref, num, label, net, off, gap, (a, b), 1.70, 1.95, 0.95))
+    for i, off in enumerate(SOCK2_OFF):
+        rows.append(_pin_row(
+            "J6", i + 1, "GND", "GND", J6_SHIFT + off, 0.0, (0, 0),
+            1.70, 2.00, 1.00,
+        ))
     return rows
 
 
@@ -192,19 +218,38 @@ def net_name(kind: str, n: int) -> str:
 
 # --- outline ----------------------------------------------------------------
 
+def _tab_polygon(gap: float, half: float) -> Polygon:
+    c, s = math.cos(rad(gap)), math.sin(rad(gap))
+    pts = []
+    for rr, tt in (
+        (TAB_INNER, -half), (TAB_INNER, half),
+        (TAB_OUTER, half), (TAB_OUTER, -half),
+    ):
+        pts.append((rr * c + tt * (-s), rr * s + tt * c))
+    return Polygon(pts)
+
+
+def _j2_tab() -> Polygon:
+    """J2's tab is wider inside the hole so J6 can sit beside J2.
+
+    The inner edge stays at TAB_INNER, so the tab does not reach any
+    further into the centre hole. The wide part stops before the switch
+    bodies; the outer neck is the original width.
+    """
+    # Gap is 0°, so x is radius and y is the CCW tangent.
+    h, n, inner, wide, outer = J2_TAB_HALF, TAB_HALF, TAB_INNER, J2_WIDE_R, TAB_OUTER
+    return Polygon([
+        (inner, -h), (wide, -h), (wide, -n), (outer, -n),
+        (outer, n), (wide, n), (wide, h), (inner, h),
+    ])
+
+
 def make_board_poly() -> Polygon:
     outer = Point(0, 0).buffer(R_OUT, resolution=128)
     inner = Point(0, 0).buffer(R_IN, resolution=128)
     tabs = []
-    for _a, _b, gap, _ref in PAIRS:
-        c, s = math.cos(rad(gap)), math.sin(rad(gap))
-        pts = []
-        for rr, tt in (
-            (TAB_INNER, -TAB_HALF), (TAB_INNER, TAB_HALF),
-            (TAB_OUTER, TAB_HALF), (TAB_OUTER, -TAB_HALF),
-        ):
-            pts.append((rr * c + tt * (-s), rr * s + tt * c))
-        tabs.append(Polygon(pts))
+    for _a, _b, gap, ref in PAIRS:
+        tabs.append(_j2_tab() if ref == "J2" else _tab_polygon(gap, TAB_HALF))
     poly = unary_union([outer.difference(inner), *tabs]).buffer(0)
     if poly.geom_type != "Polygon":
         poly = max(poly.geoms, key=lambda g: g.area)
@@ -1008,9 +1053,22 @@ def route(model) -> dict:
         ]
         la = _ang(led_pin["x"], led_pin["y"])
         gate = around[-1]
-        add(fcu, "LED%d" % n, around + _arc(math.hypot(*gate), _ang(*gate), la)[1:] + [
-            (led_pin["x"], led_pin["y"]),
-        ])
+        ga = _ang(*gate)
+        lane = math.hypot(*gate)
+        # J2 sits to the counter-clockwise side of its gap, so both of its
+        # LED pins are on button 3's side of the shared lane. Button 4's arc
+        # would ride that circle straight through button 3's trace. Stop it
+        # short and cross the tab to the pin instead.
+        if n == 4:
+            stop = 3.0
+            stop_pt = (lane * math.cos(rad(stop)), lane * math.sin(rad(stop)))
+            add(fcu, "LED%d" % n, around + _arc(lane, ga, stop)[1:] + [
+                stop_pt, (led_pin["x"], led_pin["y"]),
+            ])
+        else:
+            add(fcu, "LED%d" % n, around + _arc(lane, ga, la)[1:] + [
+                (led_pin["x"], led_pin["y"]),
+            ])
         add(fcu, "A%d" % n, [(anode["x"], anode["y"]), (ri["x"], ri["y"])])
         # The two BTN legs share an lx, 6.25 mm off the LED axis. A
         # straight inward drop at that offset runs through the neighbour's
@@ -1351,6 +1409,94 @@ def _smd_pad(fp, num, lx, ly, sx, sy, net, paste=True):
     return pad
 
 
+def _on_gap(gap: float, radius: float, tangent: float) -> tuple[float, float]:
+    """Point at `radius`, shifted `tangent` mm counter-clockwise from the gap axis."""
+    c, s = math.cos(rad(gap)), math.sin(rad(gap))
+    return (radius * c + tangent * (-s), radius * s + tangent * c)
+
+
+def _title_point(group: dict) -> tuple[float, float]:
+    """Button numbers sit on the tab neck, outside the housing and the signal lane.
+
+    The neck past r = 20.45 is only the original ±7.2 mm wide. J6's centre
+    is closer to that edge than a label can be, so its text steps inward.
+    """
+    c, s = math.cos(rad(group["gap"])), math.sin(rad(group["gap"]))
+    tangent = -s * group["cx"] + c * group["cy"]
+    if group["ref"] == "J6":
+        tangent = -5.0
+    elif group["ref"] == "J2":
+        tangent = 4.0
+    # r = 20.9 is outside the housing (~20.0) and inside the debounce-cap
+    # pads (~23.2). A label at 22.0 reaches those pads.
+    return _on_gap(group["gap"], 20.90, tangent)
+
+
+def _socket_groups(pads: list[dict]) -> list[dict]:
+    """One entry per socket: centre of its pin row, and the silk title."""
+    by_ref = {}
+    for pad in pads:
+        by_ref.setdefault(pad["ref"], []).append(pad)
+    groups = []
+    for ref, items in by_ref.items():
+        cx = sum(p["x"] for p in items) / len(items)
+        cy = sum(p["y"] for p in items) / len(items)
+        gap = items[0]["gap"]
+        if ref == "J6":
+            title = "GND"
+        else:
+            a, b = items[0]["buttons"]
+            title = "%d %d" % (a, b)
+        groups.append({"ref": ref, "cx": cx, "cy": cy, "gap": gap, "title": title, "pads": items})
+    return groups
+
+
+def _place_jst_sockets(board, model, net):
+    groups = {g["ref"]: g for g in _socket_groups(model["header_pads"])}
+    for ref, group in groups.items():
+        pads = sorted(group["pads"], key=lambda p: p["pin"])
+        name = FP_2 if ref == "J6" else FP_4
+        value = "B2B-XH-A" if ref == "J6" else "B4B-XH-A"
+        fp = pcbnew.FootprintLoad(JST_LIB, name)
+        if fp is None:
+            raise SystemExit("missing footprint %s" % name)
+        board.Add(fp)
+        fp.SetReference(ref)
+        fp.SetValue(value)
+        # The library reference sits on the silk and runs off the narrow tab.
+        # Button numbers and the pin-1 mark are drawn separately. Dropping the
+        # library id keeps DRC from comparing this edited copy to Connector_JST.
+        for field in (fp.Reference(), fp.Value()):
+            field.SetVisible(False)
+            field.SetLayer(pcbnew.F_Fab)
+        try:
+            fp.SetFPID(pcbnew.LIB_ID())
+        except Exception:
+            pass
+        try:
+            fp.SetAttributes(
+                pcbnew.FP_THROUGH_HOLE | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES
+            )
+        except Exception:
+            pass
+        origin = pads[0]
+        fp.SetPosition(v2(*to_k(origin["x"], origin["y"])))
+        # gap-90 puts footprint +X along CW and the latch (+Y) outward.
+        fp.SetOrientation(pcbnew.EDA_ANGLE(origin["gap"] - 90.0, pcbnew.DEGREES_T))
+        by_num = {p.GetNumber(): p for p in fp.Pads()}
+        for pad in pads:
+            p = by_num[pad["num"]]
+            p.SetNet(net(pad["net"]))
+            got = p.GetPosition()
+            exp = to_k(pad["x"], pad["y"])
+            if abs(pcbnew.ToMM(got.x) - exp[0]) > 0.05 or abs(pcbnew.ToMM(got.y) - exp[1]) > 0.05:
+                raise SystemExit(
+                    f"{ref} pin {pad['pin']} landed "
+                    f"{(round(pcbnew.ToMM(got.x), 2), round(pcbnew.ToMM(got.y), 2))} expected "
+                    f"{(round(exp[0], 2), round(exp[1], 2))}"
+                )
+
+
 def write_pcb(model, routed, path: Path):
     board = pcbnew.BOARD()
     nets = {}
@@ -1377,7 +1523,10 @@ def write_pcb(model, routed, path: Path):
     for part in model["parts"]:
         n = part["n"]
         ang = part["angle"]
-        fp = _fp_basics(board, "SW%d" % n, "SW_LED_12mm", pcbnew.FP_THROUGH_HOLE)
+        fp = _fp_basics(
+            board, "SW%d" % n, "SW_LED_12mm",
+            pcbnew.FP_THROUGH_HOLE | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES,
+        )
         # Graphics are stored footprint-local only if they are added before
         # the footprint is moved. After SetPosition, SetStart is board space.
         _courtyard(fp, 6.0)
@@ -1475,53 +1624,16 @@ def write_pcb(model, routed, path: Path):
             for a, b in _plus_arms():
                 _add_line(board, layer, world(ang, *a), world(ang, *b), 0.18)
 
-    # Five 1x5 headers. Pin 1 is the CCW end. Orientation = gap angle, so
-    # footprint +Y (after the math-Y flip) runs CW along the pin row.
-    by_ref = {}
-    for pad in model["header_pads"]:
-        by_ref.setdefault(pad["ref"], []).append(pad)
-    for ref, pads in by_ref.items():
-        pads.sort(key=lambda p: p["pin"])
-        origin = pads[0]
-        hf = _fp_basics(board, ref, "PinHeader_1x05_RA", pcbnew.FP_THROUGH_HOLE)
-        # Courtyard hugs the pins. Drawn before the move so it stays local.
-        _courtyard_pts(hf, [(-1.5, -1.5), (1.5, -1.5), (1.5, 11.7), (-1.5, 11.7)])
-        hf.SetPosition(v2(*to_k(origin["x"], origin["y"])))
-        hf.SetOrientation(pcbnew.EDA_ANGLE(origin["gap"], pcbnew.DEGREES_T))
-        for pad in pads:
-            ly = -(pad["pin"] - 1) * 2.54
-            p = pcbnew.PAD(hf)
-            p.SetNumber(pad["num"])
-            p.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
-            p.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-            p.SetSize(pcbnew.VECTOR2I(iu(HDR_PAD_D), iu(HDR_PAD_D)))
-            p.SetDrillSize(pcbnew.VECTOR2I(iu(HDR_DRILL), iu(HDR_DRILL)))
-            p.SetLayerSet(p.PTHMask())
-            p.SetFPRelativePosition(v2(0.0, -ly))
-            hf.Add(p)
-            p.SetNet(net(pad["net"]))
-            got = p.GetPosition()
-            exp = to_k(pad["x"], pad["y"])
-            if abs(pcbnew.ToMM(got.x) - exp[0]) > 0.03 or abs(pcbnew.ToMM(got.y) - exp[1]) > 0.03:
-                raise SystemExit(
-                    f"{ref} pin {pad['pin']} landed "
-                    f"{(round(pcbnew.ToMM(got.x), 2), round(pcbnew.ToMM(got.y), 2))} expected {exp}"
-                )
-        # Ref designator on the gap centreline, inside the pins, both sides.
-        rx = 19.7 * math.cos(rad(origin["gap"]))
-        ry = 19.7 * math.sin(rad(origin["gap"]))
-        _add_text(board, pcbnew.F_SilkS, ref, rx, ry, origin["label_ang"], 0.7, 0.12)
-        _add_text(board, pcbnew.B_SilkS, ref, rx, ry, origin["label_ang"], 0.7, 0.12, mirror=True)
+    # JST-XH sockets. Footprint +X runs CW along the pins (pin 1 at the
+    # CCW end) and footprint +Y, the latch side, points outward.
+    _place_jst_sockets(board, model, net)
 
-    for pad in model["header_pads"]:
-        _add_text(
-            board, pcbnew.F_SilkS, pad["label"],
-            pad["label_x"], pad["label_y"], pad["label_ang"], 0.48, 0.08,
-        )
-        _add_text(
-            board, pcbnew.B_SilkS, pad["label"],
-            pad["label_x"], pad["label_y"], pad["label_ang"], 0.48, 0.08, mirror=True,
-        )
+    for group in _socket_groups(model["header_pads"]):
+        # Button numbers (or GND) on the neck, reading along the tab.
+        sx, sy = _title_point(group)
+        ang = group["gap"] + 90.0
+        _add_text(board, pcbnew.F_SilkS, group["title"], sx, sy, ang, 0.65, 0.11)
+        _add_text(board, pcbnew.B_SilkS, group["title"], sx, sy, ang, 0.65, 0.11, mirror=True)
 
     # 12 o'clock mark, matching the DXF +Y (top pocket). Arrow on the axis,
     # words in the gap so they are not hidden under button 1.
@@ -1782,28 +1894,37 @@ def write_schematic(path: Path, sym_uuids: dict):
 {pin("2", "~", 0, 3.81, 270)}
 \t\t)
 \t)""")
-    jpins = []
-    for pin_n in range(1, 6):
-        jpins.append(pin(str(pin_n), str(pin_n), 0, (pin_n - 1) * 2.54, 180))
-    libs.append(f"""\t(symbol "dial-board:J"
+    def jst_symbol(lib_id, value, footprint, npins):
+        pins = [pin(str(n), str(n), 0, (n - 1) * 2.54, 180) for n in range(1, npins + 1)]
+        top = (npins - 1) * 2.54 + 1.27
+        return f"""\t(symbol "{lib_id}"
 \t\t(pin_names (offset 1.016) hide)
 \t\t(exclude_from_sim no)
 \t\t(in_bom yes)
 \t\t(on_board yes)
 {prop("Reference", "J", 5.08, -2.54)}
-{prop("Value", "PinHeader_1x05_RA", 7.62, 6)}
-{prop("Footprint", "dial-board:PinHeader_1x05_RA_Back", 0, 0, True)}
-{prop("Datasheet", "~", 0, 0, True)}
-\t\t(symbol "J_0_1"
-\t\t\t(rectangle (start 0 -1.27) (end 5.08 11.43)
+{prop("Value", value, 7.62, top - 1)}
+{prop("Footprint", footprint, 0, 0, True)}
+{prop("Datasheet", "http://www.jst-mfg.com/product/pdf/eng/eXH.pdf", 0, 0, True)}
+\t\t(symbol "{lib_id.split(':')[1]}_0_1"
+\t\t\t(rectangle (start 0 -1.27) (end 5.08 {top})
 \t\t\t\t(stroke (width 0.254) (type default))
 \t\t\t\t(fill (type background))
 \t\t\t)
 \t\t)
-\t\t(symbol "J_1_1"
-{chr(10).join(jpins)}
+\t\t(symbol "{lib_id.split(':')[1]}_1_1"
+{chr(10).join(pins)}
 \t\t)
-\t)""")
+\t)"""
+
+    libs.append(jst_symbol(
+        "dial-board:J4", "B4B-XH-A",
+        "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical", 4,
+    ))
+    libs.append(jst_symbol(
+        "dial-board:J2P", "B2B-XH-A",
+        "Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical", 2,
+    ))
     libs.append(f"""\t(symbol "dial-board:GND"
 \t\t(power)
 \t\t(pin_names (offset 0))
@@ -1953,19 +2074,23 @@ def write_schematic(path: Path, sym_uuids: dict):
         wire(cx, cy - 3.81, cx, cy - 8.89)
         gnd_at(cx, cy - 8.89)
 
-    # Five headers. Symbol pin k is at y = (k-1)*2.54, which lands above the origin.
+    # Socket pin k is at symbol y = (k-1)*2.54, which lands above the origin.
     for i, (a, b, _gap, ref) in enumerate(PAIRS):
-        jx = 460.0 + i * 35.0
+        jx = 460.0 + i * 40.0
         jy = 80.0
-        body.append(inst("dial-board:J", ref, "PinHeader_1x05_RA", jx, jy, sym_uuids[ref],
-                         footprint="dial-board:PinHeader_1x05_RA_Back"))
-        for pin_n, name in enumerate(("BTN%d" % a, "LED%d" % a, "GND", "LED%d" % b, "BTN%d" % b)):
+        body.append(inst("dial-board:J4", ref, "B4B-XH-A", jx, jy, sym_uuids[ref],
+                         footprint="Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"))
+        for pin_n, name in enumerate(("BTN%d" % a, "LED%d" % a, "LED%d" % b, "BTN%d" % b)):
             y = jy - pin_n * 2.54
             wire(jx, y, jx - 15.24, y)
-            if name == "GND":
-                gnd_at(jx - 15.24, y)
-            else:
-                label(name, jx - 15.24, y)
+            label(name, jx - 15.24, y)
+    jx, jy = 460.0 + 5 * 40.0, 80.0
+    body.append(inst("dial-board:J2P", "J6", "B2B-XH-A", jx, jy, sym_uuids["J6"],
+                     footprint="Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical"))
+    for pin_n in range(2):
+        y = jy - pin_n * 2.54
+        wire(jx, y, jx - 15.24, y)
+        gnd_at(jx - 15.24, y)
 
     # One power flag so ERC sees a driver on GND.
     body.append(inst("dial-board:PWR_FLAG", "#FLG01", "PWR_FLAG", 20.0, 90.0, sym_uuids["FLG"],
@@ -1997,7 +2122,7 @@ def write_schematic(path: Path, sym_uuids: dict):
 \t\t(title "kid-phone dial board")
 \t\t(date "2026-11-09")
 \t\t(rev "A")
-\t\t(comment 1 "10 white-LED buttons, 100 ohm, five 1x5 right-angle headers")
+\t\t(comment 1 "10 white-LED buttons, 100 ohm, five JST-XH 4-pin sockets plus one 2-pin ground")
 \t\t(comment 2 "Silk + is the resistor-side LED hole; meter the LED before soldering")
 \t)
 \t(lib_symbols
@@ -2097,15 +2222,19 @@ def write_project(path: Path):
 def write_tables(path: Path):
     rows = []
     for pad in header_pin_table():
-        if pad["net"] == "GND":
+        if pad["ref"] == "J6":
             signal, gpio = "ground", "GND"
+            serves = "all buttons"
         elif pad["net"].startswith("BTN"):
             n = int(pad["net"][3:])
             signal, gpio = "button (to GND)", BTN_GPIO[n]
+            a, b = pad["buttons"]
+            serves = "%d and %d" % (a, b)
         else:
             n = int(pad["net"][3:])
             signal, gpio = "LED anode (GPIO high)", LED_GPIO[n]
-        a, b = pad["buttons"]
+            a, b = pad["buttons"]
+            serves = "%d and %d" % (a, b)
         rows.append({
             "header": pad["ref"],
             "header_pin": pad["pin"],
@@ -2113,7 +2242,7 @@ def write_tables(path: Path):
             "net": pad["net"],
             "signal": signal,
             "esp32_gpio": gpio,
-            "serves": "%d and %d" % (a, b),
+            "serves": serves,
             "x_mm": round(pad["x"], 2),
             "y_mm": round(pad["y"], 2),
         })
@@ -2124,7 +2253,27 @@ def write_tables(path: Path):
     print("wiring", path)
 
 
+# UNI-ROYAL 0805W8F1000T5E. JLCPCB basic library, economic and standard PCBA.
+# Checked against JLCPCB's parts list, November 2026.
+LCSC_100R = "C17408"
+
+
 def write_bom(path: Path):
+    """JLCPCB assembly BOM. Only the ten resistors are machine-placed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["Comment", "Designator", "Footprint", "LCSC Part #"])
+        w.writerow([
+            f"{RES_OHM}Ω 1% 0805",
+            ",".join("R%d" % n for n, _ in BUTTONS),
+            "0805",
+            LCSC_100R,
+        ])
+
+
+def write_parts(path: Path):
+    """Shopping list. Assembly does not use this file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = [
         ["SW1-SW10", "10", "12x12 mm 6-pin illuminated tactile, white LED, SZBUHNA / Amazon B0F2P86CCR",
@@ -2133,26 +2282,30 @@ def write_bom(path: Path):
          "the switch closes between the 5 mm neighbours only when pressed. "
          "Both legs of each 12.5 mm pair are tied to the same net, so the switch works either way. "
          "Before soldering, meter each LED on the diode setting and orient the part so the + leg goes in the silk + hole (the hole on the resistor side)."],
-        ["R1-R10", "10", f"{RES_OHM} ohm 1% 0805 (fitted)", "JLCPCB SMT", "C17561",
-         "White LEDs (metered, faint on diode test). "
-         "Change RES_OHM at the top of tools/gen_dial_board.py and regenerate. "
-         "Alternate: 220 ohm for red or green. "
-         "Example LCSC C17561 is 100 ohm 1% 0805; confirm the basic-part number at order time."],
-        ["R alt", "10", "220 ohm 1% 0805", "substitute, do not fit both", "C17513",
-         "Not fitted. Use instead of 100 ohm if the LEDs are changed to red or green."],
-        ["C1-C10", "10", "100 nF 0805", "do not place", "C1525",
-         "Debounce capacitors, DNP. Firmware already uses internal pull-ups. Footprints are on the board if a contact chatters."],
-        ["J1-J5", "5", "Pin header 1x5 male right-angle 2.54 mm, unshrouded", "hand solder on BACK", "",
-         "One header per button pair. Body and Dupont pins point into the centre hole. "
-         "A straight 1x5 fits the same holes if the case has about 16 mm clear behind the dial."],
+        ["R1-R10", "10", f"{RES_OHM} ohm 1% 0805", "JLCPCB economic PCBA, top side", LCSC_100R,
+         "UNI-ROYAL 0805W8F1000T5E. Basic library, so economic assembly applies. "
+         "This is the only line in fab/dial-board-bom.csv."],
+        ["R alt", "10", "220 ohm 1% 0805", "substitute, do not fit both", "",
+         "Not fitted. Use instead of 100 ohm if the LEDs are changed to red or green, and pick a basic-library 0805."],
+        ["C1-C10", "10", "100 nF 0805", "do not place", "",
+         "Debounce capacitors, DNP. Not in the assembly BOM or CPL. Firmware already uses internal pull-ups."],
+        ["J1-J5", "5", "JST XH B4B-XH-A vertical 4-pin socket, 2.50 mm, through-hole", "hand solder", "",
+         "Top-entry, on the front. Pin 1 is the counter-clockwise end: button, LED, LED, button. "
+         "The latch faces the centre hole so the housing stays on the tab. About 10 mm tall."],
+        ["J6", "1", "JST XH B2B-XH-A vertical 2-pin socket, 2.50 mm, through-hole", "hand solder", "",
+         "Shared ground. Both pins are GND. Sits on the J2 tab, clockwise of J2. "
+         "The ground pour joins every switch and LED cathode to these two pins."],
+        ["housings", "5 + 1", "JST XHP-4 (qty 5) and XHP-2 (qty 1)", "crimp, not soldered to the board", "",
+         "Clark crimps these. One XHP-4 per button pair, one XHP-2 for ground."],
+        ["contacts", "22", "JST SXH-001T-P0.6", "crimp", "",
+         "20 for the five 4-pin plugs plus 2 for the ground plug. "
+         "The other end of each wire is a Dupont female for the ESP32."],
         ["MH1-MH4", "4", "M2.5 screw, 2.7 mm clearance hole (M2 also fits)", "case hardware", "",
          "NPTH. 5 mm diameter keepout. Screw length depends on the printed posts."],
-        ["jumpers", "25", "Female-female Dupont jumper, 2.54 mm, about 20 cm", "wiring", "",
-         "One wire per pin. Each header has its own GND pin; use all five GND wires."],
     ]
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["Designators", "Qty", "Value", "Fit", "LCSC example", "Note"])
+        w.writerow(["Designators", "Qty", "Value", "Fit", "LCSC", "Note"])
         w.writerows(rows)
 
 
@@ -2193,13 +2346,40 @@ def export_fab(pcb: Path):
         "--format", "csv", "--units", "mm", "--side", "front",
         "-o", str(pos), str(pcb),
     ])
-    # Keep only the ten resistors in the JLCPCB CPL.
-    lines = pos.read_text().splitlines()
-    header, *rest = lines
-    kept = [ln for ln in rest if ln.startswith('"R') or ln.startswith("R")]
-    cpl = ROOT / "fab" / "dial-board-cpl.csv"
-    cpl.write_text("\n".join([header, *kept]) + "\n")
-    print("cpl rows", len(kept))
+    write_jlc_cpl(pos, ROOT / "fab" / "dial-board-cpl.csv")
+
+
+def write_jlc_cpl(pos_path: Path, cpl_path: Path):
+    """JLCPCB centroid file for the ten resistors.
+
+    KiCad's position export already uses the same Y-up numbers as the
+    Fabrication Toolkit JLCPCB recommends: Mid Y is the negation of the
+    board's Y-down coordinate, and Rotation is the footprint angle.
+    An 0805 is pads-along-X at 0°, which is how JLCPCB draws that package,
+    so the angle is used as exported. 180° is the same part.
+    """
+    rows = []
+    with pos_path.open(newline="") as f:
+        for rec in csv.DictReader(f):
+            ref = rec["Ref"].strip('"')
+            if not ref.startswith("R") or ref.startswith("REF"):
+                continue
+            rot = float(rec["Rot"]) % 360.0
+            rows.append({
+                "Designator": ref,
+                "Mid X": f"{float(rec['PosX']):.4f}",
+                "Mid Y": f"{float(rec['PosY']):.4f}",
+                "Layer": "Top" if rec["Side"].strip().lower() == "top" else "Bottom",
+                "Rotation": f"{rot:.0f}" if abs(rot - round(rot)) < 1e-6 else f"{rot:.1f}",
+            })
+    rows.sort(key=lambda r: int(r["Designator"][1:]))
+    if len(rows) != 10:
+        raise SystemExit(f"CPL has {len(rows)} resistors, expected 10")
+    with cpl_path.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
+        w.writeheader()
+        w.writerows(rows)
+    print("cpl", cpl_path, "rows", len(rows))
 
 
 def export_plots(pcb: Path):
@@ -2483,10 +2663,8 @@ def audit_geometry(model, routed):
     silk.append((36.6 * math.cos(rad(108)), 36.6 * math.sin(rad(108)), 1.15, "TOP"))
     for x, y in ((0.0, 37.85), (-0.50, 37.50), (0.50, 37.50), (0.0, 37.15)):
         silk.append((x, y, 0.12, "arrow"))
-    for pad in model["header_pads"]:
-        silk.append((pad["label_x"], pad["label_y"], 0.55, pad["label"]))
-    for _a, _b, gap, ref in PAIRS:
-        silk.append((19.7 * math.cos(rad(gap)), 19.7 * math.sin(rad(gap)), 0.7, ref))
+    for group in _socket_groups(model["header_pads"]):
+        silk.append((*_title_point(group), 0.55, group["title"]))
     for x, y, r, what in silk:
         p = Point(x, y)
         if not poly.contains(p) or poly.boundary.distance(p) < r:
@@ -2725,6 +2903,7 @@ def main():
     sym_uuids.update({f"C{n}": _uid() for n, _ in BUTTONS})
     for _a, _b, _g, ref in PAIRS:
         sym_uuids[ref] = _uid()
+    sym_uuids["J6"] = _uid()
     sym_uuids["FLG"] = _uid()
     sch = ROOT / "dial-board.kicad_sch"
     write_schematic(sch, sym_uuids)
@@ -2734,6 +2913,7 @@ def main():
     write_fp_table()
     write_tables(ROOT / "wiring.csv")
     write_bom(ROOT / "fab" / "dial-board-bom.csv")
+    write_parts(ROOT / "fab" / "dial-board-parts.csv")
     export_stl(model, routed, ROOT / "fit-test" / "dial-board-fit-test.stl")
     export_plots(pcb_path)
     export_fab(pcb_path)

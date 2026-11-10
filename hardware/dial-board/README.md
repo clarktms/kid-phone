@@ -82,9 +82,15 @@ A straight 1×5 fits the same holes if you would rather plug in from behind. Tha
 
 ## Switch pinout
 
-Metered on the SZBUHNA part. Each leg is always shorted to the leg directly across the body (the 12.5 mm pair). The contact closes between the 5 mm neighbours only while the button is pressed. Both legs of each 12.5 mm pair share a pad number, so turning the switch 180° still works: one pair is the button net, the other pair is GND.
+Metered on the SZBUHNA part, and confirmed from the underside. Each leg is always shorted to the leg straight across the body (the 12.5 mm pair). Pressing connects that pair to the other 12.5 mm pair, which is 5 mm away. Both legs of a 12.5 mm pair share a pad number, so turning the switch 180° still works: one pair is the button net, the other pair is GND.
 
-The LED is the exception. The body is symmetric, so the LED can end up either way round. The hole toward the resistor is marked `+` on **both** sides of the board. Before soldering, test each LED with a meter on the diode setting and drop the positive leg into the `+` hole.
+![Underside of the switch. The red line joins one always-connected pair, the blue line the other.](docs/switch-pin-pairs.png)
+
+In that photo the red line joins the upper-left leg to the upper-right leg, and the blue line joins the lower-left leg to the lower-right leg. Those are the two always-connected pairs. Pressing connects red to blue. The two black nubs, and the LED legs with the white plastic standoffs, sit on the axis at right angles to those pairs.
+
+On the board, with button 1 at 12 o'clock viewed from the front: the button pair is the lower horizontal pair, and the ground pair is the upper horizontal pair. A press joins each button leg to the ground leg 5 mm above it, on the same side. The LED `+` hole is the top one, toward the rim. The LED `−` hole is the bottom one, toward the centre.
+
+The body is symmetric, so the LED can end up either way round. The outer hole is marked `+` on **both** sides of the board. Before soldering, test each LED with a meter on the diode setting and drop the positive leg into the `+` hole.
 
 ## One button, up close
 
@@ -108,7 +114,19 @@ The printed part does not have screw posts in the DXF. The switches retain the b
 
 ## Pegs
 
-The two holes in each pocket are the switch's plastic alignment pegs. The real pegs are about 1.5 mm across. The DXF draws them at 2.0 mm because the print swells. The PCB and the STL keep the holes at **exactly 2.0 mm** so a swollen peg still fits. Every other drill in the STL is 0.2 mm larger than the board, for a paper or filament check.
+The two holes in each pocket are the switch's plastic alignment pegs. They are on the LED axis, the same line as the two LED holes, 2.15 mm inboard of each LED leg and 8.2 mm apart. That matches the DXF: the two R1 holes at radii 24.9 mm and 33.1 mm sit on the radial centreline of the pocket. The photo above shows the same thing, nubs beside the white-standoff LED legs.
+
+The real pegs are about 1.5 mm across. The DXF draws the holes at 2.0 mm because the print swells. The PCB and the STL keep the holes at **exactly 2.0 mm** so a swollen peg still fits. Every other drill in the STL is 0.2 mm larger than the board, for a paper or filament check.
+
+| Hole | Pad copper | Drill |
+|---|---|---|
+| Switch leg (four) | 1.90 mm | 1.10 mm |
+| LED leg (two) | 1.80 mm | 1.10 mm |
+| Alignment peg (two) | none | 2.00 mm |
+| Header pin | 1.70 mm | 1.00 mm |
+| Mounting hole | none | 2.70 mm |
+
+The LED pad is 1.80 mm rather than 1.90 mm so the copper stays 0.25 mm clear of the peg hole. The annular ring is still 0.35 mm.
 
 ## GPIO check
 

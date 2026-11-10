@@ -271,17 +271,17 @@ def draw_annotated(data, path: Path):
     import textwrap
 
     rows = [
-        (BACK, "1", "BTN1 legs, the right-hand pair. Shorted together inside the switch, and tied by the blue trace. A press joins them to GND, so GPIO4 reads LOW."),
+        (BACK, "1", "BTN1 legs, the lower pair. Shorted together inside the switch, and tied by the blue trace. A press joins them to the upper pair, so GPIO4 reads LOW."),
         (BACK, "2", "Blue trace on the back, from those legs to J1 pin 1 (silk B1). Jumper pin 1 to ESP32 GPIO4."),
-        (GND, "3", "GND legs, the left-hand pair. Shorted inside the switch. Both drop straight into the ground pour. No ground trace."),
+        (GND, "3", "GND legs, the upper pair. Shorted inside the switch. Both drop straight into the ground pour. No ground trace."),
         (FRONT, "4", "R1 is 100 ohm. The left pad comes from GPIO10. The right pad, nearer the switch, goes to the LED + hole."),
-        (FRONT, "5", "LED + is the left hole, marked + on both sides of the board. Meter the LED and fit that leg here."),
+        (FRONT, "5", "LED + is the top hole, toward the rim, marked + on both sides. Meter the LED and fit that leg here."),
         (FRONT, "6", "Red trace is LED1 on the front. From J1 pin 2 (silk L1, GPIO10), around the outside of the switch, into R1."),
-        (GND, "7", "LED − is the right hole. The cathode drops into the same ground pour as the switch GND legs."),
+        (GND, "7", "LED − is the bottom hole, toward the centre. The cathode drops into the same ground pour as the switch GND legs."),
         (GND, "8", "Rings are vias. Green ones stitch the front pour to the back pour. The blue one joins C1 to the button trace."),
-        (INK, "9", "Peg holes, on the centre line, drilled 2.0 mm. The plastic pegs are about 1.5 mm."),
+        (INK, "9", "Peg holes, on the LED centre line, drilled 2.0 mm. The plastic pegs are about 1.5 mm and sit just inboard of the LED legs."),
         (INK, "10", "MH1, the nearest mounting hole, 2.7 mm, for an M2.5 screw. The dashed circle keeps copper out."),
-        ("#78716c", "11", "C1 is the empty part beside the inner BTN leg. Do not solder it. The pull-up is already inside the ESP32."),
+        ("#78716c", "11", "C1 is the empty part beside the lower BTN leg. Do not solder it. The pull-up is already inside the ESP32."),
         (GND, "12", "J1 pin 3 is ground for this pair. The grey pins, 4 and 5, are button 2 (L2 and B2)."),
     ]
     wrapped = []
@@ -374,30 +374,34 @@ def draw_annotated(data, path: Path):
     )
     ax.plot([-0.5, 0, 0.5], [37.50, 37.85, 37.50], color=INK, lw=1.0, zorder=9)
 
-    # Plus on the anode hole. The real board prints this on both sides.
-    ax.text(-6.25, 30.7, "+", ha="center", va="bottom", fontsize=18, color=FRONT,
-            fontweight="bold", zorder=10, fontfamily="DejaVu Sans")
+    # Plus beside the outer LED hole. The silk on the board is on the trace
+    # side of that hole; this copy sits clear of the trace so it stays readable.
+    ax.add_patch(Circle((1.85, 34.55), 0.72, facecolor="white", edgecolor="none", zorder=10))
+    ax.text(1.85, 34.55, "+", ha="center", va="center", fontsize=18, color=FRONT,
+            fontweight="bold", zorder=11, fontfamily="DejaVu Sans")
 
     # Numbered arrows. The words are in the key, at phone size.
+    # Button 1, front view, 12 o'clock up: LED + is the top hole, LED − the
+    # bottom hole, pegs on that vertical line, GND the upper pair, BTN the lower.
     marks = [
-        (1, BACK, (11.6, 24.6), (2.50, 35.25)),
+        (1, BACK, (14.2, 23.6), (6.25, 26.50)),
         (2, BACK, (-12.2, 13.4), (0.42, 17.74)),
-        (3, GND, (-13.0, 39.4), (-2.50, 35.25)),
-        (4, FRONT, (-14.8, 29.6), (-9.91, 28.20)),
-        (5, FRONT, (-14.6, 34.6), (-6.25, 29.00)),
-        (6, FRONT, (5.6, 40.9), (0.60, 36.70)),
-        (7, GND, (15.2, 26.6), (6.25, 29.00)),
-        (8, GND, (-14.8, 16.6), (-8.22, 25.30)),
-        (9, INK, (-4.6, 40.6), (0.00, 33.10)),
-        (10, INK, (16.4, 37.8), (11.00, 33.86)),
-        (11, "#78716c", (14.4, 17.4), (7.60, 22.20)),
-        (12, GND, (16.0, 12.8), (5.25, 16.17)),
+        (3, GND, (15.0, 30.2), (6.25, 31.50)),
+        (4, FRONT, (-15.2, 26.4), (-9.91, 28.20)),
+        (5, FRONT, (-13.6, 41.4), (0.00, 35.25)),
+        (6, FRONT, (14.4, 40.6), (3.60, 36.70)),
+        (7, GND, (-14.6, 20.6), (0.00, 22.75)),
+        (8, GND, (-15.4, 16.2), (-8.22, 25.30)),
+        (9, INK, (-5.8, 41.2), (0.00, 33.10)),
+        (10, INK, (16.6, 36.2), (11.00, 33.86)),
+        (11, "#78716c", (15.2, 19.6), (7.60, 22.20)),
+        (12, GND, (16.2, 13.2), (5.25, 16.17)),
     ]
     for num, color, start, end in marks:
         badge(ax, *start, num, color)
         arrow(ax, start, end, color)
     # Second peg, same callout.
-    arrow(ax, (-4.6, 40.6), (0.00, 24.90), INK)
+    arrow(ax, (-5.8, 41.2), (0.00, 24.90), INK)
 
     # Empty C1, so the arrow has a part to land on.
     ax.add_patch(Rectangle((5.85, 21.15), 3.5, 2.1, fill=False, ec="#78716c",

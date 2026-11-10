@@ -39,8 +39,8 @@ ART = Path("/opt/cursor/artifacts")
 R_OUT = 38.2          # 0.3 mm inside the DXF R38.5 wall
 R_IN = 20.3           # 0.3 mm outside the DXF R20 hole
 BTN_R = 29.0
-PEG_OUT = 4.1         # local +X, lands on r = 33.1
-PEG_IN = -4.1         # local -X, lands on r = 24.9
+PEG_OUT = 4.1         # local +X, on the LED axis, lands on r = 33.1
+PEG_IN = -4.1         # local -X, on the LED axis, lands on r = 24.9
 # Dial sketch origin. Board (0, 0) is DXF (DXF_OX, DXF_OY).
 DXF_OX, DXF_OY = 7.5, 20.0
 
@@ -90,8 +90,12 @@ RES_OHM = 100
 VIA_D = 0.60
 VIA_DRILL = 0.30
 VIA_R = VIA_D / 2
-SW_PAD_D = 1.90
+SW_PAD_D = 1.90       # four switch legs
 SW_DRILL = 1.10
+# LED legs share the peg axis. Centre distance to the 2.0 mm peg is 2.15 mm,
+# so a 1.90 mm pad would clear the hole by only 0.20 mm. 1.80 mm leaves the
+# 0.25 mm copper-to-hole floor. Drill stays 1.10 mm (0.35 mm annular ring).
+LED_PAD_D = 1.80
 HDR_PAD_D = 1.70
 HDR_DRILL = 1.00
 PEG_D = 2.00          # real peg is ~1.5 mm; hole stays 2.0 so it cannot swell shut
@@ -221,26 +225,30 @@ def ring_pts(ring) -> list[tuple[float, float]]:
 def switch_pads(angle: float) -> dict:
     """Local pad centres, matching Clark's meter of the SZBUHNA 12x12.
 
-    Each leg is always shorted to the leg directly across the body (the
-    12.5 mm pair). The contact closes between the 5 mm neighbours only
-    when the button is pressed. Both legs of a 12.5 mm pair share a pad
-    number and a net, and the router ties them, so the switch works in
-    either orientation. The body is symmetric: turn it 180 degrees so the
-    metered LED + leg drops into the silk + hole (the resistor side).
+    Local +X is radially outward. The photo and the DXF agree that the two
+    alignment nubs are on the LED axis, so the LED pins sit on local X and
+    the nubs (DXF radii 24.9 and 33.1, 8.2 mm apart) sit 2.15 mm inboard of
+    them. The four switch legs are on local Y. Each leg is always shorted
+    to the leg 12.5 mm straight across (same lx). The contact closes
+    between the 5 mm neighbours (same ly) only when the button is pressed.
+    Both legs of a 12.5 mm pair share a pad number and a net, and the
+    router ties them, so the switch works turned 180 degrees. The body is
+    symmetric: turn it 180 degrees so the metered LED + leg drops into the
+    silk + hole (the outer hole, toward the rim).
     """
     spec = [
-        ("1", "BTN", -6.25, -2.5, SW_PAD_D / 2, SW_DRILL),  # 12.5 mm pair
-        ("1", "BTN", 6.25, -2.5, SW_PAD_D / 2, SW_DRILL),
-        ("2", "GND", -6.25, 2.5, SW_PAD_D / 2, SW_DRILL),  # the other 12.5 mm pair
-        ("2", "GND", 6.25, 2.5, SW_PAD_D / 2, SW_DRILL),
-        ("3", "A", 0.0, 6.25, SW_PAD_D / 2, SW_DRILL),  # anode hole, silk +
-        ("4", "K", 0.0, -6.25, SW_PAD_D / 2, SW_DRILL),
+        ("1", "BTN", -2.5, 6.25, SW_PAD_D / 2, SW_DRILL),   # 12.5 mm pair, across the body
+        ("1", "BTN", -2.5, -6.25, SW_PAD_D / 2, SW_DRILL),
+        ("2", "GND", 2.5, 6.25, SW_PAD_D / 2, SW_DRILL),    # the other 12.5 mm pair
+        ("2", "GND", 2.5, -6.25, SW_PAD_D / 2, SW_DRILL),
+        ("3", "A", 6.25, 0.0, LED_PAD_D / 2, SW_DRILL),     # anode, outer, silk +
+        ("4", "K", -6.25, 0.0, LED_PAD_D / 2, SW_DRILL),    # cathode, inner, into the pour
     ]
     out = []
     for num, role, lx, ly, pr, drill in spec:
         x, y = world(angle, lx, ly)
         out.append({"num": num, "role": role, "lx": lx, "ly": ly,
-                    "x": x, "y": y, "r": pr, "drill": drill})
+                    "x": x, "y": y, "r": pr, "drill": drill, "dia": pr * 2})
     pegs = []
     for lx in (PEG_OUT, PEG_IN):
         x, y = world(angle, lx, 0.0)
@@ -983,15 +991,13 @@ def route(model) -> dict:
     for part in model["parts"]:
         n = part["n"]
         btn = [p for p in part["pads"] if p["role"] == "BTN"]
-        inner = min(btn, key=lambda p: p["lx"])
-        outer = max(btn, key=lambda p: p["lx"])
         anode = next(p for p in part["pads"] if p["role"] == "A")
         ri, ro = part["r_pads"]
         led_pin = headers["LED%d" % n]
         btn_pin = headers["BTN%d" % n]
         # The resistor sits on the CCW side of the switch and the header pin
-        # sits on the CW side. Walk around the body on the outside, then in
-        # along local Y = -4.6 (clear of the BTN pads and the cathode).
+        # sits on the CW side. Walk around the body on the outside, clear of
+        # the outer LED pad (local +X) and the switch legs.
         ang = part["angle"]
         around = [
             (ro["x"], ro["y"]),
@@ -1006,20 +1012,33 @@ def route(model) -> dict:
             (led_pin["x"], led_pin["y"]),
         ])
         add(fcu, "A%d" % n, [(anode["x"], anode["y"]), (ri["x"], ri["y"])])
-        pa = _ang(inner["x"], inner["y"])
+        # The two BTN legs share an lx, 6.25 mm off the LED axis. A
+        # straight inward drop at that offset runs through the neighbour's
+        # debounce cap, so step toward the LED axis first (still clear of
+        # the pegs on local Y = 0), then drop parallel to the axis.
+        def _adist(pad, pin):
+            d = (_ang(pad["x"], pad["y"]) - _ang(pin["x"], pin["y"]) + 180.0) % 360.0 - 180.0
+            return abs(d)
+        near = min(btn, key=lambda p: _adist(p, btn_pin))
+        far = max(btn, key=lambda p: _adist(p, btn_pin))
+        sign = 1.0 if near["ly"] > 0 else -1.0
+        ly = sign * 4.2
+        gate_lx = math.sqrt(LANE_R ** 2 - ly * ly) - BTN_R
+        jog = world(ang, near["lx"], ly)
+        gate = world(ang, gate_lx, ly)
         ba = _ang(btn_pin["x"], btn_pin["y"])
         add(bcu, "BTN%d" % n, [
-            (inner["x"], inner["y"]), _rpt(pa, LANE_R),
-            *_arc(LANE_R, pa, ba)[1:],
+            (near["x"], near["y"]), jog, gate,
+            *_arc(LANE_R, _ang(*gate), ba)[1:],
             (btn_pin["x"], btn_pin["y"]),
         ])
         # Both legs of the 12.5 mm pair, so the switch works rotated 180.
-        add(bcu, "BTN%d" % n, [(inner["x"], inner["y"]), (outer["x"], outer["y"])])
-        # Debounce cap is SMD on the front. A via at its BTN pad joins the
-        # back-copper run to the switch, clear of the front LED trace.
+        add(bcu, "BTN%d" % n, [(near["x"], near["y"]), (far["x"], far["y"])])
+        # Debounce cap is on the CW side. Tie it to that BTN leg.
+        cw = min(btn, key=lambda p: p["ly"])
         cbtn = part["c_pads"][0]
         vias.append({"net": "BTN%d" % n, "x": cbtn["x"], "y": cbtn["y"]})
-        add(bcu, "BTN%d" % n, [(cbtn["x"], cbtn["y"]), (inner["x"], inner["y"])])
+        add(bcu, "BTN%d" % n, [(cbtn["x"], cbtn["y"]), (cw["x"], cw["y"])])
 
     stitches = _stitch_vias(model, fcu, bcu)
     routed = {"fcu": fcu, "bcu": bcu, "vias": vias, "stitches": stitches}
@@ -1377,13 +1396,19 @@ def write_pcb(model, routed, path: Path):
             p.SetNumber(pad["num"])
             p.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
             p.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-            p.SetSize(pcbnew.VECTOR2I(iu(SW_PAD_D), iu(SW_PAD_D)))
+            dia = pad["dia"]
+            p.SetSize(pcbnew.VECTOR2I(iu(dia), iu(dia)))
             p.SetDrillSize(pcbnew.VECTOR2I(iu(SW_DRILL), iu(SW_DRILL)))
             p.SetLayerSet(p.PTHMask())
             # Math local -> footprint local (negate Y).
             p.SetFPRelativePosition(v2(pad["lx"], -pad["ly"]))
             fp.Add(p)
             p.SetNet(net(pad["net"]))
+            # The inner LED pad sits in a pocket between the peg and the
+            # button trace. A thermal spoke there lands on a scrap of pour.
+            # Solid copper joins that pad to the ground zone on both layers.
+            if pad["role"] == "K":
+                p.SetZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
             got = p.GetPosition()
             exp = to_k(pad["x"], pad["y"])
             if abs(pcbnew.ToMM(got.x) - exp[0]) > 0.02 or abs(pcbnew.ToMM(got.y) - exp[1]) > 0.02:
@@ -1444,11 +1469,11 @@ def write_pcb(model, routed, path: Path):
         if n == 10:
             zx, zy = world(ang, 6.8, 9.2)
             _add_text(board, pcbnew.F_SilkS, "0", zx, zy, ang - 90, 0.9, 0.12)
-        # Clear '+' on the anode hole (the one toward the resistor), both sides.
+        # '+' beside the outer LED hole (local +X), clear of the pad and the peg.
         # The body is symmetric; Clark meters the LED and drops the + leg here.
         for layer in (pcbnew.F_SilkS, pcbnew.B_SilkS):
-            _add_line(board, layer, world(ang, 1.75, 6.50), world(ang, 3.35, 6.50), 0.18)
-            _add_line(board, layer, world(ang, 2.55, 5.70), world(ang, 2.55, 7.30), 0.18)
+            for a, b in _plus_arms():
+                _add_line(board, layer, world(ang, *a), world(ang, *b), 0.18)
 
     # Five 1x5 headers. Pin 1 is the CCW end. Orientation = gap angle, so
     # footprint +Y (after the math-Y flip) runs CW along the pin row.
@@ -2344,8 +2369,19 @@ def write_fp_table():
     )
 
 
+def _plus_arms():
+    """Silk '+' beside the outer LED hole. Local millimetres."""
+    cx, cy, h = 7.55, 1.55, 0.80
+    return [((cx - h, cy), (cx + h, cy)), ((cx, cy - h), (cx, cy + h))]
+
+
 def _assert_metered_switch():
-    """Clark's meter: 12.5 mm pairs are the internal shorts; 5 mm pairs are the contact."""
+    """12.5 mm pairs are the internal shorts; 5 mm pairs are the contact.
+
+    Net assignment is unchanged: the always-joined legs are the 12.5 mm
+    pair. The footprint is rotated so those pairs lie perpendicular to the
+    LED pins, and the LED pins share the peg axis.
+    """
     pads = switch_pads(0.0)["pads"]
     by_num = {}
     for pad in pads:
@@ -2355,11 +2391,23 @@ def _assert_metered_switch():
         dist = math.hypot(a["lx"] - b["lx"], a["ly"] - b["ly"])
         if abs(dist - 12.5) > 0.05 or a["role"] != role or b["role"] != role:
             raise SystemExit(f"pad {num} is not a 12.5 mm {role} pair ({dist:.2f} mm)")
-    for lx in (-6.25, 6.25):
-        pair = [p for p in pads if abs(p["lx"] - lx) < 0.01 and p["num"] in ("1", "2")]
-        dist = abs(pair[0]["ly"] - pair[1]["ly"])
+        if abs(a["lx"] - b["lx"]) > 0.05:
+            raise SystemExit(f"pad {num} joined pair is not perpendicular to the LED axis")
+    for ly in (-6.25, 6.25):
+        pair = [p for p in pads if abs(p["ly"] - ly) < 0.01 and p["num"] in ("1", "2")]
+        if len(pair) != 2:
+            raise SystemExit(f"expected two switch legs at ly={ly}")
+        dist = abs(pair[0]["lx"] - pair[1]["lx"])
         if abs(dist - 5.0) > 0.05 or pair[0]["role"] == pair[1]["role"]:
-            raise SystemExit(f"5 mm neighbours at x={lx} are not the switch contact")
+            raise SystemExit(f"5 mm neighbours at y={ly} are not the switch contact")
+    for role, lx in (("A", 6.25), ("K", -6.25)):
+        led = next(p for p in pads if p["role"] == role)
+        if abs(led["ly"]) > 0.01 or abs(led["lx"] - lx) > 0.01:
+            raise SystemExit(f"LED {role} is not on the peg axis")
+        peg_lx = PEG_OUT if lx > 0 else PEG_IN
+        gap = abs(lx - peg_lx)
+        if abs(gap - 2.15) > 0.02:
+            raise SystemExit(f"LED {role} is {gap:.2f} mm from its peg, want 2.15")
 
 
 def _samples(a, b, step=0.12):
@@ -2427,8 +2475,9 @@ def audit_geometry(model, routed):
     for part in model["parts"]:
         ang = part["angle"]
         silk.append((*world(ang, 5.4, 7.9), 0.6, "num"))
-        for lx, ly in ((1.75, 6.50), (3.35, 6.50), (2.55, 5.70), (2.55, 7.30)):
-            silk.append((*world(ang, lx, ly), 0.12, "+"))
+        for arm in _plus_arms():
+            for lx, ly in arm:
+                silk.append((*world(ang, lx, ly), 0.12, "+"))
         if part["n"] == 10:
             silk.append((*world(ang, 6.8, 9.2), 0.5, "0"))
     silk.append((36.6 * math.cos(rad(108)), 36.6 * math.sin(rad(108)), 1.15, "TOP"))

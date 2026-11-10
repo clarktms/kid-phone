@@ -126,14 +126,18 @@ DIRECT_CCW = {3}
 DIRECT_CW = {4}
 
 # M2.5 clearance (M2 still passes). 5 mm keepout is the screw-head area.
-# Exact 90° and exact 120° spacing both land on a button axis because the
-# buttons are every 36°. These four sit in real gaps, 72° apart, and leave
-# the wider sector across the header (the +X / 3-o'clock side).
+# Buttons are every 36°, so a hole in every gap would be 36° apart and the
+# screw head would land on a switch. Every other gap is 72° and misses the
+# buttons. Five of those, including math 0° (3 o'clock, between buttons 3
+# and 4), go all the way around. The sockets sit on the inner tabs, not
+# out here.
 MOUNT_R = 35.60
 MOUNT_D = 2.70
 MOUNT_KEEP = 2.50
 MOUNT_SILK_R = 2.05
-MOUNT_ANGLES = (72.0, 144.0, 216.0, 288.0)
+# Math degrees, 0 at 3 o'clock, counter-clockwise. MH1–MH4 are the original
+# four; MH5 is the 3 o'clock hole.
+MOUNT_ANGLES = (72.0, 144.0, 216.0, 288.0, 0.0)
 
 # ESP32-S3 pins that must not be in the wiring table.
 GPIO_STRAPPING = {0, 3, 45, 46}
@@ -673,7 +677,7 @@ def _switch_body(angle: float) -> Polygon:
 
 
 def make_mounts(poly: Polygon, flat_pads: list) -> list:
-    """Four M2.5 holes in the gaps. Raises if the 5 mm keepout does not fit."""
+    """Five M2.5 holes, one in every other button gap. Raises if a keepout hits."""
     mounts = []
     for i, ang in enumerate(MOUNT_ANGLES, start=1):
         x = MOUNT_R * math.cos(rad(ang))
@@ -2317,7 +2321,7 @@ def write_parts(path: Path):
         ["contacts", "22", "JST SXH-001T-P0.6", "crimp", "",
          "20 for the five 4-pin plugs plus 2 for the ground plug. "
          "The other end of each wire is a Dupont female for the ESP32."],
-        ["MH1-MH4", "4", "M2.5 screw, 2.7 mm clearance hole (M2 also fits)", "case hardware", "",
+        ["MH1-MH5", "5", "M2.5 screw, 2.7 mm clearance hole (M2 also fits)", "case hardware", "",
          "NPTH. 5 mm diameter keepout. Screw length depends on the printed posts."],
     ]
     with path.open("w", newline="") as f:

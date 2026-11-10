@@ -7,4 +7,4 @@ J1-J5,5,"JST XH B4B-XH-A vertical 4-pin socket, 2.50 mm, through-hole","hand sol
 J6,1,"JST XH B2B-XH-A vertical 2-pin socket, 2.50 mm, through-hole","hand solder, bottom",,"Shared ground, on the back. Both pins are GND. Sits on the J2 tab, clockwise of J2 when you look at the face. The ground pour joins every switch and LED cathode to these two pins."
 housings,5 + 1,JST XHP-4 (qty 5) and XHP-2 (qty 1),"crimp, not soldered to the board",,"Clark crimps these. One XHP-4 per button pair, one XHP-2 for ground."
 contacts,22,JST SXH-001T-P0.6,crimp,,20 for the five 4-pin plugs plus 2 for the ground plug. The other end of each wire is a Dupont female for the ESP32.
-MH1-MH4,4,"M2.5 screw, 2.7 mm clearance hole (M2 also fits)",case hardware,,NPTH. 5 mm diameter keepout. Screw length depends on the printed posts.
+MH1-MH5,5,"M2.5 screw, 2.7 mm clearance hole (M2 also fits)",case hardware,,NPTH. 5 mm diameter keepout. Screw length depends on the printed posts.

@@ -98,14 +98,15 @@ Button 1, at 12 o'clock, is the example. The other nine are the same circuit, wi
 
 ## Mounting holes
 
-Four unplated 2.7 mm holes for M2.5 (M2 also fits). Each has a 5 mm diameter keepout and a silk ring. Exact 90° and exact 120° spacing both land on a button, because the buttons are every 36°. These four sit in the gaps, 72° apart, and leave the wider gap at 3 o'clock empty. Coordinates are millimetres. Board origin is the dial centre. DXF origin is the sketch origin, which is board (0, 0) plus (7.5, 20).
+Five unplated 2.7 mm holes for M2.5 (M2 also fits). Each has a 5 mm diameter keepout and a silk ring. The buttons are every 36°, so a hole in every gap would sit on a switch. These five take every other gap, 72° apart, including the 3 o'clock gap between buttons 3 and 4. The JST sockets are on the inner tabs and do not reach these holes. Angles below are from 12 o'clock, clockwise, looking at the face. Coordinates are millimetres. Board origin is the dial centre. DXF origin is the sketch origin, which is board (0, 0) plus (7.5, 20). All five are at radius 35.60 mm.
 
-| Hole | Board x, y | DXF x, y |
-|---|---|---|
-| MH1 (72°) | 11.00, 33.86 | 18.50, 53.86 |
-| MH2 (144°) | −28.80, 20.93 | −21.30, 40.93 |
-| MH3 (216°) | −28.80, −20.93 | −21.30, −0.93 |
-| MH4 (288°) | 11.00, −33.86 | 18.50, −13.86 |
+| Hole | Face angle | Board x, y | DXF x, y |
+|---|---|---|---|
+| MH1 | 18° | 11.00, 33.86 | 18.50, 53.86 |
+| MH5 | 90° | 35.60, 0.00 | 43.10, 20.00 |
+| MH4 | 162° | 11.00, −33.86 | 18.50, −13.86 |
+| MH3 | 234° | −28.80, −20.93 | −21.30, −0.93 |
+| MH2 | 306° | −28.80, 20.93 | −21.30, 40.93 |
 
 The printed part does not have screw posts in the DXF. The switches retain the board; these holes are there if the case grows posts. They are in the fit-test STL.
 

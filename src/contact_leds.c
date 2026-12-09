@@ -8,7 +8,6 @@
 
 #include "app_config.h"
 #include "config_store.h"
-#include "hook.h"
 #include "hwtest.h"
 #include "pins.h"
 #include "schedule.h"
@@ -42,13 +41,13 @@ static void leds_task(void *arg)
         const int recording = secret_slot();
         /* No call and no recording: show the connection. No Wi-Fi is a
          * quick blink of every light. Wi-Fi without a Twilio sign-in is a
-         * slow blink. Signed in, with the handset off the hook and no call
-         * yet, every light is steady. Signed in with the handset down is
-         * the usual "who can be called" pattern, including bedtime. */
+         * slow blink. Signed in, the light for each person who can be called
+         * stays on, handset up or down. Every write goes through
+         * pins_write_lamp, so the 3.3 V dial common and the original wiring
+         * show the same pattern. */
         const bool busy = calling >= 0 || recording >= 0;
         const bool wifi_up = wifi_is_connected();
         const bool signed_in = wifi_up && config_is_provisioned() && sip_reg_state() == SIP_REG_OK;
-        const bool off_hook = hook_state() == 0;
         bool status_on = false;
         if (!busy && !signed_in) {
             const int period = wifi_up ? 1000 : 200;
@@ -63,8 +62,6 @@ static void leds_task(void *arg)
             bool on;
             if (!busy && !signed_in) {
                 on = status_on;
-            } else if (!busy && off_hook) {
-                on = true;
             } else if (i == calling || i == recording) {
                 on = blink_on;
             } else if (config_slot_secret(i, NULL, 0) == CFG_SECRET_DEDICATED) {

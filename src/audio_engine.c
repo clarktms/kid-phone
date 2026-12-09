@@ -162,7 +162,7 @@ typedef struct {
     app_mode_t last_mode;
 
     /* stats, reset every period */
-    uint32_t frames_in, frames_out, underruns, overruns, tx_fail;
+    uint32_t frames_in, frames_out, underruns, overruns, tx_fail, clips;
     int peak;
     int64_t next_stats_us;
 } engine_t;
@@ -222,9 +222,9 @@ static void reconfigure(const ua_state_t *st)
     reset_paths();
 
     if (E.have_mic || E.have_spk) {
-        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s, wideband %s",
+        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap low-pass at %.0f Hz), wideband %s",
                  E.have_mic ? "yes" : "NO", E.have_spk ? "yes" : "NO",
-                 E.tel_ok ? "ready" : "unavailable",
+                 E.tel_ok ? "ready" : "unavailable", E.tel_ok ? E.dec.taps : 0, (double)APP_TEL_CUTOFF_HZ,
                  (E.have_mic && E.have_spk && E.mic.rate == E.spk.rate) ? "direct copy"
                  : (E.tel_ok ? "rates differ, falls back to 8 kHz path" : "unavailable"));
     }
@@ -271,7 +271,16 @@ static void drain_mic(bool keep)
         }
         E.frames_in += frames;
         if (keep) {
-            size_t dropped = mic_ring_push(s_mono_in, frames, cap);
+            /* A USB dump of old samples would otherwise sit in the ring and
+             * go out late. Keep only the newest cap samples of this read. */
+            const int16_t *src = s_mono_in;
+            size_t n = frames;
+            if (n > cap) {
+                src += n - cap;
+                n = cap;
+                E.overruns++;
+            }
+            size_t dropped = mic_ring_push(src, n, cap);
             if (dropped) {
                 E.overruns++;
             }
@@ -307,10 +316,33 @@ static bool take_mic(int16_t *dst, size_t n)
     return true;
 }
 
+/* Soft knee above about -2 dBFS so a low-pass overshoot does not become a
+ * hard square clip in G.711. Gain stays 1: the USB mic volume is already set. */
+static int16_t soft_knee(int16_t s)
+{
+    int32_t x = s;
+    const int32_t knee = 26000;
+    if (x > knee) {
+        x = knee + (x - knee) / 4;
+    } else if (x < -knee) {
+        x = -knee + (x + knee) / 4;
+    }
+    if (x > 32767) {
+        x = 32767;
+    } else if (x < -32768) {
+        x = -32768;
+    }
+    return (int16_t)x;
+}
+
 /* mic block -> 8 kHz -> (optional mu-law round trip) -> spk rate. */
 static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool use_ulaw)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
+    E.clips += resampler_take_clips(&E.dec);
+    for (size_t i = 0; i < n8; i++) {
+        s_blk_tel[i] = soft_knee(s_blk_tel[i]);
+    }
     if (use_ulaw) {
         g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
         g711_ulaw_decode_buf(s_blk_ulaw, s_blk_tel, n8);
@@ -327,6 +359,10 @@ static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool 
 static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
+    E.clips += resampler_take_clips(&E.dec);
+    for (size_t i = 0; i < n8; i++) {
+        s_blk_tel[i] = soft_knee(s_blk_tel[i]);
+    }
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
     rtp_audio_tx_push(s_blk_ulaw, n8);
 
@@ -670,13 +706,13 @@ static void print_stats(app_mode_t mode, int window_ms)
      * "in 0" and the read error (timeout = the driver ring is empty). */
     ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
-             " | mic peak %d (%.1f dBFS)%s%s | jitter buf %u | internal free %u largest %u",
+             " | mic peak %d (%.1f dBFS) clips %" PRIu32 "%s%s | jitter buf %u | internal free %u largest %u",
              window_ms, app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
-             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs,
+             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, E.clips,
              E.frames_in == 0 && E.have_mic ? " read " : "",
              E.frames_in == 0 && E.have_mic ? esp_err_to_name(s_mic_read_err) : "",
              (unsigned)s_mr_count, int_free, int_largest);
-    E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = 0;
+    E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = E.clips = 0;
     E.peak = 0;
 }
 
@@ -708,6 +744,12 @@ static void audio_task(void *arg)
             if (mode != E.last_mode) {
                 ESP_LOGI(TAG, "audio mode %s -> %s", app_mode_label(E.last_mode), app_mode_label(mode));
                 reset_paths();
+                /* The USB driver may be holding audio from before the call.
+                 * Drop it so the first RTP packets are not a backlog. */
+                if (mode == MODE_CALL && E.have_mic) {
+                    drain_mic(false);
+                    ESP_LOGI(TAG, "mic ring flushed at call start");
+                }
                 E.last_mode = mode;
                 const int period = mode == MODE_CALL ? 1000 : APP_STATS_PERIOD_MS;
                 E.next_stats_us = esp_timer_get_time() + (int64_t)period * 1000;

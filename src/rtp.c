@@ -390,10 +390,36 @@ static void send_frame(const uint8_t *payload)
     pkt[10] = (s_tx_ssrc >> 8) & 0xff;
     pkt[11] = s_tx_ssrc & 0xff;
     memcpy(pkt + 12, payload, RTP_FRAME_BYTES);
-    if (sendto(s_sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&to, sizeof(to)) == (int)sizeof(pkt)) {
+    /* ENOMEM/ENOBUFS here is the Wi-Fi TX pool or a pbuf, and it comes in
+     * bursts. Retry a couple of times; log errno once when a burst starts. */
+    static uint32_t err_burst;
+    static int err_no;
+    int last_err = 0;
+    bool sent = false;
+    for (int attempt = 0; attempt < 3 && !sent; attempt++) {
+        if (sendto(s_sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&to, sizeof(to)) == (int)sizeof(pkt)) {
+            sent = true;
+            break;
+        }
+        last_err = errno;
+        if (last_err != ENOMEM && last_err != ENOBUFS && last_err != EAGAIN && last_err != EWOULDBLOCK) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    if (sent) {
         atomic_fetch_add(&s_tx_pkts, 1);
+        if (err_burst) {
+            ESP_LOGW(TAG, "RTP sendto recovered after %" PRIu32 " errors (errno %d)", err_burst, err_no);
+            err_burst = 0;
+        }
     } else {
         atomic_fetch_add(&s_tx_err, 1);
+        if (err_burst == 0) {
+            ESP_LOGW(TAG, "RTP sendto failed: errno %d", last_err);
+        }
+        err_burst++;
+        err_no = last_err;
     }
     s_tx_first = false;
     s_tx_seq++;
@@ -580,6 +606,8 @@ bool rtp_start(void)
     /* Receive timeout so the receiver can print stats with no traffic. */
     struct timeval tv = {.tv_sec = 0, .tv_usec = 100000};
     setsockopt(s_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    int snd = 8 * 1024;
+    setsockopt(s_sock, SOL_SOCKET, SO_SNDBUF, &snd, sizeof(snd));
 
     xTaskCreatePinnedToCore(tx_task, "rtp_tx", 4096, NULL, 7, NULL, 0);
     xTaskCreatePinnedToCore(rx_task, "rtp_rx", 4096, NULL, 7, NULL, 0);

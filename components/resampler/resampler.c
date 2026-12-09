@@ -37,7 +37,7 @@ static void design_lowpass(float *h, int taps, float fs, float fc, float gain)
     }
 }
 
-static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz, float gain)
+static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz, float gain, int taps)
 {
     memset(r, 0, sizeof(*r));
     if (ratio < 1 || fs_high <= 0.0f || cutoff_hz <= 0.0f || cutoff_hz >= fs_high / 2.0f) {
@@ -47,7 +47,13 @@ static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_h
     if (ratio == 1) {
         return true; /* passthrough, no buffers */
     }
-    r->taps = 32 * ratio + 1;
+    if (taps < 3) {
+        taps = 3;
+    }
+    if ((taps & 1) == 0) {
+        taps++;
+    }
+    r->taps = taps;
     r->coef = calloc(r->taps, sizeof(float));
     r->hist = calloc(2 * r->taps, sizeof(float));
     if (!r->coef || !r->hist) {
@@ -60,13 +66,32 @@ static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_h
 
 bool resampler_decim_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz)
 {
-    return common_init(r, ratio, fs_high, cutoff_hz, 1.0f);
+    /* Blackman's transition is about 5.5/N cycles. Size N so that transition
+     * ends at the output Nyquist: everything above 4 kHz (for 8 kHz out) is
+     * in the stopband and is not folded into the voice band by the keep-1-of-N. */
+    int taps = 32 * (ratio < 1 ? 1 : ratio) + 1;
+    if (ratio > 1 && fs_high > 0.0f && cutoff_hz > 0.0f) {
+        float nyq = fs_high / (float)ratio / 2.0f;
+        float trans = nyq - cutoff_hz;
+        if (trans < 300.0f) {
+            trans = 300.0f;
+        }
+        int need = (int)(5.5f * fs_high / trans + 1.0f);
+        if (need > taps) {
+            taps = need;
+        }
+        if (taps > 481) {
+            taps = 481;
+        }
+    }
+    return common_init(r, ratio, fs_high, cutoff_hz, 1.0f, taps);
 }
 
 bool resampler_interp_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz)
 {
     /* Zero-stuffing divides the signal energy by N, so the filter gains N. */
-    return common_init(r, ratio, fs_high, cutoff_hz, (float)ratio);
+    int taps = ratio <= 1 ? 1 : 32 * ratio + 1;
+    return common_init(r, ratio, fs_high, cutoff_hz, (float)ratio, taps);
 }
 
 void resampler_deinit(resampler_t *r)
@@ -84,6 +109,14 @@ void resampler_reset(resampler_t *r)
     }
     r->pos = 0;
     r->phase = 0;
+    r->clips = 0;
+}
+
+uint32_t resampler_take_clips(resampler_t *r)
+{
+    uint32_t n = r->clips;
+    r->clips = 0;
+    return n;
 }
 
 /* Push one sample into the mirrored history. */
@@ -122,7 +155,11 @@ size_t resampler_decim_process(resampler_t *r, const int16_t *in, size_t n_in, i
         push(r, (float)in[i]);
         if (++r->phase == r->ratio) {
             r->phase = 0;
-            out[n_out++] = clamp16(dot(r));
+            float y = dot(r);
+            if (y > 32767.0f || y < -32768.0f) {
+                r->clips++;
+            }
+            out[n_out++] = clamp16(y);
         }
     }
     return n_out;

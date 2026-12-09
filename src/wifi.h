@@ -30,6 +30,9 @@
 /* Init netif, event loop and WiFi, then start connecting. Non-blocking.
  * Call after config_store_init(). */
 void wifi_start(void);
+/* Modem sleep stays off (the phone is plugged in). A call asks again, in
+ * case the driver turned it back on at association. */
+void wifi_power_save_off_now(void);
 
 /* True while associated and holding an IPv4 address. */
 bool wifi_is_connected(void);

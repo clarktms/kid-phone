@@ -1012,6 +1012,11 @@ static void wifi_power_save_off(const char *why)
     }
 }
 
+void wifi_power_save_off_now(void)
+{
+    wifi_power_save_off("call");
+}
+
 /* ---------------------------------------------------------------------------
  * Driver events (event loop task): post to the manager
  * ------------------------------------------------------------------------- */

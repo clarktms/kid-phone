@@ -170,8 +170,9 @@
 #define APP_NOWIFI_ON_MS        250
 #define APP_NOWIFI_OFF_MS       2750
 
-/* Telephone band low-pass corner used by both decimator and interpolator. */
-#define APP_TEL_CUTOFF_HZ       3500.0f
+/* Telephone-band low-pass. The decimator places its stopband at the 8 kHz
+ * Nyquist (4 kHz) so energy above the voice band is not aliased in. */
+#define APP_TEL_CUTOFF_HZ       3400.0f
 /* Spoken prompts (16 kHz clips): low-pass corner of the interpolator to the
  * earpiece rate, under the clips' 8 kHz Nyquist limit. */
 #define APP_PROMPT_CUTOFF_HZ    7000.0f
@@ -216,9 +217,13 @@
 
 /* SIP over UDP. One local socket, bound to this port, used for both send
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
-#define APP_SIP_LOCAL_PORT      5060
+/* Not 5060. Many home-router SIP ALGs only rewrite UDP port 5060, and this
+ * phone's router rewrites Via received= back to the LAN address while that
+ * ALG is on. 5062 with ;rport still lets Twilio report the mapped port.
+ * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
+#define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.6"
+#define APP_VERSION             "0.9.7"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */

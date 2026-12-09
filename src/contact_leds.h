@@ -1,6 +1,6 @@
 /*
- * One LED per contact, on the pin picked on the setup page (pins.h, active
- * high; a contact may have none):
+ * One LED per contact, on the pin picked on the setup page (pins.h;
+ * pins_write_lamp picks active-high or active-low). A contact may have none:
  *   on        contact i can be called now (schedule off, inside a window, or
  *             the clock is not synced yet)
  *   off       no number in that slot, outside the contact's available hours,

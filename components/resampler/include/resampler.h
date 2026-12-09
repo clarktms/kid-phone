@@ -4,8 +4,9 @@
  * Decimator: low-pass FIR then keep every Nth sample (e.g. 48 kHz -> 8 kHz, N=6).
  * Interpolator: zero-stuff by N then the same low-pass (8 kHz -> 48 kHz).
  *
- * Windowed-sinc (Blackman) FIR designed at init, taps = 32*N + 1, so the
- * transition band is about 1.4 kHz wide regardless of N. Float math (the
+ * Windowed-sinc (Blackman) FIR designed at init. The decimator sizes the
+ * filter so the stopband starts at the output Nyquist (4 kHz when going
+ * 48 kHz to 8 kHz); the interpolator stays at 32*N+1 taps. Float math (the
  * ESP32-S3 has a single-precision FPU). Each instance keeps its own history,
  * so feed it a continuous stream in arbitrary chunk sizes.
  *
@@ -28,6 +29,7 @@ typedef struct {
     float *hist;    /* 2*taps circular history (mirrored so a window is contiguous) */
     int pos;        /* next write index into hist, 0..taps-1 */
     int phase;      /* decimator: input samples since last output */
+    uint32_t clips; /* samples the low-pass drove outside int16 */
 } resampler_t;
 
 /*
@@ -45,6 +47,9 @@ void resampler_deinit(resampler_t *r);
 
 /* Clear history (call when the stream restarts). */
 void resampler_reset(resampler_t *r);
+
+/* How many output samples have clipped since the last call, then zero. */
+uint32_t resampler_take_clips(resampler_t *r);
 
 /*
  * Decimate n_in samples. Writes up to (n_in + N - 1) / N samples to out.

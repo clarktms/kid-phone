@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.6. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.7. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.6 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.7 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.6.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.7.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.7 listens for SIP on UDP port 5062 (not 5060) so a home-router SIP ALG that only rewrites port 5060 leaves Via alone. Responses copy every Via and every Record-Route from the INVITE, and the Contact on an answer is the same address REGISTER published. Lifting the handset leaves each contact light as it was (on only when that person can be called). The mic path low-passes at 3.4 kHz before the 48 kHz to 8 kHz step, drops any mic audio queued before the call, and retries a failed RTP send. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
 0.9.6 adds one opt-in checkbox on the hook card: **Dial common wired to 3.3 V (LEDs reversed)**. It is off unless ticked, and stored on the phone (`dial_3v3` in NVS). Tick it only after the XH6 dial-common wire is moved from GND to 3.3 V because the ten LEDs were soldered backwards. Those ten lights (GPIO 10, 11, 12, 13, 14, 38, 39, 40, 41, 42) then turn on when the pin is low, including on the test page, and those ten buttons (GPIO 4, 5, 6, 7, 15, 16, 17, 18, 8, 9) use a pull-down and read pressed when the pin is high. The hook on GPIO 21 is unchanged. With the box ticked, the dial board's ground pour is live at 3.3 V and must not touch ground. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
@@ -1556,9 +1558,8 @@ is on while that person can be called, off when the slot is empty or they are
 outside their hours, and blinks while they are being called. With no call up,
 the same lights show the connection: a quick blink of every light when Wi-Fi
 is down, a slow blink when Wi-Fi is up but Twilio is not signed in, and the
-usual pattern when signed in. Off the hook, before a button is pressed, every
-light is steady on when the phone is signed in. The table is under Updating
-your phone.
+usual pattern when signed in, with the handset up or down. The table is
+under Updating your phone.
 
 What the earpiece plays:
 
@@ -1858,7 +1859,7 @@ I setup: setup page: http://kidphone.local/ (port 80)
 I wifi: scan: 9 access points, 1 of 2 saved networks in range ("Home" -48 dBm)
 I wifi: connecting to "Home" ...
 I rtp: media socket on UDP port 10000
-I sip: SIP UA ready: UDP port 5060 (account read from config at each call)
+I sip: SIP UA ready: UDP port 5062 (not 5060, so a SIP ALG on that port does not rewrite Via)
 I usb_audio: ==== EARPIECE READY ====
 I audio: engine: mic yes, earpiece yes, telephone path ready, wideband direct copy
 I wifi: WIFI UP: ip 192.168.x.y, gw 192.168.x.1
@@ -1872,11 +1873,11 @@ A call:
 ```
 I main: BUTTON 0: call Grandma
 I sip: calling ...1234 as kidphone-a1b2c3@<SIP_DOMAIN>
-I sip: SIP server <SIP_DOMAIN> -> 54.x.x.x:5060, local 192.168.x.y:5060
+I sip: SIP server <SIP_DOMAIN> -> 54.x.x.x:5060, local 192.168.x.y:5062
 I sip: CALL STATE IDLE -> CALLING (contact 0)
 I sip: SIP >> INVITE sip:+1*******1234@<SIP_DOMAIN> SIP/2.0
 I sip: SIP << SIP/2.0 407 Proxy Authentication Required
-I sip: NAT: public address 1.2.3.4, SIP port 61234 (local 192.168.x.y:5060); used in Contact and SDP c=
+I sip: NAT: public address 1.2.3.4, SIP port 61234 (local 192.168.x.y:5062); used in Contact and SDP c=
 I sip: SIP >> ACK ...
 I sip: proxy challenge: realm "sip.twilio.com", qop auth
 I sip: SIP >> INVITE ...              (Proxy-Authorization: <redacted>)
@@ -1930,7 +1931,7 @@ Failure signs:
 - `schedule: clock not synced yet`: NTP not reached; schedules are ignored
   until it is.
 - `DNS lookup of ... failed`: WiFi up but no DNS/internet.
-- `no response to INVITE (Timer B)`: nothing came back in 32 s (UDP 5060
+- `no response to INVITE (Timer B)`: nothing came back in 32 s (UDP 5062
   blocked, wrong domain).
 - `authentication failed` / `403 after digest auth`: the login was rejected
   (run setup again, which sets a fresh password), or another credential list

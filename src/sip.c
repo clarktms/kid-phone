@@ -37,6 +37,8 @@ static const char *TAG = "sip";
 #define MAX_HDRS        48
 #define MAX_ROUTES      4
 #define URI_MAX         256
+#define MAX_VIAS        6
+#define VIA_MAX         300
 #define ALLOW_METHODS   "INVITE, ACK, CANCEL, BYE, OPTIONS"
 
 /* ---------------------------------------------------------------------------
@@ -520,12 +522,12 @@ typedef struct {
     bool inbound;
     bool acked;
     struct sockaddr_in peer;  /* where this call's requests and responses go */
-    char vias[3][200];
+    char vias[MAX_VIAS][VIA_MAX];
     int nvias;
     char in_cseq[40];
-    char ring_msg[1200];
+    char ring_msg[1800];
     int ring_len;
-    char ok_msg[1600];
+    char ok_msg[2400];
     int ok_len;
     int64_t ok_next_ms;
     uint32_t ok_interval;
@@ -1039,7 +1041,7 @@ static void start_bye(void)
 static void respond(const msg_t *m, int code, const char *reason, const char *extra, const char *body,
                     const struct sockaddr_in *to)
 {
-    char out[2048];
+    char out[3072];
     sb_t s;
     sb_init(&s, out, sizeof(out));
     sb_printf(&s, "SIP/2.0 %d %s\r\n", code, reason);
@@ -1069,11 +1071,19 @@ static void respond(const msg_t *m, int code, const char *reason, const char *ex
     if (extra) {
         sb_printf(&s, "%s", extra);
     }
+    /* A response repeats every Record-Route, in the order received, so the
+     * ACK comes back through the same proxies as the INVITE. */
+    for (int i = 0; (v = hdr_get(m, "Record-Route", 0, i)) != NULL; i++) {
+        sb_printf(&s, "Record-Route: %s\r\n", v);
+    }
     sb_printf(&s, "User-Agent: " APP_SIP_USER_AGENT "\r\n");
     if (body) {
         sb_printf(&s, "Content-Type: application/sdp\r\nContent-Length: %u\r\n\r\n%s", (unsigned)strlen(body), body);
     } else {
         sb_printf(&s, "Content-Length: 0\r\n\r\n");
+    }
+    if (s.overflow) {
+        ESP_LOGE(TAG, "SIP %d response did not fit", code);
     }
     send_to(out, (int)s.len, to, true, NULL);
 }
@@ -1211,6 +1221,7 @@ static void start_call(int contact)
     C.peer = s_server;
 
     rtp_session_begin();
+    wifi_power_save_off_now();
     char why[24];
     snprintf(why, sizeof(why), "contact %d", contact);
     set_state(CALL_CALLING, why);
@@ -1617,16 +1628,23 @@ static void on_request(const msg_t *m, const struct sockaddr_in *from)
         char ip[16];
         inet_ntoa_r(from->sin_addr, ip, sizeof(ip));
         if (!(C.inbound && ours)) {
-            ESP_LOGI(TAG, "ACK from %s ignored (%s)", ip, C.inbound ? "different Call-ID" : "no inbound call");
-        } else if (!twilio_signal_from(from)) {
-            ESP_LOGW(TAG, "ACK from %s ignored (not a Twilio signaling address)", ip);
+            ESP_LOGI(TAG, "ACK from %s:%u ignored (%s)", ip, (unsigned)ntohs(from->sin_port),
+                     C.inbound ? "different Call-ID" : "no inbound call");
         } else {
+            /* The INVITE was already checked. An ACK that arrives on the
+             * registration flow is the dialog completing, even when a SIP ALG
+             * shows a source that is not in Twilio's published ranges. */
+            if (!twilio_signal_from(from)) {
+                ESP_LOGW(TAG, "ACK from %s:%u is not a known Twilio address; accepting it for this dialog", ip,
+                         (unsigned)ntohs(from->sin_port));
+            }
             C.acked = true;
             C.ok_len = 0; /* stop retransmitting the 200 */
             if (C.offer_set && C.offer_ip[0] && C.offer_port > 0 && C.offer_port < 65536) {
                 rtp_set_remote(C.offer_ip, (uint16_t)C.offer_port);
             }
-            ESP_LOGI(TAG, "ACK received from %s, media %s:%u", ip, C.offer_set ? C.offer_ip : "(none)", C.offer_port);
+            ESP_LOGI(TAG, "ACK received from %s:%u, media %s:%u", ip, (unsigned)ntohs(from->sin_port),
+                     C.offer_set ? C.offer_ip : "(none)", C.offer_port);
         }
         return;
     }
@@ -1818,6 +1836,9 @@ static void run_timers(void)
             return;
         }
         if (now >= C.ok_next_ms) {
+            char ip[16];
+            inet_ntoa_r(C.peer.sin_addr, ip, sizeof(ip));
+            ESP_LOGI(TAG, "200 retransmit to %s:%u", ip, (unsigned)ntohs(C.peer.sin_port));
             send_to(C.ok_msg, C.ok_len, &C.peer, false, " (retransmit 200)");
             C.ok_interval = C.ok_interval * 2 > APP_SIP_T2_MS ? APP_SIP_T2_MS : C.ok_interval * 2;
             C.ok_next_ms = now + C.ok_interval;
@@ -1855,6 +1876,8 @@ typedef struct {
     int fails;
     bool contact_public;
     bool nat_retried;
+    char contact_ip[16];     /* Contact host:port last sent in REGISTER */
+    uint16_t contact_port;
     uint32_t cfg_gen;
     char bound_ip[16];
     bool saw_down;
@@ -1940,6 +1963,8 @@ static void send_register(bool with_auth)
     const char *ip = pub ? s_nat_ip : s_local_ip;
     unsigned port = pub ? s_nat_port : APP_SIP_LOCAL_PORT;
     R.contact_public = pub;
+    strlcpy(R.contact_ip, ip, sizeof(R.contact_ip));
+    R.contact_port = (uint16_t)port;
     if (!with_auth) {
         char rnd[17];
         rand_hex(rnd, 8);
@@ -2257,11 +2282,12 @@ static void reg_poll(int64_t now)
  * Inbound INVITE (UAS)
  * ------------------------------------------------------------------------- */
 
-/* Response built from the INVITE we saved. From is theirs, To is ours. */
+/* Response built from the INVITE we saved. From is theirs, To is ours
+ * (with our tag). Every Via and every Record-Route is copied in order. */
 static void inbound_send(int code, const char *reason, const char *extra, const char *body, char *save, size_t save_cap,
                          int *save_len)
 {
-    char tmp[1800];
+    char tmp[2400];
     char *buf = save ? save : tmp;
     size_t cap = save ? save_cap : sizeof(tmp);
     sb_t s;
@@ -2274,6 +2300,9 @@ static void inbound_send(int code, const char *reason, const char *extra, const 
     sb_printf(&s, "To: %s\r\n", C.from_hdr);
     sb_printf(&s, "Call-ID: %s\r\n", C.call_id);
     sb_printf(&s, "CSeq: %s\r\n", C.in_cseq);
+    for (int i = 0; i < C.n_route; i++) {
+        sb_printf(&s, "Record-Route: %s\r\n", C.route[i]);
+    }
     if (extra) {
         sb_printf(&s, "%s", extra);
     }
@@ -2283,9 +2312,16 @@ static void inbound_send(int code, const char *reason, const char *extra, const 
     } else {
         sb_printf(&s, "Content-Length: 0\r\n\r\n");
     }
+    if (s.overflow) {
+        ESP_LOGE(TAG, "SIP %d did not fit in %u bytes", code, (unsigned)cap);
+    }
     if (save_len) {
         *save_len = (int)s.len;
     }
+    char ip[16];
+    inet_ntoa_r(C.peer.sin_addr, ip, sizeof(ip));
+    ESP_LOGI(TAG, "SIP %d to %s:%u (%d Via, %d Record-Route)", code, ip, (unsigned)ntohs(C.peer.sin_port), C.nvias,
+             C.n_route);
     send_to(buf, (int)s.len, &C.peer, true, NULL);
 }
 
@@ -2324,13 +2360,49 @@ static int match_inbound(const msg_t *m, char *who, size_t who_len)
 
 static void inbound_use_nat(void)
 {
-    if (s_nat_ip[0]) {
+    /* The ACK follows this Contact. It has to be the same binding REGISTER
+     * published, which is the flow Twilio already uses to deliver the INVITE. */
+    if (R.contact_ip[0] && R.contact_port) {
+        strlcpy(s_pub_ip, R.contact_ip, sizeof(s_pub_ip));
+        s_pub_port = R.contact_port;
+        ESP_LOGI(TAG, "inbound Contact is the REGISTER binding %s:%u", s_pub_ip, (unsigned)s_pub_port);
+    } else if (s_nat_ip[0]) {
         strlcpy(s_pub_ip, s_nat_ip, sizeof(s_pub_ip));
         s_pub_port = s_nat_port ? s_nat_port : (uint16_t)APP_SIP_LOCAL_PORT;
+        ESP_LOGW(TAG, "inbound Contact uses STUN %s:%u (no REGISTER binding yet)", s_pub_ip, (unsigned)s_pub_port);
     } else if (wifi_get_ip(s_local_ip, sizeof(s_local_ip))) {
         strlcpy(s_pub_ip, s_local_ip, sizeof(s_pub_ip));
         s_pub_port = APP_SIP_LOCAL_PORT;
+        ESP_LOGW(TAG, "inbound Contact is the LAN address %s:%u", s_pub_ip, (unsigned)s_pub_port);
     }
+}
+
+/* Where to send the response: the address the INVITE packet came from.
+ * That is the hop that can route it back. A SIP ALG often writes
+ * received=<our LAN address> on the top Via; sending the 200 there would
+ * address this phone. A public received= that is not the packet source is
+ * logged so the next capture shows it, and the packet source is still used. */
+static void response_dest(const msg_t *m, const struct sockaddr_in *pkt, struct sockaddr_in *out)
+{
+    *out = *pkt;
+    char pkt_ip[16];
+    inet_ntoa_r(pkt->sin_addr, pkt_ip, sizeof(pkt_ip));
+    const char *via = hdr_get(m, "Via", 'v', 0);
+    char rcv[40] = "";
+    char rport[8] = "";
+    if (via) {
+        char top[VIA_MAX];
+        first_elem(via, top, sizeof(top));
+        param_get(top, "received", rcv, sizeof(rcv));
+        param_get(top, "rport", rport, sizeof(rport));
+    }
+    int nrr = 0;
+    while (hdr_get(m, "Record-Route", 0, nrr)) {
+        nrr++;
+    }
+    ESP_LOGI(TAG, "INVITE from %s:%u, top Via received=%s rport=%s, Record-Route %d, response to %s:%u (packet source)",
+             pkt_ip, (unsigned)ntohs(pkt->sin_port), rcv[0] ? rcv : "(none)", rport[0] ? rport : "(none)", nrr, pkt_ip,
+             (unsigned)ntohs(pkt->sin_port));
 }
 
 static bool inbound_capture(const msg_t *m, const struct sockaddr_in *from)
@@ -2345,7 +2417,7 @@ static bool inbound_capture(const msg_t *m, const struct sockaddr_in *from)
     memset(&C, 0, sizeof(C));
     C.inbound = true;
     C.active = true;
-    C.peer = *from;
+    response_dest(m, from, &C.peer);
     copy_n(C.call_id, sizeof(C.call_id), cid, strlen(cid));
     copy_n(C.dlg_to_hdr, sizeof(C.dlg_to_hdr), from_h, strlen(from_h));
     copy_n(C.in_cseq, sizeof(C.in_cseq), cseq, strlen(cseq));
@@ -2359,9 +2431,15 @@ static bool inbound_capture(const msg_t *m, const struct sockaddr_in *from)
         snprintf(C.from_hdr, sizeof(C.from_hdr), "%s;tag=%s", to_h, tag);
     }
     const char *v;
-    for (int i = 0; i < 3 && (v = hdr_get(m, "Via", 'v', i)) != NULL; i++) {
+    for (int i = 0; i < MAX_VIAS && (v = hdr_get(m, "Via", 'v', i)) != NULL; i++) {
+        if (strlen(v) >= sizeof(C.vias[0])) {
+            ESP_LOGW(TAG, "Via %d is %u bytes and was truncated", i, (unsigned)strlen(v));
+        }
         copy_n(C.vias[C.nvias], sizeof(C.vias[0]), v, strlen(v));
         C.nvias++;
+    }
+    if (hdr_get(m, "Via", 'v', MAX_VIAS)) {
+        ESP_LOGW(TAG, "INVITE has more than %d Via headers; the rest were not copied", MAX_VIAS);
     }
     const char *ct = hdr_get(m, "Contact", 'm', 0);
     if (ct) {
@@ -2432,6 +2510,7 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
         return;
     }
     atomic_store(&s_contact, slot);
+    wifi_power_save_off_now();
     inbound_use_nat();
     rtp_session_begin();
     rtp_nat_probe();
@@ -2597,5 +2676,6 @@ void sip_start(void)
     if (app_task_create(sip_task, "sip", 12288, NULL, 5, NULL, 0, APP_TASK_PSRAM) != pdPASS) {
         ESP_LOGE(TAG, "SIP task failed (out of PSRAM)");
     }
-    ESP_LOGI(TAG, "SIP UA ready: UDP port %d (account read from config at each call)", APP_SIP_LOCAL_PORT);
+    ESP_LOGI(TAG, "SIP UA ready: UDP port %d (not 5060, so a SIP ALG on that port does not rewrite Via)",
+             APP_SIP_LOCAL_PORT);
 }

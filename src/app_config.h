@@ -218,7 +218,7 @@
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
 #define APP_SIP_LOCAL_PORT      5060
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.5"
+#define APP_VERSION             "0.9.6"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -356,7 +356,8 @@
  *      leg, inbound fails closed without A_<hex>, STIR/SHAKEN check
  *   6  (2026-12-09, 0.9.5): SipUsername is optional. Twilio authenticates the
  *      INVITE but does not send that parameter, so the From user
- *      (kidphone-<hex>) authorizes the call when it is absent */
+ *      (kidphone-<hex>) authorizes the call when it is absent.
+ *      0.9.6 does not change voice.js, so this stays 6. */
 #define APP_TW_PROGRAM_VERSION  6
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the

@@ -54,6 +54,8 @@
  *                              Missing or 0 = no hook switch (a phone from before 0.8.0)
  *   hook_nc                    u8, 1 = NC wiring (on-hook reads high). Missing = NO wiring
  *                              (on-hook reads low, the usual COM-to-NO-to-GND)
+ *   dial_3v3                   u8, 1 = XH6 dial common is on 3.3 V (LEDs reversed).
+ *                              Missing = common on GND (active-high LEDs, pull-up buttons)
  *   ring_bclk, ring_ws,        u8, MAX98357A I2S ringer pins. All three missing or 0 = no
  *   ring_dout                  ringer. A partial set is ignored.
  *   ring_tone                  u8, phone ringtone (ringtone.h ids). Missing = classic
@@ -201,6 +203,7 @@ typedef struct {
     uint8_t emerg_taps;    /* emergency override presses, 0 = off */
     uint8_t hook_gpio;     /* 0 = no hook switch */
     bool hook_nc;          /* NC wiring: on-hook reads high */
+    bool dial_common_3v3;  /* dial_3v3: dial common on 3.3 V. Missing = off */
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;
@@ -350,6 +353,11 @@ uint8_t config_slot_secret(int idx, char *email, size_t len);
 void config_get_hook(uint8_t *gpio, bool *nc);
 void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout);
 esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout);
+
+/* XH6 dial common moved to 3.3 V because the ten dial LEDs are soldered
+ * backwards. Off (missing) leaves the original GND common. */
+bool config_dial_common_3v3(void);
+esp_err_t config_set_dial_common_3v3(bool on);
 
 /* Phone ringtone and volume. tone is a built-in or a custom id, not FOLLOW. */
 esp_err_t config_set_ring(uint8_t tone, uint8_t volume);

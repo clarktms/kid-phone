@@ -5,6 +5,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 
+#include "pins.h"
+
 static const char *TAG = "hwtest";
 
 /* The page polls a few times a second. This is how long the test keeps
@@ -227,7 +229,7 @@ bool hwtest_drive_lamps(const cfg_pins_t *pins, int64_t ms)
         if (pins->lamp[i] < 0) {
             continue;
         }
-        gpio_set_level(pins->lamp[i], hwtest_lamp_is_on(i, pins, ms) ? 1 : 0);
+        pins_write_lamp(pins->lamp[i], hwtest_lamp_is_on(i, pins, ms));
     }
     return true;
 }

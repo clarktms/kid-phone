@@ -368,6 +368,10 @@ static void load(void)
     uint8_t hn = 0;
     nvs_get_u8(h, "hook_nc", &hn);
     s_cfg.hook_nc = s_cfg.hook_gpio && hn == 1;
+    /* Missing = dial common still on GND. */
+    uint8_t d3 = 0;
+    nvs_get_u8(h, "dial_3v3", &d3);
+    s_cfg.dial_common_3v3 = d3 == 1;
     uint8_t rb = 0, rw = 0, rd = 0;
     nvs_get_u8(h, "ring_bclk", &rb);
     nvs_get_u8(h, "ring_ws", &rw);
@@ -1332,6 +1336,45 @@ esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, 
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "saving the hook switch / ringer failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+bool config_dial_common_3v3(void)
+{
+    lock();
+    const bool on = s_cfg.dial_common_3v3;
+    unlock();
+    return on;
+}
+
+esp_err_t config_set_dial_common_3v3(bool on)
+{
+    lock();
+    const bool cur = s_cfg.dial_common_3v3;
+    unlock();
+    if (cur == on) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = on ? nvs_set_u8(h, "dial_3v3", 1) : erase_key(h, "dial_3v3");
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.dial_common_3v3 = on;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving dial common failed: %s", esp_err_to_name(err));
         return ESP_FAIL;
     }
     return ESP_OK;

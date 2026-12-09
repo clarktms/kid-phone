@@ -598,9 +598,10 @@ void app_factory_reset(const char *source)
     health_restart("factory");
 }
 
-/* Debounced active-low input, polled every APP_BUTTON_POLL_MS. Returns +1 on
- * the press edge, -1 on the release edge, 0 otherwise. The level must be
- * stable for APP_BUTTON_DEBOUNCE_MS before it counts. */
+/* Debounced input, polled every APP_BUTTON_POLL_MS. pins_button_sense()
+ * returns 0 for pressed, including a dial button with the 3.3 V common.
+ * Returns +1 on the press edge, -1 on the release edge, 0 otherwise. The
+ * level must be stable for APP_BUTTON_DEBOUNCE_MS before it counts. */
 typedef struct {
     int gpio;
     int stable;   /* debounced level, 1 = released */
@@ -611,7 +612,7 @@ typedef struct {
 
 static int button_debounce(button_t *b)
 {
-    int raw = gpio_get_level(b->gpio);
+    int raw = pins_button_sense(b->gpio);
     if (raw == b->last_raw) {
         if (b->same_ms < APP_BUTTON_DEBOUNCE_MS) {
             b->same_ms += APP_BUTTON_POLL_MS;
@@ -759,7 +760,7 @@ static void load_buttons(button_t *btn, int *count, uint32_t changed, bool live)
         if (i >= p.count) {
             btn[i] = (button_t){.gpio = -1, .stable = 1, .last_raw = 1};
         } else if ((changed >> i) & 1) {
-            const int level = live ? (gpio_get_level(p.button[i]) ? 1 : 0) : 1;
+            const int level = live ? pins_button_sense(p.button[i]) : 1;
             btn[i] = (button_t){.gpio = p.button[i], .stable = level, .last_raw = level};
         }
     }
@@ -906,6 +907,7 @@ static void button_task(void *arg)
         sec_mode[i] = config_slot_secret(i, NULL, 0);
     }
     uint32_t pins_gen = config_generation();
+    bool dial_3v3 = config_dial_common_3v3();
     int gen_poll = 0;
     button_t hook = {.gpio = -1, .stable = 1, .last_raw = 1};
     hook_configure(&hook);
@@ -934,11 +936,17 @@ static void button_task(void *arg)
                 cfg_pins_t want, live;
                 config_get_pins(&want);
                 pins_applied(&live);
+                const bool dial_now = config_dial_common_3v3();
                 /* Drop the amplifier before a pin it uses can become a button. */
                 ringer_release();
-                if (memcmp(&want, &live, sizeof(want)) != 0) {
+                if (memcmp(&want, &live, sizeof(want)) != 0 || dial_now != dial_3v3) {
                     ESP_LOGI(TAG, "pins changed on the setup page: applying");
-                    const uint32_t changed = pins_apply(&want, hardware_keep());
+                    uint32_t changed = pins_apply(&want, hardware_keep());
+                    if (dial_now != dial_3v3) {
+                        /* Pull direction changed: re-read every button. */
+                        changed = UINT32_MAX;
+                    }
+                    dial_3v3 = dial_now;
                     load_buttons(btn, &nbtn, changed, true);
                     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
                         if ((changed >> i) & 1) {

@@ -449,6 +449,7 @@ static esp_err_t h_status(httpd_req_t *req)
                           c->ring_bclk == APP_PRESET_10_I2S_BCLK && c->ring_ws == APP_PRESET_10_I2S_WS &&
                           c->ring_dout == APP_PRESET_10_I2S_DOUT;
     cJSON_AddBoolToObject(hw, "preset10", preset10);
+    cJSON_AddBoolToObject(hw, "dial_common_3v3", c->dial_common_3v3);
     secret_json(cJSON_AddObjectToObject(o, "secret"), &c->secret);
     config_wipe(c);
     free(c);
@@ -1221,6 +1222,8 @@ static esp_err_t h_hardware(httpd_req_t *req)
     config_get_hook(&hook, &nc);
     config_get_ringer(&bclk, &ws, &dout);
     bool touch = false;
+    bool dial_seen = false;
+    bool dial_3v3 = config_dial_common_3v3();
     const cJSON *h = cJSON_GetObjectItem(j, "hook");
     if (cJSON_IsObject(h)) {
         touch = true;
@@ -1255,6 +1258,12 @@ static esp_err_t h_hardware(httpd_req_t *req)
         ws = (uint8_t)w;
         dout = (uint8_t)d;
     }
+    const cJSON *d3 = cJSON_GetObjectItem(j, "dial_common_3v3");
+    if (cJSON_IsBool(d3)) {
+        touch = true;
+        dial_seen = true;
+        dial_3v3 = cJSON_IsTrue(d3);
+    }
     cJSON_Delete(j);
     if (!touch) {
         return send_msg(req, "400 Bad Request", false, "Nothing to save.");
@@ -1282,8 +1291,12 @@ static esp_err_t h_hardware(httpd_req_t *req)
     if (config_set_hook_ringer(hook, nc, bclk, ws, dout) != ESP_OK) {
         return send_msg(req, "500 Internal Server Error", false, "Could not save. Try again.");
     }
-    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u", hook, hook ? (nc ? "NC" : "NO") : "off", bclk, ws,
-             dout);
+    if (dial_seen && config_set_dial_common_3v3(dial_3v3) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false,
+                        "The hook and ringer were saved, but the dial option was not. Try again.");
+    }
+    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s", hook,
+             hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND");
     return send_msg(req, "200 OK", true, "Saved. The hook switch and ringer work on these pins now.");
 }
 
@@ -2243,7 +2256,7 @@ static cJSON *hwtest_status(void)
         cJSON_AddNumberToObject(b, "n", i + 1);
         cJSON_AddBoolToObject(b, "wired", wired);
         cJSON_AddNumberToObject(b, "count", hwtest_press_count(i));
-        cJSON_AddBoolToObject(b, "down", wired && gpio_get_level(pins.button[i]) == 0);
+        cJSON_AddBoolToObject(b, "down", wired && pins_button_sense(pins.button[i]) == 0);
         if (wired) {
             cJSON_AddNumberToObject(b, "gpio", pins.button[i]);
         } else {

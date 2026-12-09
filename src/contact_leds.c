@@ -75,7 +75,7 @@ static void leds_task(void *arg)
                 const bool has = config_get_contact(i, &c);
                 on = can_call && !asleep && has && schedule_available(i);
             }
-            gpio_set_level(pins.lamp[i], on ? 1 : 0);
+            pins_write_lamp(pins.lamp[i], on);
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }

@@ -281,6 +281,8 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label for="hw-hook">Hook switch pin</label>
     <select id="hw-hook"></select>
     <label class="toggle"><input type="checkbox" id="hw-nc"> The resting handset opens the switch (COM and NC)</label>
+    <label class="toggle"><input type="checkbox" id="hw-dial3v3"> Dial common wired to 3.3 V (LEDs reversed)</label>
+    <p class="hint">Off unless ticked, and saved on the phone. Tick this only after the XH6 dial-common wire is moved from GND to 3.3 V, because the ten LEDs were soldered backwards. Those lights then turn on when their pin is low, and those buttons read pressed when their pin is high. The hook stays on GPIO 21 to GND. The dial board's ground pour is then live at 3.3 V and must not touch ground.</p>
     <label for="hw-bclk">Ringer BCLK</label>
     <select id="hw-bclk"></select>
     <label for="hw-ws">Ringer LRC</label>
@@ -1740,17 +1742,19 @@ function renderHardware() {
   hwSelect("hw-ws", r.ws || 0, block([hook.gpio, r.bclk, r.dout]));
   hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
   $("hw-nc").checked = !!hook.nc;
+  $("hw-dial3v3").checked = !!h.dial_common_3v3;
   hwSig = sig;
 }
 
 function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
-["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc"].forEach((id) => $(id).addEventListener("change", hwTouch));
+["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3"].forEach((id) => $(id).addEventListener("change", hwTouch));
 
 $("b-hw").addEventListener("click", async () => {
   $("b-hw").disabled = true;
   const body = {
     hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
     ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
+    dial_common_3v3: $("hw-dial3v3").checked,
   };
   let r;
   try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }

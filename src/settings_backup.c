@@ -186,6 +186,7 @@ char *settings_backup_json(bool with_passwords)
     cJSON *hook = cJSON_AddObjectToObject(root, "hook");
     cJSON_AddNumberToObject(hook, "gpio", c->hook_gpio);
     cJSON_AddBoolToObject(hook, "nc", c->hook_nc);
+    cJSON_AddBoolToObject(root, "dial_common_3v3", c->dial_common_3v3);
     cJSON *rg = cJSON_AddObjectToObject(root, "ringer");
     cJSON_AddNumberToObject(rg, "bclk", c->ring_bclk);
     cJSON_AddNumberToObject(rg, "ws", c->ring_ws);
@@ -400,6 +401,7 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     const int nsaved = config_wifi_get(saved, CFG_MAX_WIFI);
     app_cfg_t *next = cur; /* overlay in place, then write the sections that arrived */
     bool do_wifi = false, do_contacts = false, do_pins = false, do_hook = false, do_ring = false;
+    bool do_dial = false;
     bool do_low = false;
     bool do_bed = false, do_secret = false, do_lang = false, do_min = false, do_em = false;
     bool do_account = false, do_key = false, do_policy = false, do_prog = false;
@@ -502,6 +504,16 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
             next->hook_gpio = (uint8_t)gpio;
             next->hook_nc = nc;
             do_hook = true;
+        }
+    }
+    if (ok && field(root, "dial_common_3v3")) {
+        bool dial = next->dial_common_3v3;
+        bool have = false;
+        if (!take_bool(root, "dial_common_3v3", &dial, &have, err, err_n, "Dial common on 3.3 V")) {
+            ok = false;
+        } else if (have) {
+            next->dial_common_3v3 = dial;
+            do_dial = true;
         }
     }
     if (ok && field(root, "ringer")) {
@@ -708,6 +720,10 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     }
     if (ok && do_hook && config_set_hook_ringer(next->hook_gpio, next->hook_nc, next->ring_bclk, next->ring_ws, next->ring_dout) != ESP_OK) {
         note(err, err_n, "The hook and ringer could not be saved. Try again.");
+        ok = false;
+    }
+    if (ok && do_dial && config_set_dial_common_3v3(next->dial_common_3v3) != ESP_OK) {
+        note(err, err_n, "The dial common option could not be saved. Try again.");
         ok = false;
     }
     if (ok && do_ring && config_set_ring(next->ring_tone, next->ring_vol) != ESP_OK) {

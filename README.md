@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.5. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.6. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.5 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.6 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.5.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.6.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.6 adds one opt-in checkbox on the hook card: **Dial common wired to 3.3 V (LEDs reversed)**. It is off unless ticked, and stored on the phone (`dial_3v3` in NVS). Tick it only after the XH6 dial-common wire is moved from GND to 3.3 V because the ten LEDs were soldered backwards. Those ten lights (GPIO 10, 11, 12, 13, 14, 38, 39, 40, 41, 42) then turn on when the pin is low, including on the test page, and those ten buttons (GPIO 4, 5, 6, 7, 15, 16, 17, 18, 8, 9) use a pull-down and read pressed when the pin is high. The hook on GPIO 21 is unchanged. With the box ticked, the dial board's ground pour is live at 3.3 V and must not touch ground. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
 0.9.5 changes the call program (`APP_TW_PROGRAM_VERSION` 6). Outgoing calls
 were refused because Twilio does not send `SipUsername`; the Function now

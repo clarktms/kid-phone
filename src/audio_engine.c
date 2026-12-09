@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -170,6 +171,7 @@ static engine_t E;
 
 static EXT_RAM_BSS_ATTR uint8_t s_raw_in[RAW_BUF_BYTES];
 static size_t s_raw_carry;                 /* bytes of a partial frame left in s_raw_in */
+static esp_err_t s_mic_read_err;           /* last uac read result, for the 1 s call log */
 static EXT_RAM_BSS_ATTR uint8_t s_raw_out[MAX_BLOCK * 2 * 4];
 static EXT_RAM_BSS_ATTR int16_t s_mono_in[RAW_BUF_BYTES / 2];
 static EXT_RAM_BSS_ATTR int16_t s_blk_mic[MAX_BLOCK];
@@ -250,8 +252,10 @@ static void drain_mic(bool keep)
         size_t want = (sizeof(s_raw_in) - s_raw_carry) / fsz * fsz;
         esp_err_t err = uac_host_device_read(E.mic.handle, s_raw_in + s_raw_carry, want, &got, 0);
         if (err != ESP_OK || got == 0) {
+            s_mic_read_err = err != ESP_OK ? err : ESP_ERR_TIMEOUT;
             return;
         }
+        s_mic_read_err = ESP_OK;
         size_t total = s_raw_carry + got;
         size_t frames = total / fsz;
         unpack_mono(s_raw_in, frames, &E.mic, s_mono_in);
@@ -649,7 +653,7 @@ static void mix_earpiece(int16_t *out, size_t n, uint32_t rate)
     }
 }
 
-static void print_stats(app_mode_t mode)
+static void print_stats(app_mode_t mode, int window_ms)
 {
     char mic[40] = "none";
     char spk[40] = "none";
@@ -662,11 +666,16 @@ static void print_stats(app_mode_t mode)
     float dbfs = E.peak > 0 ? 20.0f * log10f(E.peak / 32768.0f) : -99.0f;
     const unsigned int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     const unsigned int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(TAG, "stats 5s: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
+    /* During a call this is once a second, so a dead mic shows up as
+     * "in 0" and the read error (timeout = the driver ring is empty). */
+    ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
-             " | mic peak %d (%.1f dBFS) | jitter buf %u | internal free %u largest %u",
-             app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
-             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, (unsigned)s_mr_count, int_free, int_largest);
+             " | mic peak %d (%.1f dBFS)%s%s | jitter buf %u | internal free %u largest %u",
+             window_ms, app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
+             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs,
+             E.frames_in == 0 && E.have_mic ? " read " : "",
+             E.frames_in == 0 && E.have_mic ? esp_err_to_name(s_mic_read_err) : "",
+             (unsigned)s_mr_count, int_free, int_largest);
     E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = 0;
     E.peak = 0;
 }
@@ -700,6 +709,8 @@ static void audio_task(void *arg)
                 ESP_LOGI(TAG, "audio mode %s -> %s", app_mode_label(E.last_mode), app_mode_label(mode));
                 reset_paths();
                 E.last_mode = mode;
+                const int period = mode == MODE_CALL ? 1000 : APP_STATS_PERIOD_MS;
+                E.next_stats_us = esp_timer_get_time() + (int64_t)period * 1000;
             }
 
             if (prompt_active() && mode != MODE_PROMPT) {
@@ -742,10 +753,19 @@ static void audio_task(void *arg)
         }
 
         int64_t now = esp_timer_get_time();
+        const int stats_ms = mode == MODE_CALL ? 1000 : APP_STATS_PERIOD_MS;
         if (now >= E.next_stats_us) {
-            E.next_stats_us = now + APP_STATS_PERIOD_MS * 1000LL;
+            E.next_stats_us = now + (int64_t)stats_ms * 1000;
             if (E.have_mic || E.have_spk) {
-                print_stats(mode);
+                const uint32_t mic_frames = E.frames_in;
+                print_stats(mode, stats_ms);
+                if (mode == MODE_CALL && E.have_mic) {
+                    if (mic_frames > 0) {
+                        usb_audio_mic_heard();
+                    } else {
+                        usb_audio_mic_kick();
+                    }
+                }
             } else {
                 ESP_LOGI(TAG, "stats 5s: mode %s | no handset connected | internal free %u largest %u",
                          app_mode_label(mode), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

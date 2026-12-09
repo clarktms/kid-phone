@@ -6,6 +6,7 @@
 
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -240,23 +241,40 @@ static bool pick_format(uac_host_device_handle_t h, uint8_t n_alts, bool is_mic,
  * Open / close
  * ------------------------------------------------------------------------- */
 
-/* Some handsets declare an earpiece (isoc OUT) MPS bigger than the periodic
- * TX FIFO (e.g. 600 B), and the host refuses to claim the interface ("EP MPS
- * (600) exceeds supported limit (384)"). The real stream is far smaller
- * (48 kHz 16-bit stereo = 192 B per 1 ms packet), and an OUT endpoint
- * accepts any packet up to its MPS, so lowering the host's copy of
- * wMaxPacketSize to the FIFO limit is safe. It has to happen before
- * uac_host_device_open(), which caches the MPS, and the claim parses the
- * same heap copy. IN endpoints are never touched: the device may send up to
- * its MPS. Uses a short-lived client because the UAC driver's is private. */
+/* The UAC driver caches wMaxPacketSize and bInterval from the host's copy of
+ * the config descriptor, before the interface is claimed. Two fixes have to
+ * land in that copy first:
+ *   - wMaxPacketSize bits 11-15 are not the packet size (USB 2.0). The driver
+ *     stores the raw word and then asks the host for that many bytes per
+ *     isoc packet. On a mic that sets those bits the IN transfer never
+ *     completes, the driver does not resubmit, and the mic ring stays empty.
+ *   - Full-speed audio bInterval must be 1 (every frame). The driver tries
+ *     to patch it and gives up if it thinks the bytes are read-only.
+ * An earpiece isoc OUT whose real MPS exceeds the periodic TX FIFO is also
+ * clamped: the host refuses the interface otherwise, and an OUT endpoint
+ * accepts any packet up to its MPS. IN endpoints keep their real MPS. The
+ * device may send up to it. Uses a short-lived client because the UAC
+ * driver's client is private.
+ *
+ * ep_addr, when non-NULL, receives the isoc endpoint of iface_num in the
+ * requested direction (the streaming alt, not alt 0). */
 static void clamp_client_cb(const usb_host_client_event_msg_t *msg, void *arg)
 {
     (void)msg;
     (void)arg;
 }
 
-static void clamp_earpiece_mps(uint8_t addr)
+static uint8_t s_mic_usb_addr;
+static uint8_t s_mic_ep;
+static uint32_t s_mic_rate;
+static int s_mic_kicks;
+static bool s_mic_gave_up;
+
+static void prepare_uac_descriptors(uint8_t addr, uint8_t iface_num, bool want_in, uint8_t *ep_addr)
 {
+    if (ep_addr) {
+        *ep_addr = 0;
+    }
     const usb_host_client_config_t ccfg = {
         .is_synchronous = false,
         .max_num_event_msg = 2,
@@ -264,7 +282,7 @@ static void clamp_earpiece_mps(uint8_t addr)
     };
     usb_host_client_handle_t client = NULL;
     if (usb_host_client_register(&ccfg, &client) != ESP_OK) {
-        ESP_LOGW(TAG, "  MPS check: client register failed");
+        ESP_LOGW(TAG, "  descriptor check: client register failed");
         return;
     }
     usb_device_handle_t dev = NULL;
@@ -272,26 +290,151 @@ static void clamp_earpiece_mps(uint8_t addr)
         const usb_config_desc_t *cfg = NULL;
         if (usb_host_get_active_config_descriptor(dev, &cfg) == ESP_OK && cfg) {
             uint8_t *p = (uint8_t *)cfg; /* host's heap copy, writable */
+            uint8_t cur_iface = 0xff;
+            uint8_t cur_alt = 0;
             for (uint16_t off = 0; off + 2 <= cfg->wTotalLength && p[off] >= 2; off += p[off]) {
+                if (p[off + 1] == USB_B_DESCRIPTOR_TYPE_INTERFACE && p[off] >= 4) {
+                    cur_iface = p[off + 2];
+                    cur_alt = p[off + 3];
+                    continue;
+                }
                 if (p[off + 1] != USB_B_DESCRIPTOR_TYPE_ENDPOINT || off + sizeof(usb_ep_desc_t) > cfg->wTotalLength) {
                     continue;
                 }
                 usb_ep_desc_t *ep = (usb_ep_desc_t *)(p + off);
-                bool isoc_out = (ep->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK) == USB_BM_ATTRIBUTES_XFER_ISOC &&
-                                !(ep->bEndpointAddress & USB_B_ENDPOINT_ADDRESS_EP_DIR_MASK);
+                bool isoc = (ep->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK) == USB_BM_ATTRIBUTES_XFER_ISOC;
+                if (!isoc) {
+                    continue;
+                }
+                bool in_dir = (ep->bEndpointAddress & USB_B_ENDPOINT_ADDRESS_EP_DIR_MASK) != 0;
+                uint16_t raw = ep->wMaxPacketSize;
                 uint16_t mps = USB_EP_DESC_GET_MPS(ep);
-                if (isoc_out && mps > PERIODIC_OUT_MPS_LIMIT) {
-                    ep->wMaxPacketSize = (ep->wMaxPacketSize & ~0x7FF) | PERIODIC_OUT_MPS_LIMIT;
+                if ((raw & ~0x07ff) != 0) {
+                    ESP_LOGW(TAG, "  EP 0x%02X wMaxPacketSize 0x%04X has extra bits, using %u", ep->bEndpointAddress,
+                             raw, mps);
+                    ep->wMaxPacketSize = mps;
+                }
+                if (ep->bInterval != 1) {
+                    ESP_LOGW(TAG, "  EP 0x%02X bInterval %u, set to 1 (full-speed audio frame)", ep->bEndpointAddress,
+                             ep->bInterval);
+                    ep->bInterval = 1;
+                }
+                if (!in_dir && mps > PERIODIC_OUT_MPS_LIMIT) {
+                    ep->wMaxPacketSize = PERIODIC_OUT_MPS_LIMIT;
                     ESP_LOGW(TAG, "  earpiece EP 0x%02X declares MPS %u, clamped to %u (FIFO limit)",
                              ep->bEndpointAddress, mps, PERIODIC_OUT_MPS_LIMIT);
+                    mps = PERIODIC_OUT_MPS_LIMIT;
+                }
+                ESP_LOGI(TAG, "  isoc EP 0x%02X iface %u alt %u MPS %u interval %u %s", ep->bEndpointAddress, cur_iface,
+                         cur_alt, mps, ep->bInterval, in_dir ? "IN" : "OUT");
+                if (ep_addr && cur_iface == iface_num && in_dir == want_in && cur_alt >= 1) {
+                    *ep_addr = ep->bEndpointAddress;
                 }
             }
         }
         usb_host_device_close(client, dev);
     } else {
-        ESP_LOGW(TAG, "  MPS check: device open failed");
+        ESP_LOGW(TAG, "  descriptor check: device open failed");
     }
     usb_host_client_deregister(client);
+}
+
+/* SET_CUR sampling frequency on the streaming endpoint. The UAC driver only
+ * sends this when the class-specific endpoint descriptor sets the bit, and
+ * some handsets (this AB13X) send empty isoc IN packets until it arrives.
+ * A stall means the device really has no frequency control; EP0 is cleared
+ * so the next volume request still works. The isoc stream is left running. */
+static volatile int s_ctrl_done;
+static usb_transfer_status_t s_ctrl_status;
+static SemaphoreHandle_t s_rate_mux;
+
+static void ctrl_done_cb(usb_transfer_t *t)
+{
+    s_ctrl_status = t->status;
+    s_ctrl_done = 1;
+}
+
+static void force_sample_rate(uint8_t addr, uint8_t ep, uint32_t rate, const char *what)
+{
+    if (!ep || !rate) {
+        return;
+    }
+    if (s_rate_mux && xSemaphoreTake(s_rate_mux, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        ESP_LOGW(TAG, "  %s SET_CUR: busy", what);
+        return;
+    }
+    const usb_host_client_config_t ccfg = {
+        .is_synchronous = false,
+        .max_num_event_msg = 4,
+        .async = {.client_event_callback = clamp_client_cb, .callback_arg = NULL},
+    };
+    usb_host_client_handle_t client = NULL;
+    if (usb_host_client_register(&ccfg, &client) != ESP_OK) {
+        ESP_LOGW(TAG, "  %s SET_CUR: client register failed", what);
+        if (s_rate_mux) {
+            xSemaphoreGive(s_rate_mux);
+        }
+        return;
+    }
+    usb_device_handle_t dev = NULL;
+    usb_transfer_t *xfer = NULL;
+    esp_err_t err = usb_host_device_open(client, addr, &dev);
+    if (err == ESP_OK) {
+        err = usb_host_transfer_alloc(8 + 3, 0, &xfer);
+    }
+    if (err == ESP_OK && xfer) {
+        usb_setup_packet_t *setup = (usb_setup_packet_t *)xfer->data_buffer;
+        setup->bmRequestType = USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS |
+                               USB_BM_REQUEST_TYPE_RECIP_ENDPOINT;
+        setup->bRequest = 0x01; /* SET_CUR */
+        setup->wValue = 0x0100; /* SAMPLING_FREQ_CONTROL */
+        setup->wIndex = ep;
+        setup->wLength = 3;
+        xfer->data_buffer[8] = (uint8_t)(rate & 0xff);
+        xfer->data_buffer[9] = (uint8_t)((rate >> 8) & 0xff);
+        xfer->data_buffer[10] = (uint8_t)((rate >> 16) & 0xff);
+        xfer->device_handle = dev;
+        xfer->bEndpointAddress = 0;
+        xfer->callback = ctrl_done_cb;
+        xfer->timeout_ms = 200;
+        xfer->num_bytes = 8 + 3;
+        s_ctrl_done = 0;
+        s_ctrl_status = USB_TRANSFER_STATUS_ERROR;
+        err = usb_host_transfer_submit_control(client, xfer);
+        int64_t t0 = esp_timer_get_time();
+        while (err == ESP_OK && !s_ctrl_done && esp_timer_get_time() - t0 < 300000) {
+            usb_host_client_handle_events(client, pdMS_TO_TICKS(20));
+        }
+        if (err == ESP_OK && !s_ctrl_done && dev) {
+            usb_host_endpoint_halt(dev, 0);
+            usb_host_endpoint_flush(dev, 0);
+            int64_t t1 = esp_timer_get_time();
+            while (!s_ctrl_done && esp_timer_get_time() - t1 < 100000) {
+                usb_host_client_handle_events(client, pdMS_TO_TICKS(10));
+            }
+            usb_host_endpoint_clear(dev, 0);
+        }
+        if (err != ESP_OK || !s_ctrl_done || s_ctrl_status != USB_TRANSFER_STATUS_COMPLETED) {
+            ESP_LOGW(TAG, "  %s EP 0x%02X SET_CUR %" PRIu32 " Hz: %s", what, ep, rate,
+                     err != ESP_OK ? esp_err_to_name(err) : (s_ctrl_done ? "not completed" : "timeout"));
+        } else {
+            ESP_LOGI(TAG, "  %s EP 0x%02X SET_CUR %" PRIu32 " Hz", what, ep, rate);
+        }
+    } else {
+        ESP_LOGW(TAG, "  %s SET_CUR: %s", what, esp_err_to_name(err));
+    }
+    if (xfer && (err != ESP_OK || s_ctrl_done)) {
+        usb_host_transfer_free(xfer);
+    } else if (xfer) {
+        ESP_LOGW(TAG, "  %s SET_CUR transfer still in flight", what);
+    }
+    if (dev) {
+        usb_host_device_close(client, dev);
+    }
+    usb_host_client_deregister(client);
+    if (s_rate_mux) {
+        xSemaphoreGive(s_rate_mux);
+    }
 }
 
 static void open_stream(uint8_t addr, uint8_t iface_num, bool is_mic)
@@ -312,9 +455,8 @@ static void open_stream(uint8_t addr, uint8_t iface_num, bool is_mic)
         .callback = uac_device_cb,
         .callback_arg = NULL,
     };
-    if (!is_mic) {
-        clamp_earpiece_mps(addr);
-    }
+    uint8_t ep = 0;
+    prepare_uac_descriptors(addr, iface_num, is_mic, &ep);
     uac_host_device_handle_t h = NULL;
 #if APP_USB_DEBUG
     /* The driver logs the volume range at debug level during open. */
@@ -386,6 +528,14 @@ static void open_stream(uint8_t addr, uint8_t iface_num, bool is_mic)
     esp_err_t rm = uac_host_device_set_mute(h, false);
     ESP_LOGI(TAG, "  set volume %u%%: %s, unmute: %s", want, esp_err_to_name(rv), esp_err_to_name(rm));
     log_controls(h, is_mic ? "mic" : "earpiece");
+    force_sample_rate(addr, ep, fmt.rate, is_mic ? "mic" : "earpiece");
+    if (is_mic) {
+        s_mic_usb_addr = addr;
+        s_mic_ep = ep;
+        s_mic_rate = fmt.rate;
+        s_mic_kicks = 0;
+        s_mic_gave_up = false;
+    }
 
     fmt.handle = h;
     fmt.active = true;
@@ -409,6 +559,8 @@ static void close_stream(uac_host_device_handle_t h)
     if (usb_audio_lock(portMAX_DELAY)) {
         if (s_state.mic.handle == h) {
             memset(&s_state.mic, 0, sizeof(s_state.mic));
+            s_mic_ep = 0;
+            s_mic_rate = 0;
             what = "MIC";
             found = true;
         } else if (s_state.spk.handle == h) {
@@ -463,7 +615,7 @@ static void usb_lib_task(void *arg)
         /* 200-line (800 B) FIFO split by hand: the AB17X earpiece isoc OUT
          * endpoint has MPS 384, too big for the default bias presets.
          * RX 88 lines = 344 B IN MPS (mic), PTX 96 = 384 B (earpiece),
-         * NPTX 16 = 64 B (control). Bigger earpiece MPS: clamp_earpiece_mps(). */
+         * NPTX 16 = 64 B (control). Bigger earpiece MPS: prepare_uac_descriptors(). */
         .fifo_settings_custom = {
             .nptx_fifo_lines = FIFO_NPTX_LINES,
             .ptx_fifo_lines = FIFO_PTX_LINES,
@@ -542,8 +694,9 @@ static void control_task(void *arg)
 void usb_audio_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
+    s_rate_mux = xSemaphoreCreateMutex();
     s_evt_q = xQueueCreate(16, sizeof(evt_t));
-    assert(s_lock && s_evt_q);
+    assert(s_lock && s_rate_mux && s_evt_q);
 
     TaskHandle_t ctrl = NULL;
     /* PSRAM stack: enumeration and stream open do not touch the flash.
@@ -553,6 +706,41 @@ void usb_audio_start(void)
         return;
     }
     xTaskCreatePinnedToCore(usb_lib_task, "usb_lib", 4096, (void *)ctrl, 10, NULL, 0);
+}
+
+void usb_audio_mic_heard(void)
+{
+    s_mic_kicks = 0;
+    s_mic_gave_up = false;
+}
+
+void usb_audio_mic_kick(void)
+{
+    if (s_mic_gave_up || !s_mic_ep) {
+        return;
+    }
+    uac_host_device_handle_t h = NULL;
+    if (!usb_audio_lock(pdMS_TO_TICKS(50))) {
+        return;
+    }
+    h = s_state.mic.active ? s_state.mic.handle : NULL;
+    usb_audio_unlock();
+    if (!h) {
+        return;
+    }
+    s_mic_kicks++;
+    if (s_mic_kicks > 4) {
+        s_mic_gave_up = true;
+        ESP_LOGW(TAG, "mic still silent after 4 restarts");
+        return;
+    }
+    ESP_LOGW(TAG, "mic silent, restarting IN stream (try %d), EP 0x%02X", s_mic_kicks, s_mic_ep);
+    uac_host_device_suspend(h);
+    esp_err_t err = uac_host_device_resume(h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "  mic resume: %s", esp_err_to_name(err));
+    }
+    force_sample_rate(s_mic_usb_addr, s_mic_ep, s_mic_rate, "mic");
 }
 
 bool usb_audio_handset_connected(void)

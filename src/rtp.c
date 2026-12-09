@@ -16,6 +16,7 @@
 
 #include "app_config.h"
 #include "call_allow.h"
+#include "stun.h"
 
 static const char *TAG = "rtp";
 
@@ -29,6 +30,17 @@ _Static_assert(APP_JB_PRIME_FRAMES >= 1 && APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRA
 
 static int s_sock = -1;
 static StreamBufferHandle_t s_tx_sb;
+
+/* Public mapping of this socket, learned by a STUN binding request. The
+ * receiver task writes it; the SIP task reads it for the SDP c=/m= lines. */
+static portMUX_TYPE s_nat_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct sockaddr_in s_stun_srv;
+static bool s_stun_srv_set;
+static uint8_t s_stun_txid[12];
+static bool s_stun_txid_set;
+static char s_nat_ip[16];
+static uint16_t s_nat_port;
+static bool s_nat_set;
 
 /* Session state, written by the SIP task, read by the RTP tasks. */
 static _Atomic bool s_active;      /* accept rx, drain tx */
@@ -216,8 +228,71 @@ uint16_t rtp_local_port(void)
     return APP_RTP_LOCAL_PORT;
 }
 
+void rtp_nat_set_server(const struct sockaddr_in *server)
+{
+    if (!server || server->sin_port == 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_nat_mux);
+    s_stun_srv = *server;
+    s_stun_srv_set = true;
+    taskEXIT_CRITICAL(&s_nat_mux);
+}
+
+void rtp_nat_probe(void)
+{
+    if (s_sock < 0 || atomic_load(&s_tx_enabled)) {
+        return;
+    }
+    struct sockaddr_in to;
+    taskENTER_CRITICAL(&s_nat_mux);
+    bool have = s_stun_srv_set;
+    if (have) {
+        to = s_stun_srv;
+    }
+    taskEXIT_CRITICAL(&s_nat_mux);
+    if (!have) {
+        return;
+    }
+    uint8_t pkt[20];
+    uint8_t txid[12];
+    size_t n = stun_binding_request(pkt, sizeof(pkt), txid);
+    if (n == 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_nat_mux);
+    memcpy(s_stun_txid, txid, sizeof(s_stun_txid));
+    s_stun_txid_set = true;
+    taskEXIT_CRITICAL(&s_nat_mux);
+    sendto(s_sock, pkt, n, 0, (struct sockaddr *)&to, sizeof(to));
+}
+
+bool rtp_nat_endpoint(char *ip, size_t ip_len, uint16_t *port)
+{
+    if (!ip || !port || ip_len == 0) {
+        return false;
+    }
+    bool ok = false;
+    taskENTER_CRITICAL(&s_nat_mux);
+    if (s_nat_set && s_nat_ip[0]) {
+        strlcpy(ip, s_nat_ip, ip_len);
+        *port = s_nat_port;
+        ok = s_nat_port != 0;
+    }
+    taskEXIT_CRITICAL(&s_nat_mux);
+    return ok;
+}
+
 void rtp_session_begin(void)
 {
+    /* The previous call's STUN mapping may have expired. The SIP task probes
+     * again before it builds SDP. */
+    taskENTER_CRITICAL(&s_nat_mux);
+    s_nat_set = false;
+    s_nat_ip[0] = '\0';
+    s_nat_port = 0;
+    s_stun_txid_set = false;
+    taskEXIT_CRITICAL(&s_nat_mux);
     atomic_store(&s_tx_enabled, false);
     atomic_store(&s_rx_seen, false);
     taskENTER_CRITICAL(&s_remote_mux);
@@ -372,6 +447,33 @@ static void rx_task(void *arg)
         struct sockaddr_in from;
         socklen_t fl = sizeof(from);
         int n = recvfrom(s_sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
+        if (n > 0 && stun_is_message(buf, (size_t)n)) {
+            uint8_t txid[12];
+            bool check = false;
+            taskENTER_CRITICAL(&s_nat_mux);
+            if (s_stun_txid_set) {
+                memcpy(txid, s_stun_txid, sizeof(txid));
+                check = true;
+            }
+            taskEXIT_CRITICAL(&s_nat_mux);
+            char ip[16];
+            uint16_t port = 0;
+            if (check && stun_xor_mapped(buf, (size_t)n, txid, ip, sizeof(ip), &port) && stun_addr_is_public(ip)) {
+                bool changed = false;
+                taskENTER_CRITICAL(&s_nat_mux);
+                changed = !s_nat_set || strcmp(ip, s_nat_ip) != 0 || port != s_nat_port;
+                if (changed) {
+                    strlcpy(s_nat_ip, ip, sizeof(s_nat_ip));
+                    s_nat_port = port;
+                    s_nat_set = true;
+                }
+                taskEXIT_CRITICAL(&s_nat_mux);
+                if (changed) {
+                    ESP_LOGI(TAG, "NAT: RTP socket public %s:%u (local port %u)", ip, port, APP_RTP_LOCAL_PORT);
+                }
+            }
+            continue;
+        }
         bool active = atomic_load(&s_active);
 
         if (n > 0 && active) {

@@ -28,6 +28,7 @@
 #include "prompts.h"
 #include "rtp.h"
 #include "schedule.h"
+#include "stun.h"
 #include "wifi.h"
 
 static const char *TAG = "sip";
@@ -530,8 +531,7 @@ typedef struct {
     uint32_t ok_interval;
     int64_t ok_start_ms;
 
-    /* SDP offer held until an inbound dialog is ACKed. Sending earlier lets
-     * a spoofed INVITE aim RTP at an address that never has to ACK. */
+    /* Inbound SDP offer. Media starts when the 200 is sent, not at the ACK. */
     char offer_ip[16];
     unsigned offer_port;
     bool offer_set;
@@ -545,12 +545,23 @@ static struct sockaddr_in s_server;
 static char s_local_ip[16];
 static char s_pub_ip[16];     /* NAT public address learned from Via received= */
 static uint16_t s_pub_port;   /* and rport= */
-/* Same lesson, kept across calls. Outbound INVITEs still start from the LAN
- * address (s_pub_ip is reset per call, which is the path that works through
- * a home NAT). REGISTER and the inbound answer SDP use s_nat_* so Twilio
- * can reach the Contact we registered. */
+/* Public mapping of the SIP socket, kept across calls. Contact uses it so
+ * Twilio can send the ACK to an address that reaches this phone. A private
+ * Via received= is ignored (a SIP ALG echoes the LAN address). STUN fills
+ * the gap. s_nat_from_via means the mapping was learned toward Twilio. */
 static char s_nat_ip[16];
 static uint16_t s_nat_port;
+static bool s_nat_public;
+static bool s_nat_from_via;
+static uint16_t s_rport_hint;
+static struct sockaddr_in s_stun_srv;
+static bool s_stun_resolved;
+static int64_t s_stun_retry_ms;
+static int64_t s_stun_next_ms;
+static int64_t s_rtp_stun_next_ms;
+static int64_t s_stun_wait_until;
+static uint8_t s_sip_stun_txid[12];
+static bool s_sip_stun_txid_set;
 static char s_rx[RX_BUF_BYTES + 1];
 
 /* Result of the last call, read by main (prompt, busy tone) and the setup page. */
@@ -834,6 +845,17 @@ static bool take_challenge(const msg_t *m, auth_t *a, bool *stale)
 
 static void build_sdp(char *out, size_t cap)
 {
+    /* c= and m= describe the RTP socket, not the SIP socket. STUN on that
+     * socket learns its own public port. The SIP public address is the
+     * fallback when that probe has not answered yet. */
+    char rtp_ip[16];
+    uint16_t rtp_port = 0;
+    const char *c_ip = s_pub_ip;
+    if (rtp_nat_endpoint(rtp_ip, sizeof(rtp_ip), &rtp_port) && stun_addr_is_public(rtp_ip)) {
+        c_ip = rtp_ip;
+    } else {
+        rtp_port = rtp_local_port();
+    }
     sb_t s;
     sb_init(&s, out, cap);
     sb_printf(&s,
@@ -848,7 +870,8 @@ static void build_sdp(char *out, size_t cap)
               "a=fmtp:101 0-15\r\n"
               "a=ptime:20\r\n"
               "a=sendrecv\r\n",
-              C.sdp_sess, s_pub_ip, s_pub_ip, rtp_local_port());
+              C.sdp_sess, c_ip, c_ip, rtp_port);
+    ESP_LOGI(TAG, "SDP c=%s m=%u", c_ip, rtp_port);
 }
 
 static void via_line(sb_t *s, const char *branch)
@@ -1078,6 +1101,22 @@ static void start_failed(const char *why)
     record_result(true, 0, false, false, 0, why, false, END_NORMAL);
 }
 
+/* One STUN binding request on the RTP socket, then a short wait so SDP can
+ * name the public media port. Returns immediately when the mapping is known. */
+static void wait_rtp_nat(void)
+{
+    char ip[16];
+    uint16_t port = 0;
+    if (rtp_nat_endpoint(ip, sizeof(ip), &port)) {
+        return;
+    }
+    rtp_nat_probe();
+    int64_t t0 = now_ms();
+    while (!rtp_nat_endpoint(ip, sizeof(ip), &port) && now_ms() - t0 < 300) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 static void start_call(int contact)
 {
     /* The whole config is several KB (CFG_MAX_CONTACTS slots): heap, not stack. */
@@ -1160,16 +1199,24 @@ static void start_call(int contact)
     C.call_start_ms = now_ms();
     C.max_call_ms = (int64_t)max_min * 60000;
 
-    /* Until a response tells us otherwise, assume no NAT. s_nat_* is left
-     * alone so a registration in progress still knows the public address. */
-    strcpy(s_pub_ip, s_local_ip);
-    s_pub_port = APP_SIP_LOCAL_PORT;
+    /* Contact publishes the SIP socket's public mapping when we have one.
+     * s_nat_* is left alone so a registration in progress still knows it. */
+    if (s_nat_public && s_nat_ip[0] && s_nat_port) {
+        strcpy(s_pub_ip, s_nat_ip);
+        s_pub_port = s_nat_port;
+    } else {
+        strcpy(s_pub_ip, s_local_ip);
+        s_pub_port = APP_SIP_LOCAL_PORT;
+    }
     C.peer = s_server;
 
     rtp_session_begin();
     char why[24];
     snprintf(why, sizeof(why), "contact %d", contact);
     set_state(CALL_CALLING, why);
+    /* Give the RTP STUN probe a moment so the INVITE's m= port is the
+     * public one. Outbound already sends RTP as soon as 183/200 arrives. */
+    wait_rtp_nat();
     send_invite();
 }
 
@@ -1262,17 +1309,52 @@ static void apply_sdp(const msg_t *m, const char *what)
         return; /* on hold */
     }
     /* Outbound: send as soon as 183/200 arrives so the NAT pinhole opens.
-     * Inbound: remember the offer and start sending only once the ACK
-     * arrives (the ACK has to carry our To-tag, which a spoofed INVITE
-     * never sees). */
+     * Inbound: remember the offer and start sending when the 200 goes out
+     * (inbound_answer), not when the ACK arrives. Twilio addresses the ACK
+     * to our Contact, which is unreachable until the public mapping is in
+     * that URI, and holding RTP until then leaves tx 0 / rx 0. The INVITE
+     * itself was already required to come from a Twilio signaling address. */
     if (C.inbound && !C.acked) {
         copy_n(C.offer_ip, sizeof(C.offer_ip), ip, strlen(ip));
         C.offer_port = port;
         C.offer_set = true;
-        ESP_LOGI(TAG, "%s: holding media until the call is ACKed", what);
+        ESP_LOGI(TAG, "%s: media starts when the 200 is sent", what);
         return;
     }
     rtp_set_remote(ip, (uint16_t)port);
+}
+
+/* Store a routable SIP-socket mapping. A public Via received= (the path
+ * toward Twilio) replaces a STUN result. A private received= is never stored:
+ * some home routers rewrite it back to the LAN address, which is what made
+ * REGISTER log "public address 192.168.1.207". */
+static void nat_set(const char *ip, uint16_t port, bool from_via, bool update_call)
+{
+    if (!ip || !ip[0] || !stun_addr_is_public(ip) || port == 0) {
+        return;
+    }
+    bool changed = strcmp(ip, s_nat_ip) != 0 || port != s_nat_port || !s_nat_public;
+    strlcpy(s_nat_ip, ip, sizeof(s_nat_ip));
+    s_nat_port = port;
+    s_nat_public = true;
+    if (from_via) {
+        s_nat_from_via = true;
+    }
+    if (update_call) {
+        if (strcmp(ip, s_pub_ip) != 0) {
+            strcpy(s_pub_ip, ip);
+            changed = true;
+        }
+        if (port != s_pub_port) {
+            s_pub_port = port;
+            changed = true;
+        }
+    }
+    if (changed) {
+        ESP_LOGI(TAG, "NAT: public address %s, SIP port %u (local %s:%d, from %s)%s", s_nat_ip, s_nat_port,
+                 s_local_ip, APP_SIP_LOCAL_PORT, from_via ? "Via" : "STUN",
+                 update_call ? "; used in this call's Contact" : "; REGISTER Contact");
+    }
 }
 
 /* Learn our NAT public address from received= / rport= of the top Via.
@@ -1289,32 +1371,25 @@ static void learn_nat(const msg_t *m, bool update_call)
     first_elem(via, top, sizeof(top));
     param_get(top, "received", rcv, sizeof(rcv));
     param_get(top, "rport", rport, sizeof(rport));
-    struct in_addr tmp;
-    bool changed = false;
-    if (rcv[0] && inet_aton(rcv, &tmp)) {
-        if (strcmp(rcv, s_nat_ip) != 0) {
-            strlcpy(s_nat_ip, rcv, sizeof(s_nat_ip));
-            changed = true;
-        }
-        if (update_call && strcmp(rcv, s_pub_ip) != 0) {
-            strcpy(s_pub_ip, rcv);
-            changed = true;
-        }
-    }
     int rp = atoi(rport);
-    if (rp > 0 && rp < 65536) {
-        if ((uint16_t)rp != s_nat_port) {
-            s_nat_port = (uint16_t)rp;
-            changed = true;
-        }
-        if (update_call && (uint16_t)rp != s_pub_port) {
-            s_pub_port = (uint16_t)rp;
-            changed = true;
-        }
+    if (rp <= 0 || rp >= 65536) {
+        rp = 0;
     }
-    if (changed) {
-        ESP_LOGI(TAG, "NAT: public address %s, SIP port %u (local %s:%d)%s", s_nat_ip, s_nat_port, s_local_ip,
-                 APP_SIP_LOCAL_PORT, update_call ? "; used in this call's Contact and SDP" : "; REGISTER only");
+    if (rcv[0] && !stun_addr_is_public(rcv)) {
+        ESP_LOGW(TAG, "NAT: Via received %s is not a public address, ignoring it", rcv);
+        rcv[0] = '\0';
+    }
+    /* An rport that just echoes our local port is not evidence. One that
+     * differs is the port Twilio actually replied to, and it wins over the
+     * port STUN saw toward a different server (symmetric NAT). */
+    if (rp && rp != APP_SIP_LOCAL_PORT) {
+        s_rport_hint = (uint16_t)rp;
+    }
+    if (rcv[0]) {
+        uint16_t port = rp ? (uint16_t)rp : (s_nat_port ? s_nat_port : (uint16_t)APP_SIP_LOCAL_PORT);
+        nat_set(rcv, port, true, update_call);
+    } else if (s_nat_public && s_rport_hint && s_rport_hint != s_nat_port && !s_nat_from_via) {
+        nat_set(s_nat_ip, s_rport_hint, false, update_call);
     }
 }
 
@@ -1729,6 +1804,13 @@ static void run_timers(void)
         inbound_decline();
         return;
     }
+    /* RTP from Twilio means the 200 was received and media has latched, even
+     * when the ACK (sent to the Contact URI) has not shown up yet. */
+    if (C.inbound && !C.acked && C.answer_ms && rtp_media_received()) {
+        C.acked = true;
+        C.ok_len = 0;
+        ESP_LOGI(TAG, "inbound RTP arrived, dialog confirmed");
+    }
     if (C.inbound && C.ok_len && !C.acked && (st == CALL_IN_CALL || st == CALL_ENDING)) {
         if (now - C.ok_start_ms >= APP_SIP_TIMEOUT_MS) {
             ESP_LOGW(TAG, "no ACK to our 200");
@@ -1854,7 +1936,7 @@ static void reg_fail(const char *why, int wait_ms)
  * second REGISTER that publishes the public Contact). */
 static void send_register(bool with_auth)
 {
-    const bool pub = s_nat_ip[0] && s_nat_port;
+    const bool pub = s_nat_public && s_nat_ip[0] && s_nat_port && stun_addr_is_public(s_nat_ip);
     const char *ip = pub ? s_nat_ip : s_local_ip;
     unsigned port = pub ? s_nat_port : APP_SIP_LOCAL_PORT;
     R.contact_public = pub;
@@ -1923,7 +2005,7 @@ static bool reg_take_response(const msg_t *m)
         return true;
     }
     if (code >= 200 && code < 300) {
-        if (!R.contact_public && s_nat_ip[0] && !R.nat_retried) {
+        if (!R.contact_public && s_nat_public && !R.nat_retried) {
             /* Twilio accepted a Contact with our LAN address. Publish the
              * public one from this response before inbound INVITEs can miss. */
             R.nat_retried = true;
@@ -1946,7 +2028,7 @@ static bool reg_take_response(const msg_t *m)
         R.refresh_ms = now_ms() + (int64_t)sec * 500;
         R.keepalive_ms = now_ms() + APP_SIP_KEEPALIVE_MS;
         R.call_id[0] = '\0';
-        if (!s_nat_ip[0]) {
+        if (!s_nat_public) {
             ESP_LOGW(TAG, "registered, but the NAT address is unknown; incoming calls may not get through");
         }
         ESP_LOGI(TAG, "registered as %s@%s for %d s", s_user, s_domain, sec);
@@ -1965,12 +2047,130 @@ static void reg_keepalive(void)
     if (!s_server.sin_port) {
         return;
     }
+    /* CRLF on the SIP socket, every APP_SIP_KEEPALIVE_MS (20 s). That is
+     * inside a typical 30 s UDP NAT timeout, and it is the same mapping
+     * REGISTER created, which is how Twilio's INVITE arrives. The ACK is a
+     * separate problem: it is sent to the Contact URI, so that URI has to
+     * be this public mapping, not the LAN address. */
     static const char crlf[] = "\r\n\r\n";
     sendto(s_sock, crlf, 4, 0, (const struct sockaddr *)&s_server, sizeof(s_server));
 }
 
+static bool stun_resolve(int64_t now)
+{
+    if (s_stun_resolved) {
+        return true;
+    }
+    if (now < s_stun_retry_ms) {
+        return false;
+    }
+    static const char *const hosts[] = {"stun.l.google.com", "stun.cloudflare.com"};
+    static const int ports[] = {19302, 3478};
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM};
+    for (int i = 0; i < 2; i++) {
+        struct addrinfo *res = NULL;
+        char port[8];
+        snprintf(port, sizeof(port), "%d", ports[i]);
+        int err = getaddrinfo(hosts[i], port, &hints, &res);
+        if (err != 0 || !res) {
+            if (res) {
+                freeaddrinfo(res);
+            }
+            continue;
+        }
+        memcpy(&s_stun_srv, res->ai_addr, sizeof(s_stun_srv));
+        freeaddrinfo(res);
+        s_stun_resolved = true;
+        rtp_nat_set_server(&s_stun_srv);
+        char ip[16];
+        inet_ntoa_r(s_stun_srv.sin_addr, ip, sizeof(ip));
+        ESP_LOGI(TAG, "STUN server %s:%d -> %s", hosts[i], ports[i], ip);
+        return true;
+    }
+    s_stun_retry_ms = now + 15000;
+    ESP_LOGW(TAG, "STUN server lookup failed, retrying");
+    return false;
+}
+
+static void stun_send_sip(void)
+{
+    if (s_sock < 0 || !s_stun_resolved) {
+        return;
+    }
+    uint8_t pkt[20];
+    uint8_t txid[12];
+    size_t n = stun_binding_request(pkt, sizeof(pkt), txid);
+    if (n == 0) {
+        return;
+    }
+    memcpy(s_sip_stun_txid, txid, sizeof(s_sip_stun_txid));
+    s_sip_stun_txid_set = true;
+    sendto(s_sock, pkt, n, 0, (struct sockaddr *)&s_stun_srv, sizeof(s_stun_srv));
+    if (s_stun_wait_until == 0) {
+        s_stun_wait_until = now_ms() + 800;
+    }
+}
+
+/* Binding requests while Wi-Fi is up. Via's public address, once learned,
+ * is the mapping toward Twilio and stops the SIP-socket probes. The RTP
+ * socket keeps its own probe so SDP m= can name that port. */
+static void stun_maintenance(int64_t now)
+{
+    if (!wifi_is_connected()) {
+        return;
+    }
+    if (!stun_resolve(now)) {
+        return;
+    }
+    if (!s_nat_from_via && now >= s_stun_next_ms) {
+        stun_send_sip();
+        s_stun_next_ms = now + (s_nat_public ? 30000 : 5000);
+    }
+    if (now >= s_rtp_stun_next_ms) {
+        rtp_nat_probe();
+        s_rtp_stun_next_ms = now + 20000;
+    }
+}
+
+static void nat_take_stun(const uint8_t *buf, size_t n)
+{
+    if (!s_sip_stun_txid_set || s_nat_from_via) {
+        return;
+    }
+    char ip[16];
+    uint16_t port = 0;
+    if (!stun_xor_mapped(buf, n, s_sip_stun_txid, ip, sizeof(ip), &port) || !stun_addr_is_public(ip)) {
+        return;
+    }
+    if (s_rport_hint) {
+        port = s_rport_hint;
+    }
+    char prev_ip[16];
+    strlcpy(prev_ip, s_nat_ip, sizeof(prev_ip));
+    const uint16_t prev_port = s_nat_port;
+    nat_set(ip, port, false, false);
+    if (R.state == SIP_REG_OK && s_nat_public &&
+        (!R.contact_public || strcmp(prev_ip, s_nat_ip) != 0 || prev_port != s_nat_port)) {
+        ESP_LOGI(TAG, "NAT: re-REGISTER so the Contact matches %s:%u", s_nat_ip, s_nat_port);
+        R.refresh_ms = now_ms();
+    }
+}
+
+static void nat_forget(void)
+{
+    s_nat_ip[0] = '\0';
+    s_nat_port = 0;
+    s_nat_public = false;
+    s_nat_from_via = false;
+    s_rport_hint = 0;
+    s_stun_wait_until = 0;
+    s_stun_next_ms = 0;
+    s_rtp_stun_next_ms = 0;
+}
+
 static void reg_poll(int64_t now)
 {
+    stun_maintenance(now);
     /* Refresh and the registrar keepalive keep running during a call.
      * They do not DNS-resolve (that would replace s_server) and a REGISTER
      * response updates only s_nat_*, not the live call's s_pub_*. */
@@ -2005,6 +2205,7 @@ static void reg_poll(int64_t now)
         R.refresh_ms = 0;
         R.next_ms = now;
         R.bound_ip[0] = '\0';
+        nat_forget();
     }
     if (busy) {
         if (R.state == SIP_REG_OK && s_server.sin_port && s_user[0] && s_domain[0]) {
@@ -2041,6 +2242,12 @@ static void reg_poll(int64_t now)
     }
     if (!reg_resolve()) {
         reg_fail("cannot reach Twilio", 15000);
+        return;
+    }
+    /* Let the first STUN reply land so the Contact is public on the first
+     * REGISTER. 800 ms is one extra round trip; after that, register anyway
+     * and refresh when the mapping shows up. */
+    if (!s_nat_public && s_stun_wait_until && now < s_stun_wait_until) {
         return;
     }
     send_register(false);
@@ -2084,8 +2291,9 @@ static void inbound_send(int code, const char *reason, const char *extra, const 
 
 /* X-Kidphone-From is set by our Function (the authenticated SIP user, or the
  * STIR-checked PSTN number), not copied from a header the caller sent.
- * on_request has already required a Twilio signaling source. Media is not
- * sent until ACK, so a spoofed INVITE that never sees our To-tag gets no RTP. */
+ * on_request has already required a Twilio signaling source. Media starts
+ * when the 200 is sent, aimed at the offer address, so a packet that is not
+ * from Twilio's media range is still dropped by the RTP receiver. */
 static int match_inbound(const msg_t *m, char *who, size_t who_len)
 {
     const char *x = hdr_get(m, APP_SIP_FROM_HEADER, 0, 0);
@@ -2226,6 +2434,7 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
     atomic_store(&s_contact, slot);
     inbound_use_nat();
     rtp_session_begin();
+    rtp_nat_probe();
     apply_sdp(m, "inbound offer");
     char why[40];
     snprintf(why, sizeof(why), "inbound button %d", slot + 1);
@@ -2261,6 +2470,9 @@ static void inbound_answer(void)
     if (!C.inbound || sip_call_state() != CALL_INCOMING) {
         return;
     }
+    /* The ring already gave STUN time. Wait only if the RTP mapping is
+     * still unknown, then send the 200 with that port in SDP. */
+    wait_rtp_nat();
     inbound_use_nat();
     char sdp[512];
     build_sdp(sdp, sizeof(sdp));
@@ -2272,15 +2484,16 @@ static void inbound_answer(void)
     inbound_send(200, "OK", extra, sdp, C.ok_msg, sizeof(C.ok_msg), &C.ok_len);
     char peer_ip[16];
     inet_ntoa_r(C.peer.sin_addr, peer_ip, sizeof(peer_ip));
-    ESP_LOGI(TAG, "answered: 200 to %s:%u, Contact sip:%s@%s:%u, SDP c=%s m=%u", peer_ip,
-             (unsigned)ntohs(C.peer.sin_port), s_user, s_pub_ip, (unsigned)s_pub_port, s_pub_ip,
-             (unsigned)rtp_local_port());
-    unsigned ip_a = 0, ip_b = 0;
-    const bool parsed = sscanf(s_pub_ip, "%u.%u", &ip_a, &ip_b) == 2;
-    const bool private_ip = !parsed || ip_a == 0 || ip_a == 10 || ip_a == 127 || (ip_a == 192 && ip_b == 168) ||
-                            (ip_a == 172 && ip_b >= 16 && ip_b <= 31);
-    if (private_ip) {
-        ESP_LOGW(TAG, "answered: Contact and SDP use a private or empty address; Twilio's ACK is sent there");
+    ESP_LOGI(TAG, "answered: 200 to %s:%u, Contact sip:%s@%s:%u", peer_ip, (unsigned)ntohs(C.peer.sin_port),
+             s_user, s_pub_ip, (unsigned)s_pub_port);
+    if (!stun_addr_is_public(s_pub_ip)) {
+        ESP_LOGW(TAG, "answered: Contact is not a public address; Twilio's ACK is sent there");
+    }
+    /* Symmetric RTP: the first packets open the pinhole Twilio's media will
+     * come back through. Do this as soon as the 200 is sent, not after ACK. */
+    if (C.offer_set && C.offer_ip[0] && C.offer_port > 0 && C.offer_port < 65536) {
+        rtp_set_remote(C.offer_ip, (uint16_t)C.offer_port);
+        ESP_LOGI(TAG, "inbound media started at the 200, remote %s:%u", C.offer_ip, C.offer_port);
     }
     C.ok_start_ms = now_ms();
     C.ok_interval = APP_SIP_T1_MS;
@@ -2311,7 +2524,9 @@ static void sip_task(void *arg)
         struct sockaddr_in from;
         socklen_t fl = sizeof(from);
         int n = recvfrom(s_sock, s_rx, RX_BUF_BYTES, 0, (struct sockaddr *)&from, &fl);
-        if (n > 0) {
+        if (n > 0 && stun_is_message((const uint8_t *)s_rx, (size_t)n)) {
+            nat_take_stun((const uint8_t *)s_rx, (size_t)n);
+        } else if (n > 0) {
             bool blank = true;
             for (int i = 0; i < n && blank; i++) {
                 blank = s_rx[i] == '\r' || s_rx[i] == '\n' || s_rx[i] == ' ';

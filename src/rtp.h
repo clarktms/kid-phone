@@ -14,13 +14,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lwip/sockets.h"
+
 #define RTP_FRAME_BYTES 160 /* 20 ms of PCMU at 8 kHz */
 
 /* Bind the media socket and start the sender and receiver tasks. */
 bool rtp_start(void);
 
-/* Local media port (for the SDP m= line). */
+/* Local media port (for the SDP m= line when the public mapping is unknown). */
 uint16_t rtp_local_port(void);
+
+/* STUN server the media socket probes. The SIP task resolves it. */
+void rtp_nat_set_server(const struct sockaddr_in *server);
+
+/* One Binding request from the RTP socket, unless a call is already sending.
+ * The receiver task stores the mapped address. */
+void rtp_nat_probe(void);
+
+/* Public address of the RTP socket, from the last STUN reply. */
+bool rtp_nat_endpoint(char *ip, size_t ip_len, uint16_t *port);
 
 /* New call: fresh SSRC, sequence and timestamp, cleared jitter buffer and
  * stats. Incoming packets are accepted from now on; nothing is sent until

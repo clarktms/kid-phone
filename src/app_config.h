@@ -128,7 +128,8 @@
  * Percent of that handset's own range. On the LIXADA handset the range is
  * 0 to +32 dB, so 80% is +25.6 dB and the idle noise sat at about -1.8 dBFS
  * (no room left for a voice). 20% is +6.4 dB on that handset, about 19 dB
- * lower, which puts the same idle noise near -21 dBFS. */
+ * lower, which puts the same idle noise near -21 dBFS. A call log of
+ * "in 0" frames is not this gain: the mic stream delivered no samples. */
 #define APP_MIC_VOLUME_PCT      20
 
 /* Idle earpiece sound when no hook switch is configured. 0 (default): the

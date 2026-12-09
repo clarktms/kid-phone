@@ -625,10 +625,33 @@ formatted each line with interrupts off; Wi-Fi never connected, the image
 never marked itself valid, and the next boot rolled back to 0.9.4. Flash
 this build the same way (Update firmware, erase left off). The test page does not place calls while it
 is open. Closing it, or leaving it for a few seconds, puts the lights back.
-The partition table is unchanged. An incoming call that rings and then ends
-when the handset is lifted is not rewritten here. The log records the 200 OK
-(Contact and SDP address), whether an ACK arrived, and whether the phone or
-Twilio hung up, which is what distinguishes those cases.
+The partition table is unchanged.
+
+An incoming call is answered behind a normal home NAT. The phone learns its
+public SIP address from a STUN binding request on the SIP socket (and from
+Via `received` / `rport` when that address is actually public). Contact uses
+that address, so Twilio's ACK has somewhere to go. The RTP socket does its
+own STUN probe and the SDP `c=` / `m=` lines use that mapping. RTP starts
+when the 200 OK is sent, which opens the media pinhole, and arriving RTP
+counts as the dialog being confirmed if the ACK is late. A CRLF keepalive
+still goes to Twilio every 20 seconds on the registration socket.
+
+The handset mic is an isochronous IN stream. This build clears stray bits in
+`wMaxPacketSize`, forces a full-speed `bInterval` of 1, and sends the
+sampling-frequency request even when the descriptor does not advertise it.
+If a call's first second still has no mic frames, the IN stream is restarted
+(a few tries). During a call the audio line is logged once a second and
+includes the mic frame count and peak. The 20% mic volume is unchanged
+(+6.4 dB on this handset); that is a level, not a mute.
+
+The ten contact lights are active-high outputs on GPIO 10, 11, 12, 13, 14,
+38, 39, 40, 41 and 42, the same pins and the same drive as 0.9.4. GPIO 38-42
+are not the octal PSRAM pins (those are 33-37). The dial board wires each
+LED anode to those GPIOs through the 100 ohm resistor on the board, and the
+cathodes to J6 ground. With `/hwtest` set to all on, GPIO 10 should measure
+about 3.3 V. These are white LEDs. A 3.3 V GPIO often cannot light them
+through 100 ohms when their forward voltage is near 3.3 V, even though they
+lit on the bench from a higher test voltage.
 
 ### Save and restore settings
 

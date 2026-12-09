@@ -9,6 +9,7 @@
 #include "app_config.h"
 #include "config_store.h"
 #include "hook.h"
+#include "hwtest.h"
 #include "pins.h"
 #include "schedule.h"
 #include "secret.h"
@@ -22,6 +23,13 @@ static void leds_task(void *arg)
     (void)arg;
     while (1) {
         const int64_t ms = esp_timer_get_time() / 1000;
+        cfg_pins_t pins;
+        pins_applied(&pins);
+        /* The test page owns the lamps until the browser goes away. */
+        if (hwtest_drive_lamps(&pins, ms)) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         const bool blink_on = (ms / APP_CONTACT_LED_BLINK_MS) % 2 == 0;
         const int calling = sip_call_contact_index();
         /* No WiFi or not set up: the phone cannot call anyone, so every light
@@ -48,8 +56,6 @@ static void leds_task(void *arg)
         }
         /* The pins the button task made live (pins.h); a contact with no
          * light is skipped, it calls all the same. */
-        cfg_pins_t pins;
-        pins_applied(&pins);
         for (int i = 0; i < pins.count && i < CFG_MAX_CONTACTS; i++) {
             if (pins.lamp[i] < 0) {
                 continue;

@@ -55,6 +55,8 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "hwtest.h"
+#include "log_buf.h"
 #include "health.h"
 #include "hook.h"
 #include "audio_engine.h"
@@ -650,6 +652,13 @@ static int button_debounce(button_t *b)
 static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
 {
     const int edge = button_debounce(b);
+    /* The button-test page is open: count the click, do not call. */
+    if (hwtest_active()) {
+        if (edge == 1) {
+            hwtest_note_press(idx);
+        }
+        return;
+    }
     /* Handset down: the buttons do nothing, including emergency and secrets.
      * Debounce still runs so a button held under the handset is not a press
      * the moment it is lifted. */
@@ -843,11 +852,16 @@ static void hook_enforce(button_t *hook)
             const bool on = hook_level_on_hook(hook->stable, s_hook_nc);
             atomic_store(&s_hook_on, on ? 1 : 0);
             ESP_LOGI(TAG, "hook %s", on ? "on" : "off");
-            if (!on && sip_call_state() == CALL_INCOMING) {
+            if (hwtest_active()) {
+                hwtest_note_hook_edge();
+            } else if (!on && sip_call_state() == CALL_INCOMING) {
                 ESP_LOGI(TAG, "hook off: answer");
                 sip_call_answer();
             }
         }
+    }
+    if (hwtest_active()) {
+        return;
     }
     const int on = atomic_load(&s_hook_on);
     const call_state_t cs = sip_call_state();
@@ -957,6 +971,7 @@ static void button_task(void *arg)
 
 void app_main(void)
 {
+    log_buf_install();
     ESP_LOGI(TAG, "kid_phone: button i calls contact i");
     ESP_LOGI(TAG, "Buttons (to GND): press = call / hang up, holding does nothing (secret message buttons: "
                   "hold %d ms or press a dedicated one = record, press again = stop)", APP_SECRET_HOLD_MS);

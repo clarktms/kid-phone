@@ -1539,12 +1539,19 @@ static void on_request(const msg_t *m, const struct sockaddr_in *from)
     const call_state_t st = sip_call_state();
 
     if (strcmp(m->method, "ACK") == 0) {
-        if (C.inbound && ours && twilio_signal_from(from)) {
+        char ip[16];
+        inet_ntoa_r(from->sin_addr, ip, sizeof(ip));
+        if (!(C.inbound && ours)) {
+            ESP_LOGI(TAG, "ACK from %s ignored (%s)", ip, C.inbound ? "different Call-ID" : "no inbound call");
+        } else if (!twilio_signal_from(from)) {
+            ESP_LOGW(TAG, "ACK from %s ignored (not a Twilio signaling address)", ip);
+        } else {
             C.acked = true;
             C.ok_len = 0; /* stop retransmitting the 200 */
             if (C.offer_set && C.offer_ip[0] && C.offer_port > 0 && C.offer_port < 65536) {
                 rtp_set_remote(C.offer_ip, (uint16_t)C.offer_port);
             }
+            ESP_LOGI(TAG, "ACK received from %s, media %s:%u", ip, C.offer_set ? C.offer_ip : "(none)", C.offer_port);
         }
         return;
     }
@@ -2075,7 +2082,7 @@ static void inbound_send(int code, const char *reason, const char *extra, const 
     send_to(buf, (int)s.len, &C.peer, true, NULL);
 }
 
-/* X-Kidphone-From is set by our Function (digest username, or the
+/* X-Kidphone-From is set by our Function (the authenticated SIP user, or the
  * STIR-checked PSTN number), not copied from a header the caller sent.
  * on_request has already required a Twilio signaling source. Media is not
  * sent until ACK, so a spoofed INVITE that never sees our To-tag gets no RTP. */
@@ -2263,6 +2270,18 @@ static void inbound_answer(void)
     contact_line(&s);
     sb_printf(&s, "Allow: " ALLOW_METHODS "\r\n");
     inbound_send(200, "OK", extra, sdp, C.ok_msg, sizeof(C.ok_msg), &C.ok_len);
+    char peer_ip[16];
+    inet_ntoa_r(C.peer.sin_addr, peer_ip, sizeof(peer_ip));
+    ESP_LOGI(TAG, "answered: 200 to %s:%u, Contact sip:%s@%s:%u, SDP c=%s m=%u", peer_ip,
+             (unsigned)ntohs(C.peer.sin_port), s_user, s_pub_ip, (unsigned)s_pub_port, s_pub_ip,
+             (unsigned)rtp_local_port());
+    unsigned ip_a = 0, ip_b = 0;
+    const bool parsed = sscanf(s_pub_ip, "%u.%u", &ip_a, &ip_b) == 2;
+    const bool private_ip = !parsed || ip_a == 0 || ip_a == 10 || ip_a == 127 || (ip_a == 192 && ip_b == 168) ||
+                            (ip_a == 172 && ip_b >= 16 && ip_b <= 31);
+    if (private_ip) {
+        ESP_LOGW(TAG, "answered: Contact and SDP use a private or empty address; Twilio's ACK is sent there");
+    }
     C.ok_start_ms = now_ms();
     C.ok_interval = APP_SIP_T1_MS;
     C.ok_next_ms = C.ok_start_ms + C.ok_interval;

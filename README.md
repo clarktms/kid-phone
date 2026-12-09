@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.4. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.5. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.4 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.5 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.4.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.5.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -534,7 +534,7 @@ history, and a test mode. The phone boots back into its normal idle state.
 The new software does not by itself replace the call program in the Twilio
 account. If this firmware's call program is newer than the one last
 installed (NVS `tw_prog` lower than the firmware's
-`APP_TW_PROGRAM_VERSION`; 5 for 0.8.1), the setup page says the call
+`APP_TW_PROGRAM_VERSION`; 6 for 0.9.5), the setup page says the call
 program is from older software. Press **Run setup again** and paste the
 Auth Token once. WiFi, the people on the buttons, the pins, the hook, the
 ringer and bedtime stay. That run uploads the new program and keeps the
@@ -611,6 +611,20 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.5 changes the call program (`APP_TW_PROGRAM_VERSION` 6). Outgoing calls
+were refused because Twilio does not send `SipUsername`; the Function now
+uses the From user (`kidphone-` plus 6 hex digits) when that parameter is
+absent, and still checks that phone's own allowlist. After flashing, press
+**Run setup again** once so the new `voice.js` is what Twilio runs. The
+setup page links to a log at `http://kidphone.local/log` (the last 24 KB of
+the serial lines, with Copy all and Clear) and a button and light test at
+`http://kidphone.local/hwtest`. The test page does not place calls while it
+is open. Closing it, or leaving it for a few seconds, puts the lights back.
+The partition table is unchanged. An incoming call that rings and then ends
+when the handset is lifted is not rewritten here. The log records the 200 OK
+(Contact and SDP address), whether an ACK arrived, and whether the phone or
+Twilio hung up, which is what distinguishes those cases.
 
 ### Save and restore settings
 
@@ -1174,6 +1188,8 @@ scan, so driver events and requests never race:
 `esp_http_server` on port 80 plus mDNS `kidphone.local` (`src/setup_server.c`,
 page in `src/setup_page.html`, embedded in flash, no external assets). The
 phone only has the station interface, so it is only reachable on the home LAN.
+`GET /log` shows the recent firmware log (a 24 KB ring of the serial lines).
+`GET /hwtest` is the button and light test. Both are linked from the setup page.
 
 | Endpoint | What |
 |---|---|
@@ -1267,8 +1283,8 @@ that stops later cannot leave the phone out of step with Twilio.
    `APP_TW_PROGRAM_VERSION` (NVS `tw_prog`). A phone whose saved value is
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
-   `twilio/voice.js` or an asset changes (5 since 0.8.1: digest username,
-   inbound fail-closed without `A_<hex>`, STIR/SHAKEN). A merged `ALLOWED`
+   `twilio/voice.js` or an asset changes (6 since 0.9.5: the From user
+   authorizes a SIP call when Twilio omits `SipUsername`). A merged `ALLOWED`
    that does not fit Twilio's 450 character limit is left unchanged and the
    log says so. A rerun uploads a new function and asset versions (the old ones
    stay unused, like before). All three clips are always installed, so a
@@ -1714,20 +1730,22 @@ an inbound call, still needs a real handset to confirm (see Known issues).
 - The domain's voice URL, and each voice number's voice URL, point at one
   Twilio Function, source in `twilio/voice.js`. Three kinds of call land
   there:
-  - The phone INVITEs `sip:+E164@<domain>`. Twilio passes the digest
-    username as `SipUsername`. The Function dials only when that username is
-    `kidphone-` plus 6 hex digits, the user in the angle-bracket `From` URI
-    is the same name, and the destination is on **this phone's** list
+  - The phone INVITEs `sip:+E164@<domain>`. The domain's credential list
+    already digest-authenticated the INVITE (there is no IP ACL). Twilio
+    does not pass that username as `SipUsername`. The Function dials when
+    the user in the angle-bracket `From` URI is `kidphone-` plus 6 hex
+    digits (or, if `SipUsername` is present, when that parameter is that
+    same name) and the destination is on **this phone's** list
     (`A_<6 hex>` when that variable exists, even if empty; the shared
     `ALLOWED` union only when this phone has not published `A_<hex>` yet).
     Otherwise it says "Sorry, this phone can't call that number." and hangs
-    up. A bare national number is not promoted to E.164. No `answerOnBridge`
-    (see below).
+    up, and the Function log names the reason. A bare national number is
+    not promoted to E.164. No `answerOnBridge` (see below).
   - The phone INVITEs `sip:kidphone-XXXXXX@<domain>`. Same identity and
     allow check, then `<Dial><Sip>` that user with `X-Kidphone-From` set to
-    the digest username (not a header the INVITE carried). No PSTN leg, and
-    no `answerOnBridge`, so the calling phone's NAT path stays the one that
-    already works.
+    the authenticated SIP user (not a header the INVITE carried). No PSTN
+    leg, and no `answerOnBridge`, so the calling phone's NAT path stays the
+    one that already works.
   - Someone calls the Twilio number (`To` is not a `sip:` URI). Failed
     STIR/SHAKEN attestation is rejected. Passed A and Passed B are accepted.
     Passed C, no attestation, and a missing `StirVerstat` ring only when
@@ -1991,6 +2009,10 @@ src/config_store.c/.h runtime config in NVS (WiFi networks and migration, SIP ac
 src/improv.c/.h       Improv Serial on UART0 (WiFi from the browser flasher)
 src/setup_server.c/.h setup web page + JSON API, mDNS kidphone.local
 src/setup_page.html   the setup page (embedded in flash)
+src/log_buf.c/.h      last 24 KB of ESP_LOG, shown at /log
+src/log_page.html     log viewer (embedded in flash)
+src/hwtest.c/.h       button and light test, shown at /hwtest
+src/hwtest_page.html  button and light test page (embedded in flash)
 src/twilio_provision.c/.h Twilio self-provisioning task
 src/status_led.c/.h   onboard WS2812 status light
 src/wifi.c/.h         WiFi manager: up to 5 saved networks, strongest visible first, backoff, scan, Improv try

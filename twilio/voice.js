@@ -156,7 +156,9 @@ function stirAllowC(context) {
 }
 
 // X-Kidphone-From on the INVITE Twilio sends the callee, so the flashing
-// button is the caller and not the shared Twilio number.
+// button is the caller and not the shared Twilio number. On a call this
+// phone places, that value is the authenticated SIP user (SipUsername when
+// Twilio sends it, otherwise the From user).
 function peerUri(user, domain, fromId) {
   let uri = 'sip:' + user + '@' + domain;
   if (fromId) uri += '?' + FROM_HEADER + '=' + encodeURIComponent(fromId);
@@ -200,31 +202,69 @@ exports.handler = function (context, event, callback) {
   // A call that arrived on the SIP domain. PSTN calls to the Twilio number
   // have an E.164 To, not a sip: URI.
   if (to.toLowerCase().startsWith('sip:')) {
-    // SipUsername is the digest username Twilio passes when the credential
-    // list authenticated the INVITE. The From user has to be that same
-    // name. A missing username, or a display name that merely contains one,
-    // does not authorize the call.
-    const authUser = canon(eventField(event, 'SipUsername'));
+    // The SIP domain has a credential list and no IP ACL, so Twilio
+    // digest-authenticates the INVITE before this Function runs. Twilio does
+    // not pass that username as SipUsername (confirmed on a real INVITE:
+    // From is sip:kidphone-<hex>@<domain>, and SipUsername is absent).
+    // When the parameter is present it still has to be kidphone-<hex> and
+    // the same name as the From user. When it is absent, the From user is
+    // that authenticated identity. A display name is not searched.
+    const rawParam = eventField(event, 'SipUsername');
     const fromUser = canon(angleUser(event.From) || event.From);
-    const own = hexOf(authUser) ? ownList(context, authUser) : null;
-    const allowed = own === null ? listOf(context.ALLOWED) : own;
-    const action = base + '/voice' + (lang === 'en' ? '' : '?lang=' + lang);
-    if (!hexOf(authUser) || !fromUser || fromUser !== authUser) {
-      console.log('kid_phone reject sip identity', eventField(event, 'SipUsername'), fromUser);
+    let authUser = '';
+    let source = '';
+    if (rawParam) {
+      const sipUser = canon(rawParam);
+      if (!hexOf(sipUser)) {
+        console.log('kid_phone reject sip identity: SipUsername is not kidphone-<6 hex>', rawParam);
+        twiml.say({ language: L.say }, L.cantCall);
+        twiml.hangup();
+        return callback(null, twiml);
+      }
+      if (!fromUser || fromUser !== sipUser) {
+        console.log('kid_phone reject sip identity: From does not match SipUsername', sipUser, fromUser || '(none)');
+        twiml.say({ language: L.say }, L.cantCall);
+        twiml.hangup();
+        return callback(null, twiml);
+      }
+      authUser = sipUser;
+      source = 'SipUsername';
+    } else if (!hexOf(fromUser)) {
+      console.log('kid_phone reject sip identity: no SipUsername and From is not kidphone-<6 hex>', event.From || '(none)');
       twiml.say({ language: L.say }, L.cantCall);
       twiml.hangup();
       return callback(null, twiml);
+    } else {
+      authUser = fromUser;
+      source = 'From (SipUsername absent)';
     }
+    console.log('kid_phone sip identity', authUser, source);
+    const own = ownList(context, authUser);
+    const allowed = own === null ? listOf(context.ALLOWED) : own;
+    const action = base + '/voice' + (lang === 'en' ? '' : '?lang=' + lang);
     const peer = sipUserOf(to);
     if (peer) {
       console.log('kid_phone peer', authUser, '->', peer, lang);
-      if (!domain || peer === authUser || !listHas(allowed, peer)) {
+      if (!domain) {
+        console.log('kid_phone reject peer: SIP domain is not set', authUser, peer);
+        twiml.say({ language: L.say }, L.cantCall);
+        twiml.hangup();
+        return callback(null, twiml);
+      }
+      if (peer === authUser) {
+        console.log('kid_phone reject peer: phone cannot call itself', authUser);
+        twiml.say({ language: L.say }, L.cantCall);
+        twiml.hangup();
+        return callback(null, twiml);
+      }
+      if (!listHas(allowed, peer)) {
+        console.log('kid_phone reject peer: not on this phone allowlist', authUser, peer);
         twiml.say({ language: L.say }, L.cantCall);
         twiml.hangup();
         return callback(null, twiml);
       }
       // No answerOnBridge: this is the calling phone's leg (see the header).
-      // X-Kidphone-From is the digest username, never a header the INVITE carried.
+      // X-Kidphone-From is the authenticated SIP user, never a header the INVITE carried.
       const dial = twiml.dial({ callerId: context.CALLER_ID, timeout: 30, action: action, method: 'POST' });
       dial.sip(peerUri(peer, domain, authUser));
       return callback(null, twiml);
@@ -232,6 +272,7 @@ exports.handler = function (context, event, callback) {
     const dest = canon(angleUser(to));
     console.log('kid_phone call', authUser, '->', dest, lang);
     if (!dest || !listHas(allowed, dest)) {
+      console.log('kid_phone reject pstn: number is not on this phone allowlist', authUser, dest || '(none)');
       twiml.say({ language: L.say }, L.cantCall);
       twiml.hangup();
       return callback(null, twiml);
@@ -245,8 +286,13 @@ exports.handler = function (context, event, callback) {
   // A phone with no A_<hex> of its own is not rung (the shared union is
   // not a fallback here). X-Kidphone-From is the STIR-checked number.
   const fromNum = canon(event.From);
-  if (!fromNum || !stirOk(event.StirVerstat, stirAllowC(context))) {
-    console.log('kid_phone inbound stir reject', event.StirVerstat || '(none)', fromNum);
+  if (!fromNum) {
+    console.log('kid_phone reject inbound: caller number is missing or not E.164', event.From || '(none)');
+    twiml.reject({ reason: 'rejected' });
+    return callback(null, twiml);
+  }
+  if (!stirOk(event.StirVerstat, stirAllowC(context))) {
+    console.log('kid_phone reject inbound: STIR attestation refused', event.StirVerstat || '(none)', fromNum);
     twiml.reject({ reason: 'rejected' });
     return callback(null, twiml);
   }
@@ -256,7 +302,13 @@ exports.handler = function (context, event, callback) {
     return list !== null && listHas(list, fromNum);
   });
   console.log('kid_phone inbound', fromNum, 'rings', ring.join(',') || '(none)');
-  if (!domain || !ring.length) {
+  if (!domain) {
+    console.log('kid_phone reject inbound: SIP domain is not set', fromNum);
+    twiml.reject({ reason: 'rejected' });
+    return callback(null, twiml);
+  }
+  if (!ring.length) {
+    console.log('kid_phone reject inbound: no phone allowlist contains this caller', fromNum);
     twiml.reject({ reason: 'rejected' });
     return callback(null, twiml);
   }

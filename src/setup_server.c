@@ -1,6 +1,7 @@
 #include "setup_server.h"
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -8,7 +9,9 @@
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_http_server.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/platform_util.h"
@@ -18,6 +21,9 @@
 #include "call_allow.h"
 #include "config_store.h"
 #include "health.h"
+#include "hook.h"
+#include "hwtest.h"
+#include "log_buf.h"
 #include "modes.h"
 #include "ota_update.h"
 #include "pins.h"
@@ -38,6 +44,10 @@ static const char *TAG = "setup";
 
 extern const char page_start[] asm("_binary_setup_page_html_start");
 extern const char page_end[] asm("_binary_setup_page_html_end");
+extern const char log_page_start[] asm("_binary_log_page_html_start");
+extern const char log_page_end[] asm("_binary_log_page_html_end");
+extern const char hwtest_page_start[] asm("_binary_hwtest_page_html_start");
+extern const char hwtest_page_end[] asm("_binary_hwtest_page_html_end");
 
 /* ---------------------------------------------------------------------------
  * Request guards
@@ -2135,6 +2145,172 @@ static esp_err_t h_backup_post(httpd_req_t *req)
 }
 
 /* ---------------------------------------------------------------------------
+ * Log viewer and button / light test
+ * ------------------------------------------------------------------------- */
+
+static esp_err_t send_html(httpd_req_t *req, const char *start, const char *end)
+{
+    if (!host_ok(req)) {
+        return send_msg(req, "403 Forbidden", false, "bad host");
+    }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    return httpd_resp_send(req, start, end - start - 1);
+}
+
+static esp_err_t h_log_page(httpd_req_t *req)
+{
+    return send_html(req, log_page_start, log_page_end);
+}
+
+static esp_err_t h_hwtest_page(httpd_req_t *req)
+{
+    return send_html(req, hwtest_page_start, hwtest_page_end);
+}
+
+static esp_err_t h_log_get(httpd_req_t *req)
+{
+    if (!host_ok(req)) {
+        return send_msg(req, "403 Forbidden", false, "bad host");
+    }
+    uint32_t since = 0;
+    char query[48];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+        char v[16];
+        if (httpd_query_key_value(query, "since", v, sizeof(v)) == ESP_OK) {
+            since = (uint32_t)strtoul(v, NULL, 10);
+        }
+    }
+    char *text = heap_caps_malloc(LOG_BUF_BYTES + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!text) {
+        return send_msg(req, "503 Service Unavailable", false, "out of memory");
+    }
+    uint32_t seq = 0;
+    bool gap = false;
+    log_buf_read(since, text, LOG_BUF_BYTES + 1, &seq, &gap);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "seq", seq);
+    cJSON_AddBoolToObject(o, "gap", gap);
+    cJSON_AddStringToObject(o, "text", text);
+    heap_caps_free(text);
+    return send_json(req, "200 OK", o);
+}
+
+static esp_err_t h_log_clear(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    log_buf_clear();
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    cJSON_AddNumberToObject(o, "seq", 0);
+    return send_json(req, "200 OK", o);
+}
+
+static cJSON *hwtest_status(void)
+{
+    cfg_pins_t pins;
+    pins_applied(&pins);
+    uint8_t hook_gpio = 0;
+    bool hook_nc = false;
+    config_get_hook(&hook_gpio, &hook_nc);
+    const int64_t ms = esp_timer_get_time() / 1000;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    cJSON_AddBoolToObject(o, "active", hwtest_active());
+    cJSON_AddBoolToObject(o, "chase", hwtest_chase_on());
+    cJSON *hook = cJSON_AddObjectToObject(o, "hook");
+    const bool saved = hook_gpio != 0;
+    cJSON_AddBoolToObject(hook, "saved", saved);
+    if (saved) {
+        cJSON_AddNumberToObject(hook, "gpio", hook_gpio);
+    } else {
+        cJSON_AddNullToObject(hook, "gpio");
+    }
+    cJSON_AddBoolToObject(hook, "nc", hook_nc);
+    cJSON_AddBoolToObject(hook, "on_hook", hook_state() == 1);
+    cJSON_AddNumberToObject(hook, "count", hwtest_hook_count());
+    cJSON *arr = cJSON_AddArrayToObject(o, "buttons");
+    int show = pins.count < 10 ? 10 : pins.count;
+    if (show > CFG_MAX_CONTACTS) {
+        show = CFG_MAX_CONTACTS;
+    }
+    for (int i = 0; i < show; i++) {
+        cJSON *b = cJSON_CreateObject();
+        const bool wired = i < pins.count && pins.button[i] >= 0;
+        cJSON_AddNumberToObject(b, "n", i + 1);
+        cJSON_AddBoolToObject(b, "wired", wired);
+        cJSON_AddNumberToObject(b, "count", hwtest_press_count(i));
+        cJSON_AddBoolToObject(b, "down", wired && gpio_get_level(pins.button[i]) == 0);
+        if (wired) {
+            cJSON_AddNumberToObject(b, "gpio", pins.button[i]);
+        } else {
+            cJSON_AddNullToObject(b, "gpio");
+        }
+        if (wired && pins.lamp[i] >= 0) {
+            cJSON_AddNumberToObject(b, "lamp", pins.lamp[i]);
+            cJSON_AddBoolToObject(b, "lamp_on", hwtest_lamp_is_on(i, &pins, ms));
+        } else {
+            cJSON_AddNullToObject(b, "lamp");
+            cJSON_AddBoolToObject(b, "lamp_on", false);
+        }
+        cJSON_AddItemToArray(arr, b);
+    }
+    return o;
+}
+
+static esp_err_t h_hwtest_get(httpd_req_t *req)
+{
+    if (!host_ok(req)) {
+        return send_msg(req, "403 Forbidden", false, "bad host");
+    }
+    hwtest_touch();
+    return send_json(req, "200 OK", hwtest_status());
+}
+
+static esp_err_t h_hwtest_post(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    char *body = read_body(req);
+    if (!body) {
+        return send_msg(req, "400 Bad Request", false, "Send a JSON body.");
+    }
+    cJSON *root = cJSON_Parse(body);
+    free(body);
+    if (!root) {
+        return send_msg(req, "400 Bad Request", false, "That was not JSON.");
+    }
+    const cJSON *opj = cJSON_GetObjectItemCaseSensitive(root, "op");
+    const char *op = cJSON_IsString(opj) ? opj->valuestring : "";
+    if (strcmp(op, "leave") == 0) {
+        cJSON_Delete(root);
+        hwtest_leave();
+        return send_msg(req, "200 OK", true, "lights back to normal");
+    }
+    if (strcmp(op, "all") == 0) {
+        hwtest_set_all(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "on")));
+    } else if (strcmp(op, "chase") == 0) {
+        hwtest_set_chase(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "on")));
+    } else if (strcmp(op, "led") == 0) {
+        const cJSON *idx = cJSON_GetObjectItemCaseSensitive(root, "index");
+        if (!cJSON_IsNumber(idx)) {
+            cJSON_Delete(root);
+            return send_msg(req, "400 Bad Request", false, "Which light?");
+        }
+        hwtest_set_lamp((int)idx->valuedouble, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "on")));
+    } else {
+        cJSON_Delete(root);
+        return send_msg(req, "400 Bad Request", false, "Unknown test command.");
+    }
+    cJSON_Delete(root);
+    return send_json(req, "200 OK", hwtest_status());
+}
+
+/* ---------------------------------------------------------------------------
  * Start
  * ------------------------------------------------------------------------- */
 
@@ -2158,7 +2334,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 30; /* 29 registered */
+    cfg.max_uri_handlers = 40; /* 35 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2197,8 +2373,14 @@ void setup_server_start(void)
         {.uri = "/api/firmware", .method = HTTP_POST, .handler = h_firmware},
         {.uri = "/api/backup", .method = HTTP_GET, .handler = h_backup_get},
         {.uri = "/api/backup", .method = HTTP_POST, .handler = h_backup_post},
+        {.uri = "/log", .method = HTTP_GET, .handler = h_log_page},
+        {.uri = "/api/log", .method = HTTP_GET, .handler = h_log_get},
+        {.uri = "/api/log/clear", .method = HTTP_POST, .handler = h_log_clear},
+        {.uri = "/hwtest", .method = HTTP_GET, .handler = h_hwtest_page},
+        {.uri = "/api/hwtest", .method = HTTP_GET, .handler = h_hwtest_get},
+        {.uri = "/api/hwtest", .method = HTTP_POST, .handler = h_hwtest_post},
     };
-    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 30, "raise max_uri_handlers");
+    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 40, "raise max_uri_handlers");
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t e = httpd_register_uri_handler(srv, &uris[i]);
         if (e != ESP_OK) {

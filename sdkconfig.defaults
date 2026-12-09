@@ -5,6 +5,12 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+# A stuck task or a blown stack resets the chip instead of wandering off.
+# Brownout (the chip's own detector) is on at its usual threshold so a dip
+# during the speaker or Wi-Fi TX is reported as a brownout, not "unknown".
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_ESP_BROWNOUT_DET=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y

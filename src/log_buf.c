@@ -1,5 +1,7 @@
 #include "log_buf.h"
 
+#include "boot_diag.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -117,6 +119,12 @@ static int log_vprintf(const char *fmt, va_list ap)
         }
         if (cut) {
             append_locked("\n", 1);
+        }
+        if (take > 0) {
+            boot_diag_note(s_fmt, take);
+        }
+        if (cut) {
+            boot_diag_note("\n", 1);
         }
         portEXIT_CRITICAL(&s_mux);
     }

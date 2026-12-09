@@ -12,74 +12,24 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "boot_diag.h"
 #include "config_store.h"
 #include "sip.h"
 #include "wifi.h"
 
 static const char *TAG = "health";
 
-static char s_code[16] = "poweron";
-static char s_text[96] = "Power was turned on";
 static int64_t s_offline_ms;
 static bool s_confirmed;
 
-static void remember(const char *code, const char *text)
-{
-    snprintf(s_code, sizeof(s_code), "%s", code);
-    snprintf(s_text, sizeof(s_text), "%s", text);
-}
-
-static void remember_reset_reason(void)
-{
-    switch (esp_reset_reason()) {
-    case ESP_RST_POWERON:
-        remember("poweron", "Power was turned on");
-        break;
-    case ESP_RST_SW:
-        remember("software", "The phone restarted itself");
-        break;
-    case ESP_RST_PANIC:
-        remember("panic", "A software crash");
-        break;
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_WDT:
-        remember("watchdog", "A task was stuck, so the watchdog restarted the phone");
-        break;
-    case ESP_RST_BROWNOUT:
-        remember("brownout", "The power dipped");
-        break;
-    case ESP_RST_USB:
-        remember("usb", "Restarted over USB");
-        break;
-    case ESP_RST_DEEPSLEEP:
-        remember("sleep", "Woke from sleep");
-        break;
-    default:
-        remember("unknown", "Restarted");
-        break;
-    }
-}
-
-static void apply_saved_why(const char *why)
-{
-    if (strcmp(why, "ota") == 0) {
-        remember("ota", "Firmware update");
-    } else if (strcmp(why, "offline") == 0) {
-        remember("offline", "The phone was off Wi-Fi for 30 minutes");
-    } else if (strcmp(why, "factory") == 0) {
-        remember("factory", "Factory reset");
-    }
-}
-
 const char *health_boot_text(void)
 {
-    return s_text;
+    return boot_diag_text();
 }
 
 const char *health_boot_code(void)
 {
-    return s_code;
+    return boot_diag_code();
 }
 
 void health_feed(void)
@@ -89,8 +39,10 @@ void health_feed(void)
 
 void health_restart(const char *why)
 {
-    config_set_boot_why(why ? why : "");
-    ESP_LOGW(TAG, "restarting (%s)", why ? why : "");
+    const char *token = why && why[0] ? why : "esp_restart";
+    boot_diag_set_why(token);
+    config_set_boot_why(token);
+    ESP_LOGW(TAG, "restarting (%s)", token);
     esp_restart();
     while (1) {
     }
@@ -138,21 +90,25 @@ void health_poll(void)
 static void health_task(void *arg)
 {
     (void)arg;
+    int ticks = 0;
     while (1) {
         health_poll();
+        ticks++;
+        if (ticks % 60 == 0) {
+            boot_diag_alive((uint32_t)(esp_timer_get_time() / 1000000));
+        }
+        if (ticks % 300 == 0) {
+            boot_diag_log_resources();
+        }
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 
 void health_init(void)
 {
-    remember_reset_reason();
     char why[16];
     config_take_boot_why(why, sizeof(why));
-    if (why[0]) {
-        apply_saved_why(why);
-    }
-    ESP_LOGI(TAG, "last restart: %s (%s)", s_text, s_code);
+    boot_diag_finish(why);
     if (xTaskCreatePinnedToCore(health_task, "health", 4096, NULL, 2, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "health task did not start");
     }

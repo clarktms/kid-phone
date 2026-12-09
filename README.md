@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.9. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.10. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.9 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.10 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.9.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.10.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.10 keeps the 0.9.9 microphone path and adds a fixed boost. On the hook card, **Mic boost** is 0, +3, +6, +9, or +12 dB, saved on the phone, default +6 dB. It is applied after the filter and before mu-law, and it does not change on its own. A sample that would pass full scale is cut, and the one-second line counts those as `limited N` and prints `gain 6.0 dB`. The USB mic volume stays at 35%. The test tone is not boosted. The same build records why the phone rebooted: the status card's first line, and **Before the last reboot** on the setup page and on `/log`. A boot counts up, the previous boot's last-alive time is kept, and a crash stores the task and a short backtrace. Heap and stack free space are logged about every 5 minutes. Brownout detection and stack canaries stay on. The only restart the phone chooses by itself is after 30 minutes with Wi-Fi saved, no call up, and no connection. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
 0.9.9 sends the mic at unity gain. The 0.9.8 digital gain chased every spike to full scale (the log showed the gain jumping between about 2 and 16, and the output sitting on the soft knee), which is what the cell heard as garble. The one-second line now says `gain 1.0`. On the hook card, **Send test tone instead of mic** (off unless ticked) replaces the microphone with a 1 kHz tone at about −12 dBFS on the same encoder and RTP path. **Record 5 s of the mic** (and the first 5 seconds of a call) can be downloaded as `mic_raw.wav` and `mic_8k.wav`. The USB mic volume stays at 35% of this handset's range. A log-only mute read that can stall the USB control pipe on some handsets is removed. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 

@@ -55,6 +55,7 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "boot_diag.h"
 #include "hwtest.h"
 #include "log_buf.h"
 #include "health.h"
@@ -979,6 +980,7 @@ static void button_task(void *arg)
 
 void app_main(void)
 {
+    boot_diag_prepare();
     log_buf_install();
     ESP_LOGI(TAG, "kid_phone: button i calls contact i");
     ESP_LOGI(TAG, "Buttons (to GND): press = call / hang up, holding does nothing (secret message buttons: "

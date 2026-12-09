@@ -164,7 +164,7 @@ typedef struct {
     app_mode_t last_mode;
 
     /* stats, reset every period */
-    uint32_t frames_in, frames_out, underruns, overruns, tx_fail, clips;
+    uint32_t frames_in, frames_out, underruns, overruns, tx_fail, clips, limited;
     int peak;
     int64_t sum_sq;
     uint32_t n_sq;
@@ -516,11 +516,47 @@ static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool 
     resampler_interp_process(&E.itp, s_blk_tel, n8, out);
 }
 
+/* Fixed boost, Q10. 0 dB is 1024. +6 dB is the default. */
+static int32_t mic_gain_q10(uint8_t db)
+{
+    switch (db) {
+    case 0:
+        return 1024;
+    case 3:
+        return 1446;
+    case 9:
+        return 2886;
+    case 12:
+        return 4077;
+    default:
+        return 2043;
+    }
+}
+
+/* After the decimator, before mu-law. A sample past full scale is cut and
+ * counted. The gain does not move from one sample to the next. */
+static void apply_mic_boost(int16_t *s, size_t n)
+{
+    const int32_t g = mic_gain_q10(config_mic_boost_db());
+    for (size_t i = 0; i < n; i++) {
+        int32_t y = ((int32_t)s[i] * g) >> 10;
+        if (y > 32767) {
+            y = 32767;
+            E.limited++;
+        } else if (y < -32768) {
+            y = -32768;
+            E.limited++;
+        }
+        s[i] = (int16_t)y;
+    }
+}
+
 /*
  * Call: the mode B pipeline split in two halves around the network.
- *   mic -> decimate to 8 kHz -> mu-law -> RTP sender (stream buffer)
+ *   mic -> decimate to 8 kHz -> fixed boost -> mu-law -> RTP sender
  *   jitter buffer -> mu-law decode -> interpolate to the earpiece rate
  * The jitter buffer returns silence until early media or the answer arrives.
+ * The boost is a constant. The test tone replaces the mic and is not boosted.
  */
 static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
@@ -528,8 +564,12 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
     E.clips += resampler_take_clips(&E.dec);
     /* Same encode and RTP path, with the mic replaced by a steady tone.
      * The 8 kHz capture below records whatever is about to be encoded. */
+    /* The test tone stays at -12 dBFS so a clean-or-not check is not also
+     * a level check. The boost is only the microphone. */
     if (config_mic_test_tone()) {
         fill_test_tone(s_blk_tel, n8);
+    } else {
+        apply_mic_boost(s_blk_tel, n8);
     }
     cap_on_8k(s_blk_tel, n8);
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
@@ -878,18 +918,20 @@ static void print_stats(app_mode_t mode, int window_ms)
     const unsigned int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     /* During a call this is once a second, so a dead mic shows up as
      * "in 0" and the read error (timeout = the driver ring is empty).
-     * peak/rms are the USB samples. The call path sends them at gain 1. */
+     * peak/rms are the USB samples. gain is the fixed boost. limited is
+     * how many samples that boost cut at full scale. */
     ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
              " | mic peak %d (%.1f dBFS) rms %.1f dBFS clips %" PRIu32
-             " | gain 1.0%s%s%s | jitter buf %u | internal free %u largest %u",
+             " | gain %.1f dB limited %" PRIu32 "%s%s%s | jitter buf %u | internal free %u largest %u",
              window_ms, app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
              E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, rms_db, E.clips,
+             (double)config_mic_boost_db(), E.limited,
              config_mic_test_tone() ? " test-tone" : "",
              E.frames_in == 0 && E.have_mic ? " read " : "",
              E.frames_in == 0 && E.have_mic ? esp_err_to_name(s_mic_read_err) : "",
              (unsigned)s_mr_count, int_free, int_largest);
-    E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = E.clips = 0;
+    E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = E.clips = E.limited = 0;
     E.peak = 0;
     E.sum_sq = 0;
     E.n_sq = 0;

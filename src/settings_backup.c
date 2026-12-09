@@ -188,6 +188,7 @@ char *settings_backup_json(bool with_passwords)
     cJSON_AddBoolToObject(hook, "nc", c->hook_nc);
     cJSON_AddBoolToObject(root, "dial_common_3v3", c->dial_common_3v3);
     cJSON_AddBoolToObject(root, "mic_test_tone", c->mic_test_tone);
+    cJSON_AddNumberToObject(root, "mic_boost_db", c->mic_boost_db);
     cJSON *rg = cJSON_AddObjectToObject(root, "ringer");
     cJSON_AddNumberToObject(rg, "bclk", c->ring_bclk);
     cJSON_AddNumberToObject(rg, "ws", c->ring_ws);
@@ -404,6 +405,7 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     bool do_wifi = false, do_contacts = false, do_pins = false, do_hook = false, do_ring = false;
     bool do_dial = false;
     bool do_tone = false;
+    bool do_boost = false;
     bool do_low = false;
     bool do_bed = false, do_secret = false, do_lang = false, do_min = false, do_em = false;
     bool do_account = false, do_key = false, do_policy = false, do_prog = false;
@@ -526,6 +528,19 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
         } else if (have) {
             next->mic_test_tone = tone;
             do_tone = true;
+        }
+    }
+    if (ok && field(root, "mic_boost_db")) {
+        int db = next->mic_boost_db;
+        bool have = false;
+        if (!take_int(root, "mic_boost_db", &db, &have, 0, 12, err, err_n, "Mic boost")) {
+            ok = false;
+        } else if (have && db != 0 && db != 3 && db != 6 && db != 9 && db != 12) {
+            note(err, err_n, "Mic boost is 0, +3, +6, +9, or +12 dB.");
+            ok = false;
+        } else if (have) {
+            next->mic_boost_db = (uint8_t)db;
+            do_boost = true;
         }
     }
     if (ok && field(root, "ringer")) {
@@ -740,6 +755,10 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     }
     if (ok && do_tone && config_set_mic_test_tone(next->mic_test_tone) != ESP_OK) {
         note(err, err_n, "The mic test tone could not be saved. Try again.");
+        ok = false;
+    }
+    if (ok && do_boost && config_set_mic_boost_db(next->mic_boost_db) != ESP_OK) {
+        note(err, err_n, "The mic boost could not be saved. Try again.");
         ok = false;
     }
     if (ok && do_ring && config_set_ring(next->ring_tone, next->ring_vol) != ESP_OK) {

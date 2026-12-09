@@ -107,6 +107,8 @@ a.jump { color: var(--accent); font-size: 14px; font-weight: 600; white-space: n
 #attempts ul { list-style: none; padding: 0; margin: 0; }
 #attempts li { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 #attempts li:last-child { border-bottom: 0; }
+#preboot-log { background: #111; color: #d6f5e3; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: 8px; padding: 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #attempts li .bad { font-weight: 600; }
 .pinrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .pinrow:last-child { border-bottom: 0; }
@@ -127,6 +129,12 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
 
   <section class="card">
     <h2>Status</h2>
+    <div class="row"><span>Last reboot</span><span id="s-boot">...</span></div>
+    <p class="hint" id="s-boot-detail"></p>
+    <details id="preboot">
+      <summary>Before the last reboot</summary>
+      <pre id="preboot-log">Loading…</pre>
+    </details>
     <div class="row"><span>WiFi</span><span><span id="s-wifi">...</span><a class="jump" href="#c-wifi" id="l-wifi">WiFi settings</a></span></div>
     <div class="row"><span>Phone service</span><span id="s-tw">...</span></div>
     <div class="row"><span>Handset</span><span id="s-hs">...</span></div>
@@ -136,7 +144,6 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row"><span>Incoming calls</span><span id="s-reg">...</span></div>
     <div class="row"><span>Firmware</span><span id="s-fw">...</span></div>
     <div class="row"><span>Tools</span><span><a class="jump" href="/log">Log</a><a class="jump" href="/hwtest">Button and light test</a></span></div>
-    <div class="row"><span>Last restart</span><span id="s-boot">...</span></div>
     <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
@@ -283,6 +290,15 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label class="toggle"><input type="checkbox" id="hw-nc"> The resting handset opens the switch (COM and NC)</label>
     <label class="toggle"><input type="checkbox" id="hw-dial3v3"> Dial common wired to 3.3 V (LEDs reversed)</label>
     <p class="hint">Off unless ticked, and saved on the phone. Tick this only after the XH6 dial-common wire is moved from GND to 3.3 V, because the ten LEDs were soldered backwards. Those lights then turn on when their pin is low, and those buttons read pressed when their pin is high. The hook stays on GPIO 21 to GND. The dial board's ground pour is then live at 3.3 V and must not touch ground.</p>
+    <label for="hw-micdb">Mic boost</label>
+    <select id="hw-micdb">
+      <option value="0">0 dB</option>
+      <option value="3">+3 dB</option>
+      <option value="6">+6 dB</option>
+      <option value="9">+9 dB</option>
+      <option value="12">+12 dB</option>
+    </select>
+    <p class="hint">Fixed gain on a call, after the filter and before the audio is sent. Default +6 dB. It does not move on its own. A sample that would pass full scale is cut, and the one-second log counts those as <b>limited</b>. The test tone is not boosted. The next call uses a saved change; no restart.</p>
     <label class="toggle"><input type="checkbox" id="hw-mictone"> Send test tone instead of mic</label>
     <p class="hint">Off unless ticked, and saved on the phone. While ticked, a call sends a steady 1 kHz tone at about −12 dBFS instead of the handset microphone, through the same encoder and RTP. A clean tone on the cell means the network path is fine. The next call uses it; no restart.</p>
     <button type="button" class="secondary" id="b-mic-rec">Record 5 s of the mic</button>
@@ -953,6 +969,13 @@ function render() {
   const ver = $("fw-ver");
   if (ver) ver.textContent = st.firmware || "";
   setText("s-boot", (st.boot && st.boot.text) || "...");
+  $("s-boot-detail").textContent = (st.boot && st.boot.detail) || "";
+  if (!window.__prevBoot) {
+    window.__prevBoot = true;
+    fetch("/api/log/prev", {cache: "no-store"}).then((r) => r.json()).then((j) => {
+      $("preboot-log").textContent = (j && j.text) ? j.text : "(nothing kept from before this boot)";
+    }).catch(() => { $("preboot-log").textContent = "Could not load it."; });
+  }
   if (!fwBusy) $("b-fw").disabled = (st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
   const set = st.settings || {};
   const mm = $("maxmin");
@@ -1748,11 +1771,13 @@ function renderHardware() {
   $("hw-nc").checked = !!hook.nc;
   $("hw-dial3v3").checked = !!h.dial_common_3v3;
   $("hw-mictone").checked = !!h.mic_test_tone;
+  const db = [0, 3, 6, 9, 12].indexOf(Number(h.mic_boost_db)) >= 0 ? String(h.mic_boost_db) : "6";
+  $("hw-micdb").value = db;
   hwSig = sig;
 }
 
 function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
-["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3", "hw-mictone"].forEach((id) => $(id).addEventListener("change", hwTouch));
+["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3", "hw-mictone", "hw-micdb"].forEach((id) => $(id).addEventListener("change", hwTouch));
 
 $("b-hw").addEventListener("click", async () => {
   $("b-hw").disabled = true;
@@ -1761,6 +1786,7 @@ $("b-hw").addEventListener("click", async () => {
     ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
     dial_common_3v3: $("hw-dial3v3").checked,
     mic_test_tone: $("hw-mictone").checked,
+    mic_boost_db: Number($("hw-micdb").value),
   };
   let r;
   try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }

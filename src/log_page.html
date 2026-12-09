@@ -25,9 +25,11 @@ a { color: var(--accent); font-weight: 600; }
 button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent);
   background: var(--accent); color: var(--accent-ink); cursor: pointer; margin: 0 8px 0 0; }
 button.secondary { background: transparent; color: var(--accent); }
-#log { background: #111; color: #d6f5e3; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  border-radius: 10px; padding: 12px; height: min(70vh, 640px); overflow: auto; white-space: pre-wrap;
+#log, #prev { background: #111; color: #d6f5e3; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: 10px; padding: 12px; overflow: auto; white-space: pre-wrap;
   overflow-wrap: anywhere; margin: 12px 0 0; }
+#log { height: min(70vh, 640px); }
+#prev { max-height: 280px; }
 .hint { color: var(--muted); font-size: 14px; min-height: 1.2em; }
 </style>
 </head>
@@ -36,6 +38,9 @@ button.secondary { background: transparent; color: var(--accent); }
   <p><a href="/">Back to setup</a></p>
   <h1>Log</h1>
   <p class="sub">The last 24 KB of what the phone prints, including call and SIP lines. This page adds new lines about once a second. Closing it does not change the phone.</p>
+  <h2>Before the last reboot</h2>
+  <p class="sub">The last 4 KB of log lines kept across a restart, panic, watchdog, or brownout. A full power removal clears it.</p>
+  <pre id="prev">Loading…</pre>
   <button type="button" id="copy">Copy all</button>
   <button type="button" class="secondary" id="clear">Clear</button>
   <p class="hint" id="msg">Waiting for the phone…</p>
@@ -122,6 +127,9 @@ document.getElementById("clear").addEventListener("click", async function () {
   notice("Cleared on the phone.");
 });
 
+fetch("/api/log/prev", {cache: "no-store"}).then((r) => r.json()).then((j) => {
+  document.getElementById("prev").textContent = (j && j.text) ? j.text : "(nothing kept from before this boot)";
+}).catch(() => { document.getElementById("prev").textContent = "Could not load it."; });
 poll();
 setInterval(poll, 1000);
 </script>

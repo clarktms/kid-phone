@@ -263,6 +263,7 @@ static void load(void)
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
+    s_cfg.mic_boost_db = 6;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }
@@ -375,6 +376,11 @@ static void load(void)
     uint8_t mt = 0;
     nvs_get_u8(h, "mic_tone", &mt);
     s_cfg.mic_test_tone = mt == 1;
+    uint8_t mb = 6;
+    if (nvs_get_u8(h, "mic_db", &mb) != ESP_OK || (mb != 0 && mb != 3 && mb != 6 && mb != 9 && mb != 12)) {
+        mb = 6;
+    }
+    s_cfg.mic_boost_db = mb;
     uint8_t rb = 0, rw = 0, rd = 0;
     nvs_get_u8(h, "ring_bclk", &rb);
     nvs_get_u8(h, "ring_ws", &rw);
@@ -1422,6 +1428,53 @@ esp_err_t config_set_mic_test_tone(bool on)
     return ESP_OK;
 }
 
+static bool mic_boost_ok(uint8_t db)
+{
+    return db == 0 || db == 3 || db == 6 || db == 9 || db == 12;
+}
+
+uint8_t config_mic_boost_db(void)
+{
+    lock();
+    const uint8_t db = s_cfg.mic_boost_db;
+    unlock();
+    return mic_boost_ok(db) ? db : 6;
+}
+
+esp_err_t config_set_mic_boost_db(uint8_t db)
+{
+    if (!mic_boost_ok(db)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const uint8_t cur = s_cfg.mic_boost_db;
+    unlock();
+    if (cur == db) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u8(h, "mic_db", db);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.mic_boost_db = db;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the mic boost failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 esp_err_t config_set_ring(uint8_t tone, uint8_t volume)
 {
     if (!ring_tone_valid(tone) || volume > RING_VOL_MAX) {
@@ -1577,6 +1630,7 @@ esp_err_t config_factory_reset(void)
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
+    s_cfg.mic_boost_db = 6;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }

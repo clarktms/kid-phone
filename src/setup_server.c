@@ -19,6 +19,7 @@
 
 #include "app_config.h"
 #include "audio_engine.h"
+#include "boot_diag.h"
 #include "call_allow.h"
 #include "config_store.h"
 #include "health.h"
@@ -347,6 +348,9 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON *boot = cJSON_AddObjectToObject(o, "boot");
     cJSON_AddStringToObject(boot, "code", health_boot_code());
     cJSON_AddStringToObject(boot, "text", health_boot_text());
+    cJSON_AddStringToObject(boot, "detail", boot_diag_detail());
+    cJSON_AddNumberToObject(boot, "count", boot_diag_count());
+    cJSON_AddNumberToObject(boot, "prev_uptime_s", boot_diag_prev_uptime_s());
 
     wifi_json(cJSON_AddObjectToObject(o, "wifi"));
 
@@ -453,6 +457,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(hw, "preset10", preset10);
     cJSON_AddBoolToObject(hw, "dial_common_3v3", c->dial_common_3v3);
     cJSON_AddBoolToObject(hw, "mic_test_tone", c->mic_test_tone);
+    cJSON_AddNumberToObject(hw, "mic_boost_db", c->mic_boost_db);
     secret_json(cJSON_AddObjectToObject(o, "secret"), &c->secret);
     config_wipe(c);
     free(c);
@@ -1229,6 +1234,8 @@ static esp_err_t h_hardware(httpd_req_t *req)
     bool dial_3v3 = config_dial_common_3v3();
     bool tone_seen = false;
     bool mic_tone = config_mic_test_tone();
+    bool boost_seen = false;
+    int mic_boost = config_mic_boost_db();
     const cJSON *h = cJSON_GetObjectItem(j, "hook");
     if (cJSON_IsObject(h)) {
         touch = true;
@@ -1275,9 +1282,18 @@ static esp_err_t h_hardware(httpd_req_t *req)
         tone_seen = true;
         mic_tone = cJSON_IsTrue(mt);
     }
+    const cJSON *mb = cJSON_GetObjectItem(j, "mic_boost_db");
+    if (cJSON_IsNumber(mb)) {
+        touch = true;
+        boost_seen = true;
+        mic_boost = mb->valueint;
+    }
     cJSON_Delete(j);
     if (!touch) {
         return send_msg(req, "400 Bad Request", false, "Nothing to save.");
+    }
+    if (boost_seen && mic_boost != 0 && mic_boost != 3 && mic_boost != 6 && mic_boost != 9 && mic_boost != 12) {
+        return send_msg(req, "400 Bad Request", false, "Mic boost is 0, +3, +6, +9, or +12 dB.");
     }
     if (hook && bclk && (hook == bclk || hook == ws || hook == dout)) {
         return send_msg(req, "400 Bad Request", false, "The hook switch and the ringer need different pins.");
@@ -1310,9 +1326,13 @@ static esp_err_t h_hardware(httpd_req_t *req)
         return send_msg(req, "500 Internal Server Error", false,
                         "The hook and ringer were saved, but the test tone was not. Try again.");
     }
-    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s, mic test tone %s", hook,
-             hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND",
-             mic_tone ? "on" : "off");
+    if (boost_seen && config_set_mic_boost_db((uint8_t)mic_boost) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false,
+                        "The hook and ringer were saved, but the mic boost was not. Try again.");
+    }
+    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s, mic test tone %s, mic boost %d dB",
+             hook, hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND",
+             mic_tone ? "on" : "off", mic_boost);
     return send_msg(req, "200 OK", true, "Saved. The hook switch and ringer work on these pins now.");
 }
 
@@ -2245,6 +2265,17 @@ static esp_err_t h_mic_record(httpd_req_t *req)
     return send_msg(req, "409 Conflict", false, "A recording is being downloaded, or there is no memory. Try again.");
 }
 
+static esp_err_t h_log_prev(httpd_req_t *req)
+{
+    if (!host_ok(req)) {
+        return send_msg(req, "403 Forbidden", false, "bad host");
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "text", boot_diag_prev_log());
+    cJSON_AddStringToObject(o, "detail", boot_diag_detail());
+    return send_json(req, "200 OK", o);
+}
+
 static esp_err_t h_log_page(httpd_req_t *req)
 {
     return send_html(req, log_page_start, log_page_end);
@@ -2420,7 +2451,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 48; /* 38 registered */
+    cfg.max_uri_handlers = 48; /* 39 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2461,6 +2492,7 @@ void setup_server_start(void)
         {.uri = "/api/backup", .method = HTTP_POST, .handler = h_backup_post},
         {.uri = "/log", .method = HTTP_GET, .handler = h_log_page},
         {.uri = "/api/log", .method = HTTP_GET, .handler = h_log_get},
+        {.uri = "/api/log/prev", .method = HTTP_GET, .handler = h_log_prev},
         {.uri = "/api/log/clear", .method = HTTP_POST, .handler = h_log_clear},
         {.uri = "/hwtest", .method = HTTP_GET, .handler = h_hwtest_page},
         {.uri = "/api/hwtest", .method = HTTP_GET, .handler = h_hwtest_get},

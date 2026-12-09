@@ -26,3 +26,6 @@ idf_component_register(SRCS ${app_sources}
                                 esp_wifi esp_netif esp_event nvs_flash lwip mbedtls
                                 esp_http_client esp_http_server json esp_driver_uart esp_app_format esp-tls
                                 esp_partition heap app_update spi_flash)
+
+# Capture the panic frame into RTC memory before the IDF handler reboots.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

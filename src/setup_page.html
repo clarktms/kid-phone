@@ -283,6 +283,10 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label class="toggle"><input type="checkbox" id="hw-nc"> The resting handset opens the switch (COM and NC)</label>
     <label class="toggle"><input type="checkbox" id="hw-dial3v3"> Dial common wired to 3.3 V (LEDs reversed)</label>
     <p class="hint">Off unless ticked, and saved on the phone. Tick this only after the XH6 dial-common wire is moved from GND to 3.3 V, because the ten LEDs were soldered backwards. Those lights then turn on when their pin is low, and those buttons read pressed when their pin is high. The hook stays on GPIO 21 to GND. The dial board's ground pour is then live at 3.3 V and must not touch ground.</p>
+    <label class="toggle"><input type="checkbox" id="hw-mictone"> Send test tone instead of mic</label>
+    <p class="hint">Off unless ticked, and saved on the phone. While ticked, a call sends a steady 1 kHz tone at about −12 dBFS instead of the handset microphone, through the same encoder and RTP. A clean tone on the cell means the network path is fine. The next call uses it; no restart.</p>
+    <button type="button" class="secondary" id="b-mic-rec">Record 5 s of the mic</button>
+    <p class="hint">Lift the handset, then press this. A call also stores its first 5 seconds. Then download <a href="/mic_raw.wav">mic_raw.wav</a> (the USB mic) and <a href="/mic_8k.wav">mic_8k.wav</a> (the 8 kHz signal that is encoded). With the test tone ticked, the 8 kHz file is the tone and the raw file is still the mic.</p>
     <label for="hw-bclk">Ringer BCLK</label>
     <select id="hw-bclk"></select>
     <label for="hw-ws">Ringer LRC</label>
@@ -1743,11 +1747,12 @@ function renderHardware() {
   hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
   $("hw-nc").checked = !!hook.nc;
   $("hw-dial3v3").checked = !!h.dial_common_3v3;
+  $("hw-mictone").checked = !!h.mic_test_tone;
   hwSig = sig;
 }
 
 function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
-["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3"].forEach((id) => $(id).addEventListener("change", hwTouch));
+["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3", "hw-mictone"].forEach((id) => $(id).addEventListener("change", hwTouch));
 
 $("b-hw").addEventListener("click", async () => {
   $("b-hw").disabled = true;
@@ -1755,12 +1760,21 @@ $("b-hw").addEventListener("click", async () => {
     hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
     ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
     dial_common_3v3: $("hw-dial3v3").checked,
+    mic_test_tone: $("hw-mictone").checked,
   };
   let r;
   try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }
   $("b-hw").disabled = false;
   $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
   if (r.ok) { hwDirty = false; hwSig = null; kick(); }
+});
+
+$("b-mic-rec").addEventListener("click", async () => {
+  $("b-mic-rec").disabled = true;
+  let r;
+  try { r = await api("/api/mic/record", {}); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-mic-rec").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Recording.") : (r.j.error || "Could not record. Try again.");
 });
 
 $("b-preset").addEventListener("click", async () => {

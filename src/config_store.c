@@ -372,6 +372,9 @@ static void load(void)
     uint8_t d3 = 0;
     nvs_get_u8(h, "dial_3v3", &d3);
     s_cfg.dial_common_3v3 = d3 == 1;
+    uint8_t mt = 0;
+    nvs_get_u8(h, "mic_tone", &mt);
+    s_cfg.mic_test_tone = mt == 1;
     uint8_t rb = 0, rw = 0, rd = 0;
     nvs_get_u8(h, "ring_bclk", &rb);
     nvs_get_u8(h, "ring_ws", &rw);
@@ -1375,6 +1378,45 @@ esp_err_t config_set_dial_common_3v3(bool on)
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "saving dial common failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+bool config_mic_test_tone(void)
+{
+    lock();
+    const bool on = s_cfg.mic_test_tone;
+    unlock();
+    return on;
+}
+
+esp_err_t config_set_mic_test_tone(bool on)
+{
+    lock();
+    const bool cur = s_cfg.mic_test_tone;
+    unlock();
+    if (cur == on) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = on ? nvs_set_u8(h, "mic_tone", 1) : erase_key(h, "mic_tone");
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.mic_test_tone = on;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the mic test tone failed: %s", esp_err_to_name(err));
         return ESP_FAIL;
     }
     return ESP_OK;

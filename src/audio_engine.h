@@ -14,4 +14,17 @@
  */
 #pragma once
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 void audio_engine_start(void);
+
+/* Record 5 s of the mic (raw rate and the 8 kHz signal that is encoded).
+ * A call starts this on its own. Returns false if a download is in progress
+ * or PSRAM could not be allocated. */
+bool audio_mic_capture_begin(void);
+
+/* While this returns true the buffers stay put. Call release after the send. */
+bool audio_mic_wav_acquire(bool raw, const int16_t **pcm, size_t *n, uint32_t *rate);
+void audio_mic_wav_release(void);

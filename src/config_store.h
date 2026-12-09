@@ -204,6 +204,7 @@ typedef struct {
     uint8_t hook_gpio;     /* 0 = no hook switch */
     bool hook_nc;          /* NC wiring: on-hook reads high */
     bool dial_common_3v3;  /* dial_3v3: dial common on 3.3 V. Missing = off */
+    bool mic_test_tone;    /* mic_tone: 1 kHz on the call instead of the mic. Missing = off */
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;
@@ -358,6 +359,10 @@ esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, 
  * backwards. Off (missing) leaves the original GND common. */
 bool config_dial_common_3v3(void);
 esp_err_t config_set_dial_common_3v3(bool on);
+
+/* Send a 1 kHz tone instead of the mic on a call. Missing = off. */
+bool config_mic_test_tone(void);
+esp_err_t config_set_mic_test_tone(bool on);
 
 /* Phone ringtone and volume. tone is a built-in or a custom id, not FOLLOW. */
 esp_err_t config_set_ring(uint8_t tone, uint8_t volume);

@@ -18,6 +18,7 @@
 #include "mdns.h"
 
 #include "app_config.h"
+#include "audio_engine.h"
 #include "call_allow.h"
 #include "config_store.h"
 #include "health.h"
@@ -38,6 +39,7 @@
 #include "smtp.h"
 #include "twilio_provision.h"
 #include "usb_audio.h"
+#include "wav.h"
 #include "wifi.h"
 
 static const char *TAG = "setup";
@@ -450,6 +452,7 @@ static esp_err_t h_status(httpd_req_t *req)
                           c->ring_dout == APP_PRESET_10_I2S_DOUT;
     cJSON_AddBoolToObject(hw, "preset10", preset10);
     cJSON_AddBoolToObject(hw, "dial_common_3v3", c->dial_common_3v3);
+    cJSON_AddBoolToObject(hw, "mic_test_tone", c->mic_test_tone);
     secret_json(cJSON_AddObjectToObject(o, "secret"), &c->secret);
     config_wipe(c);
     free(c);
@@ -1224,6 +1227,8 @@ static esp_err_t h_hardware(httpd_req_t *req)
     bool touch = false;
     bool dial_seen = false;
     bool dial_3v3 = config_dial_common_3v3();
+    bool tone_seen = false;
+    bool mic_tone = config_mic_test_tone();
     const cJSON *h = cJSON_GetObjectItem(j, "hook");
     if (cJSON_IsObject(h)) {
         touch = true;
@@ -1264,6 +1269,12 @@ static esp_err_t h_hardware(httpd_req_t *req)
         dial_seen = true;
         dial_3v3 = cJSON_IsTrue(d3);
     }
+    const cJSON *mt = cJSON_GetObjectItem(j, "mic_test_tone");
+    if (cJSON_IsBool(mt)) {
+        touch = true;
+        tone_seen = true;
+        mic_tone = cJSON_IsTrue(mt);
+    }
     cJSON_Delete(j);
     if (!touch) {
         return send_msg(req, "400 Bad Request", false, "Nothing to save.");
@@ -1295,8 +1306,13 @@ static esp_err_t h_hardware(httpd_req_t *req)
         return send_msg(req, "500 Internal Server Error", false,
                         "The hook and ringer were saved, but the dial option was not. Try again.");
     }
-    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s", hook,
-             hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND");
+    if (tone_seen && config_set_mic_test_tone(mic_tone) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false,
+                        "The hook and ringer were saved, but the test tone was not. Try again.");
+    }
+    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s, mic test tone %s", hook,
+             hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND",
+             mic_tone ? "on" : "off");
     return send_msg(req, "200 OK", true, "Saved. The hook switch and ringer work on these pins now.");
 }
 
@@ -2172,6 +2188,63 @@ static esp_err_t send_html(httpd_req_t *req, const char *start, const char *end)
     return httpd_resp_send(req, start, end - start - 1);
 }
 
+static esp_err_t send_pcm_wav(httpd_req_t *req, const char *filename, const int16_t *pcm, size_t n, uint32_t rate)
+{
+    httpd_resp_set_type(req, "audio/wav");
+    char disp[80];
+    snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", filename);
+    httpd_resp_set_hdr(req, "Content-Disposition", disp);
+    uint8_t hdr[WAV_HEADER_BYTES];
+    wav_header(hdr, rate, n);
+    if (httpd_resp_send_chunk(req, (const char *)hdr, WAV_HEADER_BYTES) != ESP_OK) {
+        httpd_resp_send_chunk(req, NULL, 0);
+        return ESP_FAIL;
+    }
+    const uint8_t *p = (const uint8_t *)pcm;
+    size_t left = n * sizeof(int16_t);
+    while (left) {
+        const size_t chunk = left > 4096 ? 4096 : left;
+        if (httpd_resp_send_chunk(req, (const char *)p, chunk) != ESP_OK) {
+            httpd_resp_send_chunk(req, NULL, 0);
+            return ESP_FAIL;
+        }
+        p += chunk;
+        left -= chunk;
+    }
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+static esp_err_t h_mic_wav(httpd_req_t *req)
+{
+    if (!host_ok(req)) {
+        return send_msg(req, "403 Forbidden", false, "bad host");
+    }
+    const bool raw = strstr(req->uri, "raw") != NULL;
+    const int16_t *pcm = NULL;
+    size_t n = 0;
+    uint32_t rate = 0;
+    if (!audio_mic_wav_acquire(raw, &pcm, &n, &rate)) {
+        httpd_resp_set_status(req, "404 Not Found");
+        httpd_resp_set_type(req, "text/plain");
+        return httpd_resp_send(req, "No recording yet. Lift the handset and press Record 5 s of the mic, or place a call.",
+                               HTTPD_RESP_USE_STRLEN);
+    }
+    const esp_err_t err = send_pcm_wav(req, raw ? "mic_raw.wav" : "mic_8k.wav", pcm, n, rate);
+    audio_mic_wav_release();
+    return err;
+}
+
+static esp_err_t h_mic_record(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    if (audio_mic_capture_begin()) {
+        return send_msg(req, "200 OK", true, "Recording 5 seconds. Then download the two files below.");
+    }
+    return send_msg(req, "409 Conflict", false, "A recording is being downloaded, or there is no memory. Try again.");
+}
+
 static esp_err_t h_log_page(httpd_req_t *req)
 {
     return send_html(req, log_page_start, log_page_end);
@@ -2347,7 +2420,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 40; /* 35 registered */
+    cfg.max_uri_handlers = 48; /* 38 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2392,8 +2465,11 @@ void setup_server_start(void)
         {.uri = "/hwtest", .method = HTTP_GET, .handler = h_hwtest_page},
         {.uri = "/api/hwtest", .method = HTTP_GET, .handler = h_hwtest_get},
         {.uri = "/api/hwtest", .method = HTTP_POST, .handler = h_hwtest_post},
+        {.uri = "/api/mic/record", .method = HTTP_POST, .handler = h_mic_record},
+        {.uri = "/mic_raw.wav", .method = HTTP_GET, .handler = h_mic_wav},
+        {.uri = "/mic_8k.wav", .method = HTTP_GET, .handler = h_mic_wav},
     };
-    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 40, "raise max_uri_handlers");
+    _Static_assert(sizeof(uris) / sizeof(uris[0]) <= 48, "raise max_uri_handlers");
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         esp_err_t e = httpd_register_uri_handler(srv, &uris[i]);
         if (e != ESP_OK) {

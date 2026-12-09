@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@
 
 #include "app_config.h"
 #include "app_task.h"
+#include "config_store.h"
 #include "g711.h"
 #include "modes.h"
 #include "prompts.h"
@@ -164,11 +166,8 @@ typedef struct {
     /* stats, reset every period */
     uint32_t frames_in, frames_out, underruns, overruns, tx_fail, clips;
     int peak;
-    int agc_peak;
     int64_t sum_sq;
     uint32_t n_sq;
-    float agc_gain;
-    float agc_env;
     int64_t next_stats_us;
 } engine_t;
 
@@ -190,10 +189,6 @@ static void reset_paths(void)
     mic_ring_clear();
     s_raw_carry = 0;
     E.primed = false;
-    /* +18 dB to start, so the first words are not still at -30 dBFS while
-     * the envelope catches up. The cap below is +24 dB. */
-    E.agc_gain = 8.0f;
-    E.agc_env = 0.0f;
     if (E.tel_ok) {
         resampler_reset(&E.dec);
         resampler_reset(&E.itp);
@@ -254,6 +249,178 @@ static bool mode_keeps_mic(app_mode_t mode)
            mode == MODE_SECRET;
 }
 
+/* Five seconds of the mic, in PSRAM, for the setup page. The audio task
+ * writes only while CAP_REC. The HTTP task reads only while CAP_READY and
+ * holds s_cap_readers so a new recording waits. */
+#define CAP_SEC 5
+enum { CAP_IDLE = 0, CAP_REC = 1, CAP_READY = 2 };
+
+static int16_t *s_cap_raw;
+static int16_t *s_cap_8k;
+static size_t s_cap_raw_max;
+static size_t s_cap_8k_max;
+static size_t s_cap_raw_n;
+static size_t s_cap_8k_n;
+static uint32_t s_cap_rate;
+static bool s_cap_want_8k;
+static _Atomic int s_cap_state;
+static _Atomic int s_cap_readers;
+static float s_tone_ph;
+
+static void cap_maybe_done(void)
+{
+    if (atomic_load(&s_cap_state) != CAP_REC) {
+        return;
+    }
+    const bool raw_done = s_cap_raw_n >= s_cap_raw_max;
+    const bool k8_done = !s_cap_want_8k || s_cap_8k_n >= s_cap_8k_max;
+    if (raw_done && k8_done) {
+        atomic_store(&s_cap_state, CAP_READY);
+        ESP_LOGI(TAG, "mic capture ready: %" PRIu32 " samples at %" PRIu32 " Hz, %" PRIu32 " at 8 kHz",
+                 (uint32_t)s_cap_raw_n, s_cap_rate, (uint32_t)s_cap_8k_n);
+    }
+}
+
+static void cap_push(int16_t *dst, size_t *n, size_t max, const int16_t *src, size_t count)
+{
+    if (!dst || atomic_load(&s_cap_state) != CAP_REC || *n >= max) {
+        cap_maybe_done();
+        return;
+    }
+    size_t room = max - *n;
+    if (count > room) {
+        count = room;
+    }
+    memcpy(dst + *n, src, count * sizeof(int16_t));
+    *n += count;
+    cap_maybe_done();
+}
+
+static bool cap_alloc(uint32_t rate)
+{
+    const size_t raw_max = (size_t)rate * CAP_SEC;
+    const size_t k8_max = (size_t)TEL_RATE * CAP_SEC;
+    if (s_cap_raw && s_cap_8k && s_cap_raw_max == raw_max && s_cap_8k_max == k8_max) {
+        return true;
+    }
+    int16_t *raw = heap_caps_malloc(raw_max * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *k8 = heap_caps_malloc(k8_max * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!raw || !k8) {
+        heap_caps_free(raw);
+        heap_caps_free(k8);
+        ESP_LOGE(TAG, "mic capture: PSRAM alloc failed");
+        return false;
+    }
+    heap_caps_free(s_cap_raw);
+    heap_caps_free(s_cap_8k);
+    s_cap_raw = raw;
+    s_cap_8k = k8;
+    s_cap_raw_max = raw_max;
+    s_cap_8k_max = k8_max;
+    return true;
+}
+
+bool audio_mic_capture_begin(void)
+{
+    if (atomic_load(&s_cap_readers) != 0) {
+        return false;
+    }
+    const uint32_t rate = (E.have_mic && E.mic.rate) ? E.mic.rate : 48000;
+    if (!cap_alloc(rate)) {
+        return false;
+    }
+    const app_mode_t mode = app_mode_get();
+    s_cap_rate = rate;
+    s_cap_raw_n = 0;
+    s_cap_8k_n = 0;
+    /* 8 kHz is the call (or loopback) signal, or a decimation of the idle
+     * mic. Wideband loopback and secret recording have no 8 kHz path. */
+    s_cap_want_8k = E.tel_ok && (mode == MODE_CALL || mode == MODE_B_TELEPHONE_LOOPBACK || !mode_keeps_mic(mode));
+    atomic_store(&s_cap_state, CAP_REC);
+    ESP_LOGI(TAG, "mic capture: 5 s, raw %" PRIu32 " Hz, 8 kHz %s", rate, s_cap_want_8k ? "on" : "off");
+    return true;
+}
+
+bool audio_mic_wav_acquire(bool raw, const int16_t **pcm, size_t *n, uint32_t *rate)
+{
+    if (atomic_load(&s_cap_state) != CAP_READY) {
+        return false;
+    }
+    atomic_fetch_add(&s_cap_readers, 1);
+    if (atomic_load(&s_cap_state) != CAP_READY) {
+        atomic_fetch_sub(&s_cap_readers, 1);
+        return false;
+    }
+    if (raw) {
+        *pcm = s_cap_raw;
+        *n = s_cap_raw_n;
+        *rate = s_cap_rate;
+    } else {
+        *pcm = s_cap_8k;
+        *n = s_cap_8k_n;
+        *rate = TEL_RATE;
+    }
+    if (*pcm == NULL || *n == 0) {
+        atomic_fetch_sub(&s_cap_readers, 1);
+        return false;
+    }
+    return true;
+}
+
+void audio_mic_wav_release(void)
+{
+    atomic_fetch_sub(&s_cap_readers, 1);
+}
+
+static void cap_on_raw(const int16_t *s, size_t n)
+{
+    if (atomic_load(&s_cap_state) != CAP_REC) {
+        return;
+    }
+    cap_push(s_cap_raw, &s_cap_raw_n, s_cap_raw_max, s, n);
+    /* Dial tone and the other idle modes do not run the call decimator,
+     * so the 8 kHz file is built here. A call decimates in call_path. */
+    if (!s_cap_want_8k || mode_keeps_mic(app_mode_get()) || !E.tel_ok) {
+        return;
+    }
+    const int ratio = E.dec.ratio > 0 ? E.dec.ratio : 1;
+    int16_t tel[256];
+    size_t off = 0;
+    while (off < n && atomic_load(&s_cap_state) == CAP_REC) {
+        size_t chunk = n - off;
+        const size_t max_in = (size_t)256 * (size_t)ratio;
+        if (chunk > max_in) {
+            chunk = max_in;
+        }
+        const size_t n8 = resampler_decim_process(&E.dec, s + off, chunk, tel);
+        cap_push(s_cap_8k, &s_cap_8k_n, s_cap_8k_max, tel, n8);
+        off += chunk;
+    }
+}
+
+static void cap_on_8k(const int16_t *s, size_t n)
+{
+    if (!s_cap_want_8k || !mode_keeps_mic(app_mode_get())) {
+        return;
+    }
+    cap_push(s_cap_8k, &s_cap_8k_n, s_cap_8k_max, s, n);
+}
+
+/* 1 kHz at about -12 dBFS, phase kept across 10 ms blocks. */
+static void fill_test_tone(int16_t *s, size_t n)
+{
+    const float twopi = 6.28318530718f;
+    const float step = twopi * 1000.0f / (float)TEL_RATE;
+    const float amp = 8231.0f;
+    for (size_t i = 0; i < n; i++) {
+        s[i] = (int16_t)lrintf(amp * sinf(s_tone_ph));
+        s_tone_ph += step;
+        if (s_tone_ph >= twopi) {
+            s_tone_ph -= twopi;
+        }
+    }
+}
+
 /* Pull everything the driver has for the mic. keep stores it in the jitter ring. */
 static void drain_mic(bool keep)
 {
@@ -287,6 +454,7 @@ static void drain_mic(bool keep)
             E.n_sq++;
         }
         E.frames_in += frames;
+        cap_on_raw(s_mono_in, frames);
         if (keep) {
             /* A USB dump of old samples would otherwise sit in the ring and
              * go out late. Keep only the newest cap samples of this read. */
@@ -333,49 +501,14 @@ static bool take_mic(int16_t *dst, size_t n)
     return true;
 }
 
-/* Pull 8 kHz speech toward about -10 dBFS. Silence under about -44 dBFS
- * does not raise the gain. The ceiling is +24 dB, then a soft knee. */
-static int16_t agc_sample(int16_t s)
-{
-    float a = fabsf((float)s);
-    E.agc_env = a > E.agc_env ? a : E.agc_env * 0.997f;
-    if (E.agc_env > 200.0f) {
-        float want = 10000.0f / E.agc_env;
-        if (want > 16.0f) {
-            want = 16.0f;
-        } else if (want < 1.0f) {
-            want = 1.0f;
-        }
-        float k = want < E.agc_gain ? 0.05f : 0.002f;
-        E.agc_gain += (want - E.agc_gain) * k;
-    }
-    float y = (float)s * E.agc_gain;
-    const float knee = 26000.0f;
-    if (y > knee) {
-        y = knee + (y - knee) * 0.25f;
-    } else if (y < -knee) {
-        y = -knee + (y + knee) * 0.25f;
-    }
-    if (y > 32000.0f) {
-        y = 32000.0f;
-    } else if (y < -32000.0f) {
-        y = -32000.0f;
-    }
-    int ay = (int)fabsf(y);
-    if (ay > E.agc_peak) {
-        E.agc_peak = ay;
-    }
-    return (int16_t)lrintf(y);
-}
-
-/* mic block -> 8 kHz -> (optional mu-law round trip) -> spk rate. */
+/* mic block -> 8 kHz -> (optional mu-law round trip) -> spk rate.
+ * Unity gain. The 0.9.8 per-sample AGC is gone: it pumped 13 dB in a
+ * second and held the soft knee at full scale. */
 static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool use_ulaw)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
     E.clips += resampler_take_clips(&E.dec);
-    for (size_t i = 0; i < n8; i++) {
-        s_blk_tel[i] = agc_sample(s_blk_tel[i]);
-    }
+    cap_on_8k(s_blk_tel, n8);
     if (use_ulaw) {
         g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
         g711_ulaw_decode_buf(s_blk_ulaw, s_blk_tel, n8);
@@ -393,9 +526,12 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
     E.clips += resampler_take_clips(&E.dec);
-    for (size_t i = 0; i < n8; i++) {
-        s_blk_tel[i] = agc_sample(s_blk_tel[i]);
+    /* Same encode and RTP path, with the mic replaced by a steady tone.
+     * The 8 kHz capture below records whatever is about to be encoded. */
+    if (config_mic_test_tone()) {
+        fill_test_tone(s_blk_tel, n8);
     }
+    cap_on_8k(s_blk_tel, n8);
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
     rtp_audio_tx_push(s_blk_ulaw, n8);
 
@@ -738,24 +874,23 @@ static void print_stats(app_mode_t mode, int window_ms)
         rms = sqrtf((float)(E.sum_sq / (int64_t)E.n_sq));
     }
     float rms_db = rms > 0.0f ? 20.0f * log10f(rms / 32768.0f) : -99.0f;
-    float agc_db = E.agc_peak > 0 ? 20.0f * log10f(E.agc_peak / 32768.0f) : -99.0f;
     const unsigned int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     const unsigned int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     /* During a call this is once a second, so a dead mic shows up as
      * "in 0" and the read error (timeout = the driver ring is empty).
-     * peak/rms are the USB samples. agc peak is after the digital gain. */
+     * peak/rms are the USB samples. The call path sends them at gain 1. */
     ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
              " | mic peak %d (%.1f dBFS) rms %.1f dBFS clips %" PRIu32
-             " | agc peak %.1f dBFS gain %.1f%s%s | jitter buf %u | internal free %u largest %u",
+             " | gain 1.0%s%s%s | jitter buf %u | internal free %u largest %u",
              window_ms, app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
-             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, rms_db, E.clips, agc_db, E.agc_gain,
+             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, rms_db, E.clips,
+             config_mic_test_tone() ? " test-tone" : "",
              E.frames_in == 0 && E.have_mic ? " read " : "",
              E.frames_in == 0 && E.have_mic ? esp_err_to_name(s_mic_read_err) : "",
              (unsigned)s_mr_count, int_free, int_largest);
     E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = E.clips = 0;
     E.peak = 0;
-    E.agc_peak = 0;
     E.sum_sq = 0;
     E.n_sq = 0;
 }
@@ -764,7 +899,6 @@ static void audio_task(void *arg)
 {
     (void)arg;
     E.gen = UINT32_MAX;
-    E.agc_gain = 8.0f;
     E.last_mode = app_mode_get();
     E.next_stats_us = esp_timer_get_time() + APP_STATS_PERIOD_MS * 1000LL;
 
@@ -794,6 +928,9 @@ static void audio_task(void *arg)
                 if (mode == MODE_CALL && E.have_mic) {
                     drain_mic(false);
                     ESP_LOGI(TAG, "mic ring flushed at call start");
+                    if (!audio_mic_capture_begin()) {
+                        ESP_LOGW(TAG, "mic capture not started");
+                    }
                 }
                 E.last_mode = mode;
                 const int period = mode == MODE_CALL ? 1000 : APP_STATS_PERIOD_MS;

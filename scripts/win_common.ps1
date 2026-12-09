@@ -87,6 +87,47 @@ function Show-LogTail {
     }
 }
 
+function Add-CapturedLine {
+    param(
+        [System.Collections.Generic.List[string]]$Sink,
+        [string]$Line,
+        $Writer,
+        [bool]$Echo
+    )
+    if ($Echo) {
+        try { [Console]::Out.WriteLine($Line) } catch { }
+    }
+    [void]$Sink.Add($Line)
+    if ($null -ne $Writer) {
+        $Writer.WriteLine($Line)
+    }
+}
+
+# One completed ReadLineAsync: a string to keep, $null at end of stream.
+# Returns $true when the caller should start another read.
+function Receive-PipeTask {
+    param(
+        $Task,
+        [System.Collections.Generic.List[string]]$Sink,
+        $Writer,
+        [bool]$Echo,
+        [ref]$Open
+    )
+    if ($Task.IsFaulted) {
+        $base = $Task.Exception.GetBaseException()
+        $msg = $base.Message
+        if (-not $msg) { $msg = $base.ToString() }
+        throw $msg
+    }
+    $line = $Task.Result
+    if ($null -eq $line) {
+        $Open.Value = $false
+        return $false
+    }
+    Add-CapturedLine -Sink $Sink -Line $line -Writer $Writer -Echo $Echo
+    return $true
+}
+
 function Invoke-Native {
     param(
         [Parameter(Mandatory = $true)][string]$FileName,
@@ -95,6 +136,16 @@ function Invoke-Native {
         [string]$LogPath,
         [switch]$Quiet
     )
+
+    # Do not attach a scriptblock to OutputDataReceived / ErrorDataReceived.
+    # BeginOutputReadLine delivers those on a threadpool thread. Windows
+    # PowerShell 5.1 then throws "There is no Runspace available to run
+    # scripts in this thread" and powershell.exe exits, so the .bat only
+    # shows "Press any key". Read both pipes from this thread instead.
+    # The sync context is cleared first: a ReadLineAsync continuation posted
+    # back onto the pipeline thread deadlocks a 5.1 host that is blocked in
+    # this function. Both reads stay outstanding so a full stderr pipe cannot
+    # stall stdout.
 
     $pieces = @()
     foreach ($arg in $ArgumentList) {
@@ -105,14 +156,8 @@ function Invoke-Native {
     $writer = $null
     $proc = $null
     $lines = New-Object System.Collections.Generic.List[string]
-    $lock = New-Object Object
-    # Global so the threadpool delegate can see it. Each .bat is its own process.
-    $global:KidPhoneNativeState = @{
-        Writer = $null
-        Lock   = $lock
-        Quiet  = [bool]$Quiet
-        Lines  = $lines
-    }
+    $prevContext = $null
+    $contextCleared = $false
 
     try {
         if ($LogPath) {
@@ -123,7 +168,6 @@ function Invoke-Native {
             $utf8 = New-Object System.Text.UTF8Encoding $false
             $writer = New-Object System.IO.StreamWriter ($LogPath, $false, $utf8)
             $writer.AutoFlush = $true
-            $global:KidPhoneNativeState.Writer = $writer
         }
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -140,65 +184,81 @@ function Invoke-Native {
         $proc = New-Object System.Diagnostics.Process
         $proc.StartInfo = $psi
 
-        # param() matches DataReceivedEventHandler. $args covers a 5.1 host
-        # that leaves the event args only in $args.
-        $handler = {
-            param($sender, $e)
-            $evt = $e
-            if ($null -eq $evt -and $args.Count -ge 2) { $evt = $args[1] }
-            if ($null -eq $evt) { return }
-            $data = $evt.Data
-            if ($null -eq $data) { return }
-            $state = $global:KidPhoneNativeState
-            if ($null -eq $state) { return }
-            if (-not $state.Quiet) {
-                try { [Console]::Out.WriteLine($data) } catch { }
-            }
-            $gate = $state.Lock
-            [System.Threading.Monitor]::Enter($gate)
-            try {
-                [void]$state.Lines.Add($data)
-                $w = $state.Writer
-                if ($null -ne $w) { $w.WriteLine($data) }
-            } finally {
-                [System.Threading.Monitor]::Exit($gate)
-            }
-        }
-        $delegate = [System.Diagnostics.DataReceivedEventHandler]$handler
-        $proc.add_OutputDataReceived($delegate)
-        $proc.add_ErrorDataReceived($delegate)
-
         try {
             [void]$proc.Start()
         } catch {
+            $msg = $_.Exception.Message
+            if (-not $msg) { $msg = $_.ToString() }
             return (New-Object psobject -Property @{
                 ExitCode = 1
-                Lines    = @($_.Exception.Message)
+                Lines    = @($msg)
             })
         }
-        $proc.BeginOutputReadLine()
-        $proc.BeginErrorReadLine()
-        [void]$proc.WaitForExit()
-        # The Int32 overload waits until the async readers finish.
-        [void]$proc.WaitForExit(10000)
-        $code = $proc.ExitCode
 
-        $copied = @()
-        [System.Threading.Monitor]::Enter($lock)
-        try { $copied = $lines.ToArray() } finally { [System.Threading.Monitor]::Exit($lock) }
+        $prevContext = [System.Threading.SynchronizationContext]::Current
+        [System.Threading.SynchronizationContext]::SetSynchronizationContext($null)
+        $contextCleared = $true
+
+        $stdoutOpen = $true
+        $stderrOpen = $true
+        $echo = -not $Quiet
+        $outTask = $proc.StandardOutput.ReadLineAsync()
+        $errTask = $proc.StandardError.ReadLineAsync()
+
+        while ($stdoutOpen -or $stderrOpen) {
+            $advanced = $false
+            if ($stdoutOpen -and $outTask.IsCompleted) {
+                $advanced = $true
+                $again = Receive-PipeTask -Task $outTask -Sink $lines -Writer $writer -Echo $echo -Open ([ref]$stdoutOpen)
+                if ($again) {
+                    $outTask = $proc.StandardOutput.ReadLineAsync()
+                }
+            }
+            if ($stderrOpen -and $errTask.IsCompleted) {
+                $advanced = $true
+                $again = Receive-PipeTask -Task $errTask -Sink $lines -Writer $writer -Echo $echo -Open ([ref]$stderrOpen)
+                if ($again) {
+                    $errTask = $proc.StandardError.ReadLineAsync()
+                }
+            }
+            if (-not $advanced) {
+                Start-Sleep -Milliseconds 20
+            }
+        }
+
+        # ExitCode is final only after WaitForExit, once both pipes are drained.
+        [void]$proc.WaitForExit()
+        $code = $proc.ExitCode
         return (New-Object psobject -Property @{
             ExitCode = $code
+            Lines    = $lines.ToArray()
+        })
+    } catch {
+        $msg = $_.Exception.Message
+        if (-not $msg) { $msg = $_.ToString() }
+        try {
+            Add-CapturedLine -Sink $lines -Line $msg -Writer $writer -Echo $true
+        } catch { }
+        $copied = @()
+        if ($null -ne $lines -and $lines.Count -gt 0) {
+            $copied = $lines.ToArray()
+        } else {
+            $copied = @($msg)
+        }
+        return (New-Object psobject -Property @{
+            ExitCode = 1
             Lines    = $copied
         })
     } finally {
-        if ($null -ne $global:KidPhoneNativeState) {
-            $global:KidPhoneNativeState.Writer = $null
+        if ($contextCleared) {
+            [System.Threading.SynchronizationContext]::SetSynchronizationContext($prevContext)
         }
         if ($null -ne $writer) {
-            $writer.Flush()
-            $writer.Dispose()
+            try {
+                $writer.Flush()
+                $writer.Dispose()
+            } catch { }
         }
-        $global:KidPhoneNativeState = $null
         if ($null -ne $proc) {
             try { $proc.Dispose() } catch { }
         }

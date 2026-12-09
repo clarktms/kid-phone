@@ -164,6 +164,11 @@ typedef struct {
     /* stats, reset every period */
     uint32_t frames_in, frames_out, underruns, overruns, tx_fail, clips;
     int peak;
+    int agc_peak;
+    int64_t sum_sq;
+    uint32_t n_sq;
+    float agc_gain;
+    float agc_env;
     int64_t next_stats_us;
 } engine_t;
 
@@ -185,6 +190,10 @@ static void reset_paths(void)
     mic_ring_clear();
     s_raw_carry = 0;
     E.primed = false;
+    /* +18 dB to start, so the first words are not still at -30 dBFS while
+     * the envelope catches up. The cap below is +24 dB. */
+    E.agc_gain = 8.0f;
+    E.agc_env = 0.0f;
     if (E.tel_ok) {
         resampler_reset(&E.dec);
         resampler_reset(&E.itp);
@@ -222,9 +231,15 @@ static void reconfigure(const ua_state_t *st)
     reset_paths();
 
     if (E.have_mic || E.have_spk) {
-        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap low-pass at %.0f Hz), wideband %s",
+        float dc = 0.0f;
+        if (E.tel_ok && E.dec.coef) {
+            for (int i = 0; i < E.dec.taps; i++) {
+                dc += E.dec.coef[i];
+            }
+        }
+        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap polyphase at %.0f Hz, DC gain %.3f), wideband %s",
                  E.have_mic ? "yes" : "NO", E.have_spk ? "yes" : "NO",
-                 E.tel_ok ? "ready" : "unavailable", E.tel_ok ? E.dec.taps : 0, (double)APP_TEL_CUTOFF_HZ,
+                 E.tel_ok ? "ready" : "unavailable", E.tel_ok ? E.dec.taps : 0, (double)APP_TEL_CUTOFF_HZ, (double)dc,
                  (E.have_mic && E.have_spk && E.mic.rate == E.spk.rate) ? "direct copy"
                  : (E.tel_ok ? "rates differ, falls back to 8 kHz path" : "unavailable"));
     }
@@ -268,6 +283,8 @@ static void drain_mic(bool keep)
             if (a > E.peak) {
                 E.peak = a;
             }
+            E.sum_sq += (int64_t)s_mono_in[i] * (int64_t)s_mono_in[i];
+            E.n_sq++;
         }
         E.frames_in += frames;
         if (keep) {
@@ -316,23 +333,39 @@ static bool take_mic(int16_t *dst, size_t n)
     return true;
 }
 
-/* Soft knee above about -2 dBFS so a low-pass overshoot does not become a
- * hard square clip in G.711. Gain stays 1: the USB mic volume is already set. */
-static int16_t soft_knee(int16_t s)
+/* Pull 8 kHz speech toward about -10 dBFS. Silence under about -44 dBFS
+ * does not raise the gain. The ceiling is +24 dB, then a soft knee. */
+static int16_t agc_sample(int16_t s)
 {
-    int32_t x = s;
-    const int32_t knee = 26000;
-    if (x > knee) {
-        x = knee + (x - knee) / 4;
-    } else if (x < -knee) {
-        x = -knee + (x + knee) / 4;
+    float a = fabsf((float)s);
+    E.agc_env = a > E.agc_env ? a : E.agc_env * 0.997f;
+    if (E.agc_env > 200.0f) {
+        float want = 10000.0f / E.agc_env;
+        if (want > 16.0f) {
+            want = 16.0f;
+        } else if (want < 1.0f) {
+            want = 1.0f;
+        }
+        float k = want < E.agc_gain ? 0.05f : 0.002f;
+        E.agc_gain += (want - E.agc_gain) * k;
     }
-    if (x > 32767) {
-        x = 32767;
-    } else if (x < -32768) {
-        x = -32768;
+    float y = (float)s * E.agc_gain;
+    const float knee = 26000.0f;
+    if (y > knee) {
+        y = knee + (y - knee) * 0.25f;
+    } else if (y < -knee) {
+        y = -knee + (y + knee) * 0.25f;
     }
-    return (int16_t)x;
+    if (y > 32000.0f) {
+        y = 32000.0f;
+    } else if (y < -32000.0f) {
+        y = -32000.0f;
+    }
+    int ay = (int)fabsf(y);
+    if (ay > E.agc_peak) {
+        E.agc_peak = ay;
+    }
+    return (int16_t)lrintf(y);
 }
 
 /* mic block -> 8 kHz -> (optional mu-law round trip) -> spk rate. */
@@ -341,7 +374,7 @@ static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool 
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
     E.clips += resampler_take_clips(&E.dec);
     for (size_t i = 0; i < n8; i++) {
-        s_blk_tel[i] = soft_knee(s_blk_tel[i]);
+        s_blk_tel[i] = agc_sample(s_blk_tel[i]);
     }
     if (use_ulaw) {
         g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
@@ -361,7 +394,7 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
     E.clips += resampler_take_clips(&E.dec);
     for (size_t i = 0; i < n8; i++) {
-        s_blk_tel[i] = soft_knee(s_blk_tel[i]);
+        s_blk_tel[i] = agc_sample(s_blk_tel[i]);
     }
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
     rtp_audio_tx_push(s_blk_ulaw, n8);
@@ -700,26 +733,38 @@ static void print_stats(app_mode_t mode, int window_ms)
         snprintf(spk, sizeof(spk), "%" PRIu32 "Hz/%uch/%ub", E.spk.rate, E.spk.channels, E.spk.bits);
     }
     float dbfs = E.peak > 0 ? 20.0f * log10f(E.peak / 32768.0f) : -99.0f;
+    float rms = 0.0f;
+    if (E.n_sq > 0 && E.sum_sq > 0) {
+        rms = sqrtf((float)(E.sum_sq / (int64_t)E.n_sq));
+    }
+    float rms_db = rms > 0.0f ? 20.0f * log10f(rms / 32768.0f) : -99.0f;
+    float agc_db = E.agc_peak > 0 ? 20.0f * log10f(E.agc_peak / 32768.0f) : -99.0f;
     const unsigned int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     const unsigned int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     /* During a call this is once a second, so a dead mic shows up as
-     * "in 0" and the read error (timeout = the driver ring is empty). */
+     * "in 0" and the read error (timeout = the driver ring is empty).
+     * peak/rms are the USB samples. agc peak is after the digital gain. */
     ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
-             " | mic peak %d (%.1f dBFS) clips %" PRIu32 "%s%s | jitter buf %u | internal free %u largest %u",
+             " | mic peak %d (%.1f dBFS) rms %.1f dBFS clips %" PRIu32
+             " | agc peak %.1f dBFS gain %.1f%s%s | jitter buf %u | internal free %u largest %u",
              window_ms, app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
-             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, E.clips,
+             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, rms_db, E.clips, agc_db, E.agc_gain,
              E.frames_in == 0 && E.have_mic ? " read " : "",
              E.frames_in == 0 && E.have_mic ? esp_err_to_name(s_mic_read_err) : "",
              (unsigned)s_mr_count, int_free, int_largest);
     E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = E.clips = 0;
     E.peak = 0;
+    E.agc_peak = 0;
+    E.sum_sq = 0;
+    E.n_sq = 0;
 }
 
 static void audio_task(void *arg)
 {
     (void)arg;
     E.gen = UINT32_MAX;
+    E.agc_gain = 8.0f;
     E.last_mode = app_mode_get();
     E.next_stats_us = esp_timer_get_time() + APP_STATS_PERIOD_MS * 1000LL;
 

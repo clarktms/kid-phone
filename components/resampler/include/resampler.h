@@ -4,11 +4,11 @@
  * Decimator: low-pass FIR then keep every Nth sample (e.g. 48 kHz -> 8 kHz, N=6).
  * Interpolator: zero-stuff by N then the same low-pass (8 kHz -> 48 kHz).
  *
- * Windowed-sinc (Blackman) FIR designed at init. The decimator sizes the
- * filter so the stopband starts at the output Nyquist (4 kHz when going
- * 48 kHz to 8 kHz); the interpolator stays at 32*N+1 taps. Float math (the
- * ESP32-S3 has a single-precision FPU). Each instance keeps its own history,
- * so feed it a continuous stream in arbitrary chunk sizes.
+ * The decimator is a polyphase FIR: 21 taps on each of the N phases (126
+ * taps at 48 kHz to 8 kHz), Hamming window, unity passband gain. History
+ * and the decimation phase are kept across calls. The interpolator stays a
+ * Blackman-windowed sinc of 32*N+1 taps. Float math (the ESP32-S3 has a
+ * single-precision FPU).
  *
  * A ratio of 1 is a valid passthrough (copy, no filtering).
  */

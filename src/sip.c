@@ -149,7 +149,7 @@ static void redact_line(char *line)
     }
 }
 
-static void log_msg(const char *dir, const char *buf, size_t len, bool dump, const char *note)
+static void log_msg_ex(const char *dir, const char *buf, size_t len, bool dump, bool full, const char *note)
 {
     char line[320];
     size_t pos = 0;
@@ -172,10 +172,10 @@ static void log_msg(const char *dir, const char *buf, size_t len, bool dump, con
         if (first) {
             ESP_LOGI(TAG, "SIP %s %s%s", dir, line, note ? note : "");
             first = false;
-            if (!dump) {
+            if (!dump && !full) {
                 return;
             }
-        } else if (APP_SIP_LOG_FULL) {
+        } else if (full || APP_SIP_LOG_FULL) {
             ESP_LOGI(TAG, "    %s", line);
         } else {
             ESP_LOGD(TAG, "    %s", line);
@@ -533,10 +533,17 @@ typedef struct {
     uint32_t ok_interval;
     int64_t ok_start_ms;
 
-    /* Inbound SDP offer. Media starts when the 200 is sent, not at the ACK. */
+    /* Inbound SDP offer. Media starts when the 200 is sent, not at the ACK.
+     * pcmu_pt / te_pt are -1 until the offer names them. The 200 answers
+     * with that PCMU payload and with telephone-event only when the offer
+     * listed it (an extra payload in the answer is a malformed SDP). */
     char offer_ip[16];
     unsigned offer_port;
     bool offer_set;
+    int offer_pcmu_pt;
+    int offer_te_pt;
+    char offer_te_fmtp[48];
+    char offer_dir[16];
 } call_t;
 
 static call_t C;
@@ -579,7 +586,7 @@ static _Atomic int s_contact = -1;
  * 2026-10-10 when two credential lists held the same username). Geo
  * permission and trial-account blocks happen behind the Function, which has
  * already answered the SIP leg, so they show up as a very short call. */
-static void classify(sip_result_t *r, bool auth_sent, end_kind_t end)
+static void classify(sip_result_t *r, bool auth_sent, end_kind_t end, bool inbound)
 {
     const char *kind = "", *msg = "";
     if (end == END_TIME_LIMIT) {
@@ -638,7 +645,13 @@ static void classify(sip_result_t *r, bool auth_sent, end_kind_t end)
             msg = "The call did not go through.";
             break;
         }
-    } else if (r->answered && r->remote_hangup && r->talk_ms < APP_SHORT_CALL_MS) {
+    } else if (inbound && r->answered && r->remote_hangup && r->talk_ms < 1500) {
+        /* The child leg was up. A BYE a few tens of milliseconds after the
+         * ACK is Twilio ending it, not a geo-permission failure on a number
+         * this phone tried to call. */
+        kind = "twbye";
+        msg = "Twilio hung up right after the phone answered.";
+    } else if (!inbound && r->answered && r->remote_hangup && r->talk_ms < APP_SHORT_CALL_MS) {
         kind = "unreachable";
         msg = "Twilio could not reach this number. Check Geo permissions for that country, and on a trial "
               "account only verified numbers can be called.";
@@ -648,7 +661,7 @@ static void classify(sip_result_t *r, bool auth_sent, end_kind_t end)
 }
 
 static void record_result(bool failed, int code, bool answered, bool remote, uint32_t talk_ms, const char *why,
-                          bool auth_sent, end_kind_t end)
+                          bool auth_sent, end_kind_t end, bool inbound)
 {
     sip_result_t r = {0};
     r.failed = failed;
@@ -658,7 +671,7 @@ static void record_result(bool failed, int code, bool answered, bool remote, uin
     r.talk_ms = talk_ms;
     r.contact = atomic_load(&s_contact);
     strlcpy(r.reason, why, sizeof(r.reason));
-    classify(&r, auth_sent, end);
+    classify(&r, auth_sent, end, inbound);
     if (r.message[0]) {
         ESP_LOGW(TAG, "call result: %s (%s%s%d)", r.message, why, code ? ", SIP " : ", code ", code);
     }
@@ -745,12 +758,17 @@ void sip_call_answer(void)
  * Sending
  * ------------------------------------------------------------------------- */
 
-static void send_to(const char *buf, int len, const struct sockaddr_in *to, bool dump, const char *note)
+static void send_to_ex(const char *buf, int len, const struct sockaddr_in *to, bool dump, bool full, const char *note)
 {
-    log_msg(">>", buf, (size_t)len, dump, note);
+    log_msg_ex(">>", buf, (size_t)len, dump, full, note);
     if (sendto(s_sock, buf, (size_t)len, 0, (const struct sockaddr *)to, sizeof(*to)) != len) {
         ESP_LOGW(TAG, "sendto failed: errno %d", errno);
     }
+}
+
+static void send_to(const char *buf, int len, const struct sockaddr_in *to, bool dump, const char *note)
+{
+    send_to_ex(buf, len, to, dump, false, note);
 }
 
 static void md5_hex(const char *s, char out[33])
@@ -853,10 +871,42 @@ static void build_sdp(char *out, size_t cap)
     char rtp_ip[16];
     uint16_t rtp_port = 0;
     const char *c_ip = s_pub_ip;
+    const char *port_from = "local port, RTP STUN has no mapping";
     if (rtp_nat_endpoint(rtp_ip, sizeof(rtp_ip), &rtp_port) && stun_addr_is_public(rtp_ip)) {
         c_ip = rtp_ip;
+        port_from = "RTP STUN";
     } else {
         rtp_port = rtp_local_port();
+    }
+    /* An empty session id makes "o=-  1 IN IP4 ..." which parsers read as
+     * session-version "IN". Outbound sets sdp_sess; inbound used to leave
+     * it zeroed, and Twilio ACK'd that 200 and then sent BYE. */
+    const char *sess = C.sdp_sess[0] ? C.sdp_sess : "1";
+    int pcmu_pt = 0;
+    int te_pt = 101;
+    bool te = true;
+    const char *fmtp = "0-15";
+    const char *dir = "sendrecv";
+    if (C.inbound) {
+        if (C.offer_pcmu_pt >= 0) {
+            pcmu_pt = C.offer_pcmu_pt;
+        } else {
+            ESP_LOGW(TAG, "inbound offer has no PCMU; answering payload 0 anyway");
+        }
+        te = C.offer_te_pt >= 96 && C.offer_te_pt <= 127;
+        if (te) {
+            te_pt = C.offer_te_pt;
+            if (C.offer_te_fmtp[0]) {
+                fmtp = C.offer_te_fmtp;
+            }
+        }
+        if (strcmp(C.offer_dir, "sendonly") == 0) {
+            dir = "recvonly";
+        } else if (strcmp(C.offer_dir, "recvonly") == 0) {
+            dir = "sendonly";
+        } else if (strcmp(C.offer_dir, "inactive") == 0) {
+            dir = "inactive";
+        }
     }
     sb_t s;
     sb_init(&s, out, cap);
@@ -866,14 +916,21 @@ static void build_sdp(char *out, size_t cap)
               "s=kid_phone\r\n"
               "c=IN IP4 %s\r\n"
               "t=0 0\r\n"
-              "m=audio %u RTP/AVP 0 101\r\n"
-              "a=rtpmap:0 PCMU/8000\r\n"
-              "a=rtpmap:101 telephone-event/8000\r\n"
-              "a=fmtp:101 0-15\r\n"
-              "a=ptime:20\r\n"
-              "a=sendrecv\r\n",
-              C.sdp_sess, c_ip, c_ip, rtp_port);
-    ESP_LOGI(TAG, "SDP c=%s m=%u", c_ip, rtp_port);
+              "m=audio %u RTP/AVP %d",
+              sess, c_ip, c_ip, rtp_port, pcmu_pt);
+    if (te) {
+        sb_printf(&s, " %d", te_pt);
+    }
+    sb_printf(&s, "\r\n");
+    sb_printf(&s, "a=rtpmap:%d PCMU/8000\r\n", pcmu_pt);
+    if (te) {
+        sb_printf(&s, "a=rtpmap:%d telephone-event/8000\r\n", te_pt);
+        sb_printf(&s, "a=fmtp:%d %s\r\n", te_pt, fmtp);
+    }
+    sb_printf(&s, "a=ptime:20\r\n");
+    sb_printf(&s, "a=%s\r\n", dir);
+    ESP_LOGI(TAG, "SDP o=- %s 1 c=%s m=%u (%s) pcmu %d telephone-event %s dir %s", sess, c_ip, rtp_port, port_from,
+             pcmu_pt, te ? "yes" : "omitted", dir);
 }
 
 static void via_line(sb_t *s, const char *branch)
@@ -1096,7 +1153,7 @@ static void end_call(const char *why)
 {
     int64_t now = now_ms();
     record_result(C.failed, C.fail_code, C.answer_ms != 0, C.remote_bye,
-                  C.answer_ms ? (uint32_t)(now - C.answer_ms) : 0, why, C.auth_tries > 0, C.end_kind);
+                  C.answer_ms ? (uint32_t)(now - C.answer_ms) : 0, why, C.auth_tries > 0, C.end_kind, C.inbound);
     rtp_session_end();
     C.active = false;
     C.nit_active = false;
@@ -1108,7 +1165,7 @@ static void end_call(const char *why)
 static void start_failed(const char *why)
 {
     ESP_LOGW(TAG, "%s", why);
-    record_result(true, 0, false, false, 0, why, false, END_NORMAL);
+    record_result(true, 0, false, false, 0, why, false, END_NORMAL, false);
 }
 
 /* One STUN binding request on the RTP socket, then a short wait so SDP can
@@ -1284,16 +1341,31 @@ static void apply_sdp(const msg_t *m, const char *what)
     }
     char body[1024];
     copy_n(body, sizeof(body), m->body, m->body_len);
+    if (C.inbound) {
+        ESP_LOGI(TAG, "INVITE SDP (%u bytes)", (unsigned)m->body_len);
+    }
     char ip[16] = "";
     unsigned port = 0;
     bool pcmu = false;
+    int pcmu_pt = -1;
+    int te_pt = -1;
+    int fmtp_pt = -1;
+    char fmtp[48] = "";
+    char dir[16] = "";
+    bool savp = false;
     char *save = NULL;
     for (char *l = strtok_r(body, "\r\n", &save); l; l = strtok_r(NULL, "\r\n", &save)) {
+        if (C.inbound) {
+            ESP_LOGI(TAG, "INVITE SDP: %s", l);
+        }
         if (strncmp(l, "c=IN IP4 ", 9) == 0) {
             copy_n(ip, sizeof(ip), l + 9, strcspn(l + 9, " /"));
         } else if (strncmp(l, "m=audio ", 8) == 0) {
             char *p = l + 8;
             port = (unsigned)strtoul(p, &p, 10);
+            if (strstr(l, "RTP/SAVP") != NULL) {
+                savp = true;
+            }
             p = strstr(p, "RTP/AVP");
             if (p) {
                 p += 7;
@@ -1306,10 +1378,45 @@ static void apply_sdp(const msg_t *m, const char *what)
                     p = e;
                     if (pt == 0) {
                         pcmu = true;
+                        pcmu_pt = 0;
                     }
                 }
             }
+        } else if (strncmp(l, "a=rtpmap:", 9) == 0) {
+            char *e = NULL;
+            long pt = strtol(l + 9, &e, 10);
+            if (e && *e == ' ') {
+                if (strncasecmp(e + 1, "PCMU/8000", 9) == 0) {
+                    pcmu = true;
+                    pcmu_pt = (int)pt;
+                } else if (strncasecmp(e + 1, "telephone-event/8000", 20) == 0) {
+                    te_pt = (int)pt;
+                }
+            }
+        } else if (strncmp(l, "a=fmtp:", 7) == 0) {
+            char *e = NULL;
+            long pt = strtol(l + 7, &e, 10);
+            if (e && *e == ' ') {
+                fmtp_pt = (int)pt;
+                copy_n(fmtp, sizeof(fmtp), e + 1, strlen(e + 1));
+            }
+        } else if (strcmp(l, "a=sendrecv") == 0 || strcmp(l, "a=sendonly") == 0 || strcmp(l, "a=recvonly") == 0 ||
+                   strcmp(l, "a=inactive") == 0) {
+            copy_n(dir, sizeof(dir), l + 2, strlen(l + 2));
         }
+    }
+    if (C.inbound) {
+        C.offer_pcmu_pt = pcmu_pt;
+        C.offer_te_pt = te_pt;
+        C.offer_te_fmtp[0] = '\0';
+        if (te_pt >= 0 && fmtp_pt == te_pt) {
+            copy_n(C.offer_te_fmtp, sizeof(C.offer_te_fmtp), fmtp, strlen(fmtp));
+        }
+        copy_n(C.offer_dir, sizeof(C.offer_dir), dir, strlen(dir));
+        if (savp) {
+            ESP_LOGW(TAG, "INVITE SDP offers SRTP (RTP/SAVP); this phone answers plain RTP/AVP");
+        }
+        ESP_LOGI(TAG, "offer codecs: pcmu pt %d, telephone-event pt %d, dir %s", pcmu_pt, te_pt, dir[0] ? dir : "sendrecv");
     }
     if (!ip[0] || port == 0) {
         ESP_LOGW(TAG, "%s: SDP has no usable c=/m= line", what);
@@ -1650,13 +1757,26 @@ static void on_request(const msg_t *m, const struct sockaddr_in *from)
     }
     if (strcmp(m->method, "OPTIONS") == 0) {
         respond(m, 200, "OK", "Allow: " ALLOW_METHODS "\r\nAccept: application/sdp\r\n", NULL, from);
-    } else if (strcmp(m->method, "BYE") == 0) {
-        if (ours && twilio_signal_from(from)) {
+    } else     if (strcmp(m->method, "BYE") == 0) {
+        if (ours) {
+            char ip[16];
+            inet_ntoa_r(from->sin_addr, ip, sizeof(ip));
+            if (!twilio_signal_from(from)) {
+                ESP_LOGW(TAG, "BYE from %s:%u is not a known Twilio address; accepting it for this dialog", ip,
+                         (unsigned)ntohs(from->sin_port));
+            }
+            for (int i = 0; i < m->nh; i++) {
+                const char *hn = m->h[i].name;
+                if (strncasecmp(hn, "Reason", 6) == 0 || strncasecmp(hn, "X-Twilio", 8) == 0) {
+                    ESP_LOGW(TAG, "BYE %s: %s", hn, m->h[i].value);
+                }
+            }
+            uint32_t since = C.answer_ms ? (uint32_t)(now_ms() - C.answer_ms) : 0;
+            ESP_LOGI(TAG, "BYE for this dialog from %s:%u, %u ms after the answer, acked %s", ip,
+                     (unsigned)ntohs(from->sin_port), since, C.acked ? "yes" : "no");
             respond(m, 200, "OK", NULL, NULL, from);
             C.remote_bye = true;
             end_call(st == CALL_IN_CALL ? "remote hung up" : "remote BYE");
-        } else if (ours) {
-            log_refused_source(from, "BYE");
         } else {
             respond(m, 481, "Call/Transaction Does Not Exist", NULL, NULL, from);
         }
@@ -1679,7 +1799,7 @@ static void on_request(const msg_t *m, const struct sockaddr_in *from)
             if (st == CALL_INCOMING && C.ring_len) {
                 send_to(C.ring_msg, C.ring_len, &C.peer, false, " (retransmit 180)");
             } else if (C.ok_len) {
-                send_to(C.ok_msg, C.ok_len, &C.peer, false, " (retransmit 200)");
+                send_to_ex(C.ok_msg, C.ok_len, &C.peer, true, true, " (retransmit 200)");
             }
         } else if (C.inbound && ours && st == CALL_IN_CALL) {
             apply_sdp(m, "re-INVITE");
@@ -1839,7 +1959,7 @@ static void run_timers(void)
             char ip[16];
             inet_ntoa_r(C.peer.sin_addr, ip, sizeof(ip));
             ESP_LOGI(TAG, "200 retransmit to %s:%u", ip, (unsigned)ntohs(C.peer.sin_port));
-            send_to(C.ok_msg, C.ok_len, &C.peer, false, " (retransmit 200)");
+            send_to_ex(C.ok_msg, C.ok_len, &C.peer, true, true, " (retransmit 200)");
             C.ok_interval = C.ok_interval * 2 > APP_SIP_T2_MS ? APP_SIP_T2_MS : C.ok_interval * 2;
             C.ok_next_ms = now + C.ok_interval;
         }
@@ -2320,9 +2440,10 @@ static void inbound_send(int code, const char *reason, const char *extra, const 
     }
     char ip[16];
     inet_ntoa_r(C.peer.sin_addr, ip, sizeof(ip));
-    ESP_LOGI(TAG, "SIP %d to %s:%u (%d Via, %d Record-Route)", code, ip, (unsigned)ntohs(C.peer.sin_port), C.nvias,
-             C.n_route);
-    send_to(buf, (int)s.len, &C.peer, true, NULL);
+    ESP_LOGI(TAG, "SIP %d to %s:%u (%d Via, %d Record-Route, %u bytes, To %s)", code, ip,
+             (unsigned)ntohs(C.peer.sin_port), C.nvias, C.n_route, (unsigned)s.len, C.from_hdr);
+    /* The answer Twilio judges. Every header and the SDP are logged. */
+    send_to_ex(buf, (int)s.len, &C.peer, true, code == 200 && body != NULL, NULL);
 }
 
 /* X-Kidphone-From is set by our Function (the authenticated SIP user, or the
@@ -2415,6 +2536,11 @@ static bool inbound_capture(const msg_t *m, const struct sockaddr_in *from)
         return false;
     }
     memset(&C, 0, sizeof(C));
+    C.offer_pcmu_pt = -1;
+    C.offer_te_pt = -1;
+    /* Session id must be a non-empty number. An empty one makes the o= line
+     * parse as session-version "IN", and Twilio BYEs immediately after ACK. */
+    snprintf(C.sdp_sess, sizeof(C.sdp_sess), "%" PRIu32, 1u + (esp_random() % 1000000000u));
     C.inbound = true;
     C.active = true;
     response_dest(m, from, &C.peer);
@@ -2611,7 +2737,8 @@ static void sip_task(void *arg)
                 blank = s_rx[i] == '\r' || s_rx[i] == '\n' || s_rx[i] == ' ';
             }
             if (!blank) {
-                log_msg("<<", s_rx, (size_t)n, true, NULL);
+                bool full = (n >= 4 && strncmp(s_rx, "BYE ", 4) == 0) || (n >= 7 && strncmp(s_rx, "INVITE ", 7) == 0);
+                log_msg_ex("<<", s_rx, (size_t)n, true, full, NULL);
                 msg_t m;
                 if (!parse_msg(s_rx, (size_t)n, &m)) {
                     ESP_LOGW(TAG, "unparseable SIP message (%d bytes), ignored", n);

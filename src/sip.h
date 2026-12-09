@@ -82,7 +82,8 @@ typedef struct {
     /* Plain-language explanation for the setup page, "" if the call went fine:
      *   kind "login"       403 after we sent credentials, or 401/407 twice
      *   kind "domain"      404 (SIP domain unknown)
-     *   kind "unreachable" Twilio answered, then hung up within APP_SHORT_CALL_MS
+     *   kind "unreachable" outbound: Twilio answered, then hung up within APP_SHORT_CALL_MS
+     *   kind "twbye"      inbound: Twilio sent BYE within 1.5 s of our 200 (no prompt)
      *   kind "busy"        480 / 486 / 600 / 603
      *   kind "network"     DNS, no WiFi, no response
      *   kind "setup"       not set up, or no number on that button

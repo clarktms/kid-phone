@@ -126,11 +126,12 @@
 #define APP_SPK_VOLUME_PCT      100
 /* Mic volume, only applied if the device exposes a mic volume control.
  * Percent of that handset's own range. On the LIXADA handset the range is
- * 0 to +32 dB, so 80% is +25.6 dB and the idle noise sat at about -1.8 dBFS
- * (no room left for a voice). 20% is +6.4 dB on that handset, about 19 dB
- * lower, which puts the same idle noise near -21 dBFS. A call log of
+ * 0 to +32 dB. 80% is +25.6 dB and the idle noise sat at about -1.8 dBFS.
+ * 20% is +6.4 dB and speech peaks landed around -30 to -37 dBFS. 35% is
+ * +11.2 dB on that handset. The call path then applies a digital AGC
+ * (capped at +24 dB) so speech peaks land near -10 dBFS. A call log of
  * "in 0" frames is not this gain: the mic stream delivered no samples. */
-#define APP_MIC_VOLUME_PCT      20
+#define APP_MIC_VOLUME_PCT      35
 
 /* Idle earpiece sound when no hook switch is configured. 0 (default): the
  * earpiece is silent whenever the phone is idle, in every state (ready, no
@@ -170,8 +171,7 @@
 #define APP_NOWIFI_ON_MS        250
 #define APP_NOWIFI_OFF_MS       2750
 
-/* Telephone-band low-pass. The decimator places its stopband at the 8 kHz
- * Nyquist (4 kHz) so energy above the voice band is not aliased in. */
+/* Telephone-band low-pass corner for the 126-tap polyphase decimator. */
 #define APP_TEL_CUTOFF_HZ       3400.0f
 /* Spoken prompts (16 kHz clips): low-pass corner of the interpolator to the
  * earpiece rate, under the clips' 8 kHz Nyquist limit. */
@@ -223,7 +223,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.7"
+#define APP_VERSION             "0.9.8"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */

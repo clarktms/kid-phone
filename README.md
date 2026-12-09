@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.7. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.8. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.7 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.8 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.7.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.8.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.8 answers an inbound call with a session id in the SDP `o=` line. 0.9.7 left that field empty, so the line read `o=-  1 IN IP4 …` and Twilio treated the session version as the word `IN`. Twilio ACK'd that 200 and sent BYE a couple of milliseconds later. The answer now uses the payload types from the INVITE (PCMU, and telephone-event only when the offer listed it). The 200, the INVITE SDP, and an inbound BYE (including `Reason` and `X-Twilio` headers) are written to the log in full. An inbound BYE no longer speaks the "could not reach this number" prompt. The mic path is a 126-tap polyphase low-pass (the 441-tap filter in 0.9.7 rang), the USB mic volume is 35% of the handset range, and a digital gain brings speech peaks up near -10 dBFS. The one-second line logs raw peak, raw RMS, and the gain. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
 0.9.7 listens for SIP on UDP port 5062 (not 5060) so a home-router SIP ALG that only rewrites port 5060 leaves Via alone. Responses copy every Via and every Record-Route from the INVITE, and the Contact on an answer is the same address REGISTER published. Lifting the handset leaves each contact light as it was (on only when that person can be called). The mic path low-passes at 3.4 kHz before the 48 kHz to 8 kHz step, drops any mic audio queued before the call, and retries a failed RTP send. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 

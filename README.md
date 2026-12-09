@@ -619,7 +619,11 @@ absent, and still checks that phone's own allowlist. After flashing, press
 **Run setup again** once so the new `voice.js` is what Twilio runs. The
 setup page links to a log at `http://kidphone.local/log` (the last 24 KB of
 the serial lines, with Copy all and Clear) and a button and light test at
-`http://kidphone.local/hwtest`. The test page does not place calls while it
+`http://kidphone.local/hwtest`. The log drops a line if it cannot store it
+immediately, so capturing logs cannot stall Wi-Fi. The first 0.9.5 image
+formatted each line with interrupts off; Wi-Fi never connected, the image
+never marked itself valid, and the next boot rolled back to 0.9.4. Flash
+this build the same way (Update firmware, erase left off). The test page does not place calls while it
 is open. Closing it, or leaving it for a few seconds, puts the lights back.
 The partition table is unchanged. An incoming call that rings and then ends
 when the handset is lifted is not rewritten here. The log records the 200 OK
@@ -2009,7 +2013,7 @@ src/config_store.c/.h runtime config in NVS (WiFi networks and migration, SIP ac
 src/improv.c/.h       Improv Serial on UART0 (WiFi from the browser flasher)
 src/setup_server.c/.h setup web page + JSON API, mDNS kidphone.local
 src/setup_page.html   the setup page (embedded in flash)
-src/log_buf.c/.h      last 24 KB of ESP_LOG, shown at /log
+src/log_buf.c/.h      last 24 KB of ESP_LOG, shown at /log (drops a line rather than blocking)
 src/log_page.html     log viewer (embedded in flash)
 src/hwtest.c/.h       button and light test, shown at /hwtest
 src/hwtest_page.html  button and light test page (embedded in flash)

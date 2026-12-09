@@ -5,6 +5,12 @@
  *
  * 24 KB is the retained window. Older bytes fall out. The text is the same
  * lines the serial port prints, with ANSI color codes removed.
+ *
+ * The tee never waits. If the format buffer or the ring is busy, or the
+ * caller is in an interrupt or a critical section, that line is printed
+ * and not stored. Formatting happens with interrupts on: doing it while
+ * they are off stalls Wi-Fi, the image never marks itself valid, and the
+ * next boot rolls back.
  */
 #pragma once
 

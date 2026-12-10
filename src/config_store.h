@@ -205,7 +205,7 @@ typedef struct {
     bool hook_nc;          /* NC wiring: on-hook reads high */
     bool dial_common_3v3;  /* dial_3v3: dial common on 3.3 V. Missing = off */
     bool mic_test_tone;    /* mic_tone: 1 kHz on the call instead of the mic. Missing = off */
-    uint8_t mic_boost_db;  /* mic_db: fixed call-path gain, 0/3/6/9/12. Missing = 6 */
+    uint8_t mic_boost_db;  /* mic_db: fixed call-path gain, 0/3/6/9/12. Missing = 9 */
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;

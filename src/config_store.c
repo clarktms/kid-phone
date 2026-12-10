@@ -263,7 +263,7 @@ static void load(void)
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
-    s_cfg.mic_boost_db = 6;
+    s_cfg.mic_boost_db = 9;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }
@@ -376,9 +376,11 @@ static void load(void)
     uint8_t mt = 0;
     nvs_get_u8(h, "mic_tone", &mt);
     s_cfg.mic_test_tone = mt == 1;
-    uint8_t mb = 6;
+    /* A saved choice, including 0 and the old +6 default, wins. +9 is only
+     * for a phone that has never stored mic_db. */
+    uint8_t mb = 9;
     if (nvs_get_u8(h, "mic_db", &mb) != ESP_OK || (mb != 0 && mb != 3 && mb != 6 && mb != 9 && mb != 12)) {
-        mb = 6;
+        mb = 9;
     }
     s_cfg.mic_boost_db = mb;
     uint8_t rb = 0, rw = 0, rd = 0;
@@ -1438,7 +1440,7 @@ uint8_t config_mic_boost_db(void)
     lock();
     const uint8_t db = s_cfg.mic_boost_db;
     unlock();
-    return mic_boost_ok(db) ? db : 6;
+    return mic_boost_ok(db) ? db : 9;
 }
 
 esp_err_t config_set_mic_boost_db(uint8_t db)
@@ -1630,7 +1632,7 @@ esp_err_t config_factory_reset(void)
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
-    s_cfg.mic_boost_db = 6;
+    s_cfg.mic_boost_db = 9;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }

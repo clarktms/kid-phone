@@ -184,11 +184,51 @@ static EXT_RAM_BSS_ATTR int16_t s_blk_tel[TEL_BLOCK];
 static EXT_RAM_BSS_ATTR uint8_t s_blk_ulaw[TEL_BLOCK];
 static EXT_RAM_BSS_ATTR int16_t s_blk_prompt[MAX_BLOCK];
 
+/* 4th-order Butterworth high-pass at 300 Hz, 8 kHz. Two cascaded biquads
+ * (Q = 1/(2 sin((2k+1)π/8))), direct form 1 transposed, passband gain 1.
+ * 100 Hz is about -38 dB, 300 Hz is -3 dB, 1 kHz is unity. */
+static const float HP_B[2][3] = {
+    {0.905308604f, -1.81061721f, 0.905308604f},
+    {0.811223924f, -1.62244785f, 0.811223924f},
+};
+static const float HP_A[2][2] = {
+    {-1.78525305f, 0.835981369f},
+    {-1.59971964f, 0.645175993f},
+};
+static float s_hp_z[2][2];
+
+static void mic_hpf_reset(void)
+{
+    s_hp_z[0][0] = s_hp_z[0][1] = s_hp_z[1][0] = s_hp_z[1][1] = 0.0f;
+}
+
+/* After the decimator, before the fixed boost. Gain is at most 1 in the
+ * passband, so a sample past full scale is only a filter overshoot. */
+static void apply_mic_hpf(int16_t *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        float x = (float)s[i];
+        for (int k = 0; k < 2; k++) {
+            const float y = HP_B[k][0] * x + s_hp_z[k][0];
+            s_hp_z[k][0] = HP_B[k][1] * x - HP_A[k][0] * y + s_hp_z[k][1];
+            s_hp_z[k][1] = HP_B[k][2] * x - HP_A[k][1] * y;
+            x = y;
+        }
+        if (x > 32767.0f) {
+            x = 32767.0f;
+        } else if (x < -32768.0f) {
+            x = -32768.0f;
+        }
+        s[i] = (int16_t)lrintf(x);
+    }
+}
+
 static void reset_paths(void)
 {
     mic_ring_clear();
     s_raw_carry = 0;
     E.primed = false;
+    mic_hpf_reset();
     if (E.tel_ok) {
         resampler_reset(&E.dec);
         resampler_reset(&E.itp);
@@ -232,7 +272,7 @@ static void reconfigure(const ua_state_t *st)
                 dc += E.dec.coef[i];
             }
         }
-        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap polyphase at %.0f Hz, DC gain %.3f), wideband %s",
+        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap polyphase at %.0f Hz, DC gain %.3f; call mic high-pass 300 Hz), wideband %s",
                  E.have_mic ? "yes" : "NO", E.have_spk ? "yes" : "NO",
                  E.tel_ok ? "ready" : "unavailable", E.tel_ok ? E.dec.taps : 0, (double)APP_TEL_CUTOFF_HZ, (double)dc,
                  (E.have_mic && E.have_spk && E.mic.rate == E.spk.rate) ? "direct copy"
@@ -393,6 +433,7 @@ static void cap_on_raw(const int16_t *s, size_t n)
             chunk = max_in;
         }
         const size_t n8 = resampler_decim_process(&E.dec, s + off, chunk, tel);
+        apply_mic_hpf(tel, n8);
         cap_push(s_cap_8k, &s_cap_8k_n, s_cap_8k_max, tel, n8);
         off += chunk;
     }
@@ -516,7 +557,7 @@ static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool 
     resampler_interp_process(&E.itp, s_blk_tel, n8, out);
 }
 
-/* Fixed boost, Q10. 0 dB is 1024. +6 dB is the default. */
+/* Fixed boost, Q10. 0 dB is 1024. +9 dB is the default when nothing is saved. */
 static int32_t mic_gain_q10(uint8_t db)
 {
     switch (db) {
@@ -529,7 +570,7 @@ static int32_t mic_gain_q10(uint8_t db)
     case 12:
         return 4077;
     default:
-        return 2043;
+        return 2886;
     }
 }
 
@@ -553,10 +594,10 @@ static void apply_mic_boost(int16_t *s, size_t n)
 
 /*
  * Call: the mode B pipeline split in two halves around the network.
- *   mic -> decimate to 8 kHz -> fixed boost -> mu-law -> RTP sender
+ *   mic -> decimate to 8 kHz -> 300 Hz high-pass -> fixed boost -> mu-law -> RTP
  *   jitter buffer -> mu-law decode -> interpolate to the earpiece rate
  * The jitter buffer returns silence until early media or the answer arrives.
- * The boost is a constant. The test tone replaces the mic and is not boosted.
+ * The boost is a constant. The test tone replaces the mic: no high-pass, no boost.
  */
 static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
@@ -569,6 +610,7 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
     if (config_mic_test_tone()) {
         fill_test_tone(s_blk_tel, n8);
     } else {
+        apply_mic_hpf(s_blk_tel, n8);
         apply_mic_boost(s_blk_tel, n8);
     }
     cap_on_8k(s_blk_tel, n8);

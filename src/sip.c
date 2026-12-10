@@ -1996,6 +1996,7 @@ typedef struct {
     int fails;
     bool contact_public;
     bool nat_retried;
+    bool txn;             /* a REGISTER is outstanding (refresh stays SIP_REG_OK) */
     char contact_ip[16];     /* Contact host:port last sent in REGISTER */
     uint16_t contact_port;
     uint32_t cfg_gen;
@@ -2069,6 +2070,7 @@ static bool reg_resolve(void)
 static void reg_fail(const char *why, int wait_ms)
 {
     ESP_LOGW(TAG, "REGISTER failed: %s (retry in %d s)", why, wait_ms / 1000);
+    R.txn = false;
     reg_set(SIP_REG_FAILED);
     R.fails++;
     R.next_ms = now_ms() + wait_ms;
@@ -2125,7 +2127,15 @@ static void send_register(bool with_auth)
     R.start_ms = now_ms();
     R.interval = APP_SIP_T1_MS;
     R.next_ms = R.start_ms + R.interval;
-    reg_set(SIP_REG_TRYING);
+    R.txn = true;
+    /* A refresh while already registered, including the second REGISTER that
+     * publishes the public Contact, stays signed in. Dropping to TRYING
+     * blinks every contact lamp in the not-signed-in pattern for the round
+     * trip. The first registration, and a retry after a real failure, still
+     * show as trying. A final 4xx/5xx or a timeout leaves OK via reg_fail. */
+    if (R.state != SIP_REG_OK) {
+        reg_set(SIP_REG_TRYING);
+    }
     send_to(R.msg, R.len, &s_server, true, NULL);
 }
 
@@ -2166,6 +2176,7 @@ static bool reg_take_response(const msg_t *m)
         if (sec > 3600) {
             sec = 3600;
         }
+        R.txn = false;
         reg_set(SIP_REG_OK);
         R.fails = 0;
         strlcpy(R.bound_ip, s_local_ip, sizeof(R.bound_ip));
@@ -2320,7 +2331,9 @@ static void reg_poll(int64_t now)
      * They do not DNS-resolve (that would replace s_server) and a REGISTER
      * response updates only s_nat_*, not the live call's s_pub_*. */
     const bool busy = sip_call_state() != CALL_IDLE;
-    if (R.state == SIP_REG_TRYING) {
+    /* Covers a first registration (TRYING) and a refresh that stayed OK.
+     * Retransmits and the timeout run the same way for both. */
+    if (R.txn) {
         if (now - R.start_ms >= APP_SIP_TIMEOUT_MS) {
             int wait = 10000;
             for (int i = 0; i < R.fails && i < 5; i++) {

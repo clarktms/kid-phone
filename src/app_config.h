@@ -130,8 +130,9 @@
  * 20% is +6.4 dB and speech peaks landed around -30 to -37 dBFS. 35% is
  * +11.2 dB on that handset. There is no digital AGC: 0.9.8 chased every
  * spike to full scale and the cell heard that as garble. A fixed boost
- * (0, +3, +6, +9, or +12 dB, default +6, chosen on the setup page) is
- * applied after the filter and does not change from sample to sample.
+ * (0, +3, +6, +9, or +12 dB, default +9 when nothing is saved) is
+ * applied after a 300 Hz high-pass and does not change from sample to sample.
+ * A saved choice, including +3, is left as it is.
  * A call log of "in 0" frames means the mic stream delivered no samples. */
 #define APP_MIC_VOLUME_PCT      35
 
@@ -225,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.10"
+#define APP_VERSION             "0.9.11"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */

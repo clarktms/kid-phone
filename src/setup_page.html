@@ -298,7 +298,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
       <option value="9">+9 dB</option>
       <option value="12">+12 dB</option>
     </select>
-    <p class="hint">Fixed gain on a call, after the filter and before the audio is sent. Default +6 dB. It does not move on its own. A sample that would pass full scale is cut, and the one-second log counts those as <b>limited</b>. The test tone is not boosted. The next call uses a saved change; no restart.</p>
+    <p class="hint">Fixed gain on a call, after a 300 Hz high-pass and before the audio is sent. A new phone uses +9 dB. A value already saved on this phone stays as it is. It does not move on its own. A sample that would pass full scale is cut, and the one-second log counts those as <b>limited</b>. The test tone is not boosted and skips the high-pass. The next call uses a saved change; no restart.</p>
     <label class="toggle"><input type="checkbox" id="hw-mictone"> Send test tone instead of mic</label>
     <p class="hint">Off unless ticked, and saved on the phone. While ticked, a call sends a steady 1 kHz tone at about −12 dBFS instead of the handset microphone, through the same encoder and RTP. A clean tone on the cell means the network path is fine. The next call uses it; no restart.</p>
     <button type="button" class="secondary" id="b-mic-rec">Record 5 s of the mic</button>
@@ -1771,7 +1771,7 @@ function renderHardware() {
   $("hw-nc").checked = !!hook.nc;
   $("hw-dial3v3").checked = !!h.dial_common_3v3;
   $("hw-mictone").checked = !!h.mic_test_tone;
-  const db = [0, 3, 6, 9, 12].indexOf(Number(h.mic_boost_db)) >= 0 ? String(h.mic_boost_db) : "6";
+  const db = [0, 3, 6, 9, 12].indexOf(Number(h.mic_boost_db)) >= 0 ? String(h.mic_boost_db) : "9";
   $("hw-micdb").value = db;
   hwSig = sig;
 }

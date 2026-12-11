@@ -189,6 +189,7 @@ char *settings_backup_json(bool with_passwords)
     cJSON_AddBoolToObject(root, "dial_common_3v3", c->dial_common_3v3);
     cJSON_AddBoolToObject(root, "mic_test_tone", c->mic_test_tone);
     cJSON_AddNumberToObject(root, "mic_boost_db", c->mic_boost_db);
+    cJSON_AddStringToObject(root, "wifi_power", config_wifi_tx_power_name(c->wifi_tx_power));
     cJSON *rg = cJSON_AddObjectToObject(root, "ringer");
     cJSON_AddNumberToObject(rg, "bclk", c->ring_bclk);
     cJSON_AddNumberToObject(rg, "ws", c->ring_ws);
@@ -406,6 +407,7 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     bool do_dial = false;
     bool do_tone = false;
     bool do_boost = false;
+    bool do_tx = false;
     bool do_low = false;
     bool do_bed = false, do_secret = false, do_lang = false, do_min = false, do_em = false;
     bool do_account = false, do_key = false, do_policy = false, do_prog = false;
@@ -541,6 +543,19 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
         } else if (have) {
             next->mic_boost_db = (uint8_t)db;
             do_boost = true;
+        }
+    }
+    if (ok && field(root, "wifi_power")) {
+        char name[16];
+        bool have = false;
+        if (!take_str(root, "wifi_power", name, sizeof(name), &have, err, err_n, "Wi-Fi power")) {
+            ok = false;
+        } else if (have && config_wifi_tx_power_from_name(name) < 0) {
+            note(err, err_n, "Wi-Fi power is Full, Medium, or Low.");
+            ok = false;
+        } else if (have) {
+            next->wifi_tx_power = (uint8_t)config_wifi_tx_power_from_name(name);
+            do_tx = true;
         }
     }
     if (ok && field(root, "ringer")) {
@@ -760,6 +775,12 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     if (ok && do_boost && config_set_mic_boost_db(next->mic_boost_db) != ESP_OK) {
         note(err, err_n, "The mic boost could not be saved. Try again.");
         ok = false;
+    }
+    if (ok && do_tx && config_set_wifi_tx_power(next->wifi_tx_power) != ESP_OK) {
+        note(err, err_n, "The Wi-Fi power could not be saved. Try again.");
+        ok = false;
+    } else if (ok && do_tx) {
+        wifi_apply_tx_power();
     }
     if (ok && do_ring && config_set_ring(next->ring_tone, next->ring_vol) != ESP_OK) {
         note(err, err_n, "The ringtone could not be saved. Try again.");

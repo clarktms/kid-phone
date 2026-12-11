@@ -1114,6 +1114,93 @@ void wifi_start(void)
     /* Modem sleep adds up to a beacon interval of latency per packet.
      * STA_START applies it again; that handler calls wifi_power_save_off. */
     wifi_power_save_off("wifi start");
+    wifi_apply_tx_power();
+}
+
+/* Quarter-dBm. The driver accepts [8, 84] (2 dBm to 20 dBm) and then maps
+ * onto its own steps: 20 is 5 dBm, 44 is 11 dBm. */
+#define TX_QDBM_MIN 8
+#define TX_QDBM_MAX 84
+#define TX_QDBM_MED 44
+#define TX_QDBM_LOW 20
+
+static int8_t s_tx_default;
+static bool s_tx_have_default;
+
+static int8_t clamp_qdbm(int q)
+{
+    if (q < TX_QDBM_MIN) {
+        return TX_QDBM_MIN;
+    }
+    if (q > TX_QDBM_MAX) {
+        return TX_QDBM_MAX;
+    }
+    return (int8_t)q;
+}
+
+static void qdbm_text(int q, char *buf, size_t n)
+{
+    if (q < 0) {
+        q = 0;
+    }
+    snprintf(buf, n, "%d.%02d dBm", q / 4, (q % 4) * 25);
+}
+
+void wifi_apply_tx_power(void)
+{
+    const uint8_t mode = config_wifi_tx_power();
+    const char *name = config_wifi_tx_power_name(mode);
+    int8_t cur = 0;
+    if (esp_wifi_get_max_tx_power(&cur) != ESP_OK) {
+        ESP_LOGW(TAG, "wifi power requested %s, radio not started", name);
+        return;
+    }
+    if (!s_tx_have_default) {
+        s_tx_default = cur;
+        s_tx_have_default = true;
+    }
+    bool did_set = false;
+    int8_t asked = cur;
+    if (mode == 0) {
+        /* Full is the driver's own level. The first time through there is
+         * nothing to set. After Medium or Low, write back the level read
+         * before that first set so Full takes effect without a restart. */
+        if (cur != s_tx_default) {
+            asked = clamp_qdbm(s_tx_default);
+            const esp_err_t err = esp_wifi_set_max_tx_power(asked);
+            did_set = true;
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "wifi power requested full, restore failed: %s", esp_err_to_name(err));
+            }
+        }
+    } else {
+        asked = clamp_qdbm(mode == 2 ? TX_QDBM_LOW : TX_QDBM_MED);
+        const esp_err_t err = esp_wifi_set_max_tx_power(asked);
+        did_set = true;
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "wifi power requested %s (%d quarter-dBm) not applied: %s", name, (int)asked,
+                     esp_err_to_name(err));
+        }
+    }
+    int8_t got = 0;
+    if (esp_wifi_get_max_tx_power(&got) != ESP_OK) {
+        ESP_LOGW(TAG, "wifi power requested %s, readback failed", name);
+        return;
+    }
+    char asked_db[16];
+    char got_db[16];
+    qdbm_text(asked, asked_db, sizeof(asked_db));
+    qdbm_text(got, got_db, sizeof(got_db));
+    if (mode == 0 && !did_set) {
+        ESP_LOGI(TAG, "wifi power requested full (driver default, no set), readback %d quarter-dBm (%s)", (int)got,
+                 got_db);
+    } else if (mode == 0) {
+        ESP_LOGI(TAG, "wifi power requested full (restore %d quarter-dBm, %s), readback %d quarter-dBm (%s)",
+                 (int)asked, asked_db, (int)got, got_db);
+    } else {
+        ESP_LOGI(TAG, "wifi power requested %s (%d quarter-dBm, %s), readback %d quarter-dBm (%s)", name, (int)asked,
+                 asked_db, (int)got, got_db);
+    }
 }
 
 bool wifi_is_connected(void)

@@ -383,6 +383,11 @@ static void load(void)
         mb = 9;
     }
     s_cfg.mic_boost_db = mb;
+    uint8_t wp = 0;
+    if (nvs_get_u8(h, "wifi_pwr", &wp) != ESP_OK || wp > 2) {
+        wp = 0;
+    }
+    s_cfg.wifi_tx_power = wp;
     uint8_t rb = 0, rw = 0, rd = 0;
     nvs_get_u8(h, "ring_bclk", &rb);
     nvs_get_u8(h, "ring_ws", &rw);
@@ -1472,6 +1477,77 @@ esp_err_t config_set_mic_boost_db(uint8_t db)
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "saving the mic boost failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+const char *config_wifi_tx_power_name(uint8_t mode)
+{
+    switch (mode) {
+    case 1:
+        return "medium";
+    case 2:
+        return "low";
+    default:
+        return "full";
+    }
+}
+
+int config_wifi_tx_power_from_name(const char *name)
+{
+    if (!name) {
+        return -1;
+    }
+    if (strcmp(name, "full") == 0) {
+        return 0;
+    }
+    if (strcmp(name, "medium") == 0) {
+        return 1;
+    }
+    if (strcmp(name, "low") == 0) {
+        return 2;
+    }
+    return -1;
+}
+
+uint8_t config_wifi_tx_power(void)
+{
+    lock();
+    const uint8_t mode = s_cfg.wifi_tx_power;
+    unlock();
+    return mode <= 2 ? mode : 0;
+}
+
+esp_err_t config_set_wifi_tx_power(uint8_t mode)
+{
+    if (mode > 2) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const uint8_t cur = s_cfg.wifi_tx_power;
+    unlock();
+    if (cur == mode) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u8(h, "wifi_pwr", mode);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.wifi_tx_power = mode;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the Wi-Fi power failed: %s", esp_err_to_name(err));
         return ESP_FAIL;
     }
     return ESP_OK;

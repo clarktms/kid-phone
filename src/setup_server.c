@@ -458,6 +458,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(hw, "dial_common_3v3", c->dial_common_3v3);
     cJSON_AddBoolToObject(hw, "mic_test_tone", c->mic_test_tone);
     cJSON_AddNumberToObject(hw, "mic_boost_db", c->mic_boost_db);
+    cJSON_AddStringToObject(hw, "wifi_power", config_wifi_tx_power_name(c->wifi_tx_power));
     secret_json(cJSON_AddObjectToObject(o, "secret"), &c->secret);
     config_wipe(c);
     free(c);
@@ -1236,6 +1237,8 @@ static esp_err_t h_hardware(httpd_req_t *req)
     bool mic_tone = config_mic_test_tone();
     bool boost_seen = false;
     int mic_boost = config_mic_boost_db();
+    bool pwr_seen = false;
+    int wifi_pwr = config_wifi_tx_power();
     const cJSON *h = cJSON_GetObjectItem(j, "hook");
     if (cJSON_IsObject(h)) {
         touch = true;
@@ -1288,12 +1291,21 @@ static esp_err_t h_hardware(httpd_req_t *req)
         boost_seen = true;
         mic_boost = mb->valueint;
     }
+    const cJSON *wp = cJSON_GetObjectItem(j, "wifi_power");
+    if (cJSON_IsString(wp)) {
+        touch = true;
+        pwr_seen = true;
+        wifi_pwr = config_wifi_tx_power_from_name(wp->valuestring);
+    }
     cJSON_Delete(j);
     if (!touch) {
         return send_msg(req, "400 Bad Request", false, "Nothing to save.");
     }
     if (boost_seen && mic_boost != 0 && mic_boost != 3 && mic_boost != 6 && mic_boost != 9 && mic_boost != 12) {
         return send_msg(req, "400 Bad Request", false, "Mic boost is 0, +3, +6, +9, or +12 dB.");
+    }
+    if (pwr_seen && wifi_pwr < 0) {
+        return send_msg(req, "400 Bad Request", false, "Wi-Fi power is Full, Medium, or Low.");
     }
     if (hook && bclk && (hook == bclk || hook == ws || hook == dout)) {
         return send_msg(req, "400 Bad Request", false, "The hook switch and the ringer need different pins.");
@@ -1330,9 +1342,16 @@ static esp_err_t h_hardware(httpd_req_t *req)
         return send_msg(req, "500 Internal Server Error", false,
                         "The hook and ringer were saved, but the mic boost was not. Try again.");
     }
-    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s, mic test tone %s, mic boost %d dB",
+    if (pwr_seen && config_set_wifi_tx_power((uint8_t)wifi_pwr) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false,
+                        "The hook and ringer were saved, but the Wi-Fi power was not. Try again.");
+    }
+    if (pwr_seen) {
+        wifi_apply_tx_power();
+    }
+    ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s, mic test tone %s, mic boost %d dB, wifi power %s",
              hook, hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND",
-             mic_tone ? "on" : "off", mic_boost);
+             mic_tone ? "on" : "off", mic_boost, config_wifi_tx_power_name((uint8_t)wifi_pwr));
     return send_msg(req, "200 OK", true, "Saved. The hook switch and ringer work on these pins now.");
 }
 

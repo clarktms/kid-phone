@@ -1556,6 +1556,10 @@ static void refresh_key(prov_t *p, bool replace)
     }
     char name[64];
     snprintf(name, sizeof(name), "%s numbers", p->sip_user);
+    /* Any key this phone left behind (a create that never returned its
+     * secret, or a delete of the stored sid that did not stick) goes before
+     * the new one. Other phones use a different name, so they stay. */
+    delete_keys_named(p, name);
     char form[640] = "";
     form_add(form, sizeof(form), "AccountSid", p->sid);
     form_add(form, sizeof(form), "FriendlyName", name);
@@ -1868,13 +1872,22 @@ static bool key_unusable(prov_t *p, const char *what)
                 "Enter your Auth Token to update the numbers. The phone then makes a new key.");
 }
 
+/* A blip (no answer, 429, 5xx). 401, 403 and 404 are the key or the service,
+ * and a 4xx from a bad request will not change on a second try. */
+static bool http_transient(const prov_t *p)
+{
+    return p->status < 0 || p->status == 429 || p->status >= 500;
+}
+
 /* Numbers-only update with the stored restricted key (no token): stored
  * service and environment, no account check (the key cannot read it).
  * Every request here is inside KEY_POLICY: environments/read (GET the
  * environment), builds/read and builds/create (copy the live build, poll
- * it), variables/list, variables/update or create (ALLOWED) and
- * deployments/create. Every failure logs its step and HTTP status. */
-static bool key_numbers(prov_t *p)
+ * it), variables/list, variables/update or create (A_<hex> and ALLOWED) and
+ * deployments/create. Every failure logs its step and HTTP status.
+ * Each request already retries transport errors. If the run still fails on
+ * a transient status, the whole update is tried once more. */
+static bool key_numbers_once(prov_t *p)
 {
     step("Updating who the phone may call...");
     ESP_LOGI(TAG, "key run: service %s, environment %s", p->svc_sid, p->env_sid);
@@ -1903,6 +1916,20 @@ static bool key_numbers(prov_t *p)
     step_buttons(p);
     step("Numbers updated. Twilio takes a few seconds to switch over.");
     return true;
+}
+
+static bool key_numbers(prov_t *p)
+{
+    if (key_numbers_once(p)) {
+        return true;
+    }
+    if (!http_transient(p)) {
+        return false;
+    }
+    step("Twilio did not answer cleanly. Trying the number update once more...");
+    ESP_LOGW(TAG, "key run transient failure (HTTP %d), one more try", p->status);
+    vTaskDelay(pdMS_TO_TICKS(APP_PROV_RETRY_MS));
+    return key_numbers_once(p);
 }
 
 static bool full_setup(prov_t *p)

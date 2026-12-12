@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.14. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.15. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -278,8 +278,8 @@ phone on a different account. Flash the other phone, join its own WiFi,
 open `http://kidphone.local/`, paste the same Account SID and Auth Token,
 and press **Connect**. Leave the dedicated-account box as you left it on
 the first phone. Then put each phone's **This phone** name on a button of
-the other, and press **Run setup again** once on each, with the token, so
-the ring list includes both. At most 10 phones ring from the Twilio number.
+the other and press **Save**. Save updates that phone's own list and does
+not remove the other phone. At most 10 phones ring from the Twilio number.
 
 ### Calling another kid phone
 
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.14 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.15 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.14.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.15.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -612,6 +612,8 @@ and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
 
+0.9.15 lets a later change of who the buttons call update Twilio without the Auth Token. **Run setup again** once (the Auth Token, one last time) stores a restricted Twilio API key in NVS. After that, **Save** pushes this phone's own `A_<6 hex>` list and folds it into the shared `ALLOWED` list, then deploys a copy of the call program that is already live. Another phone's list is left in place: a number this phone drops stays in `ALLOWED` while any other phone still publishes it. The status row **Twilio contacts** says Synced, Syncing, or Failed with the reason. A revoked key (HTTP 401, 403, or 404) asks for **Run setup again**. A Twilio timeout, 429, or 5xx is tried once more. The key can only read the serverless environment, read and create builds, list and update variables, and create a deployment. It cannot upload `voice.js`. The key sid and secret are never logged and never written into a settings backup. `voice.js` is unchanged (`APP_TW_PROGRAM_VERSION` stays 6), so a phone that already has this key does not need **Run setup again** for this build. A phone whose **Twilio contacts** row says the key is missing does.
+
 0.9.14 adds a loudspeaker for a connected call. Holding any contact button for 2 seconds switches the far end from the handset earpiece to the MAX98357A ringer (the saved BCLK, LRC and DIN pins). A shorter press still hangs up, on the release, and does not also toggle. Two quick blinks of the contact lights mean the speaker is on, one means the handset. Each call starts on the handset, and hanging up returns there. The mic is always the USB handset mic. The 8 kHz far-end audio is resampled to 16 kHz on the existing ringer I2S. The speaker uses the 3.3 V ringer cap: unity gain, the 250 Hz high-pass, and peaks held near 10000. The earpiece is silent while the speaker is on. While the speaker is on, far-end audio at about −28 dBFS or louder ducks the mic by 20 dB, then holds and releases over 180 ms. There is no setup-page control and no change to the mic high-pass, presence shelf, boost, or limiter. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
 0.9.13 lifts the muffled top of the mic and stops the +9 dB boost from slamming into full scale. After the 300 Hz high-pass, and before Mic boost, a high-shelf at 2 kHz adds about +6 dB. From 2.5 to 3.4 kHz that is +5.0 to +6.0 dB, and 700 Hz stays at about 0 dB. A peaking filter at 2.7 kHz would still be only about +2 dB at 3.4 kHz, so the shelf is the flatter choice. Just before mu-law, a soft limiter (1 ms attack, 100 ms release, threshold −3 dBFS, 4 dB knee, then a tanh ceiling at −1.5 dBFS) eases peaks. Levels at or below −6 dBFS are not touched, so ordinary speech does not pump. Mic boost stays +9 dB unless a saved value says otherwise. **Wi-Fi power** defaults to Low (20 quarter-dBm, about 5 dBm) when nothing is saved. A choice already stored (`wifi_pwr`), including Full, is left as it is. The test tone still skips the filters, the boost, and the limiter. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
@@ -677,10 +679,12 @@ The setup page can download every saved setting as a JSON file, and put
 that file back. Wi-Fi names, the Twilio login name, who each button calls,
 each button's ringtone choice, bedtime, volume, pins, the hook and the
 ringer are in the file. Uploaded ringtone audio is not. Passwords (Wi-Fi,
-the SIP password, the numbers-key secret, the mail password) are left out
+the SIP password, the mail password) are left out
 unless **Include passwords** is ticked, and the page says the file then
 contains passwords. The Twilio Auth Token is never stored, so it is never
-in the file. A restore during a call is refused.
+in the file. The limited Twilio key (its sid, its secret, and the service
+and environment it updates) is never in the file either, and a restore
+leaves the key already on the phone alone. A restore during a call is refused.
 
 ### If the phone loses the network
 
@@ -1088,7 +1092,7 @@ All runtime config lives in NVS, namespace `kidphone` (`src/config_store.c`):
 | `c0_sch` .. `c23_sch` | blob, 111 bytes | same; availability schedule, missing = always available (erased when off with no times) |
 | `pins` | blob, 66 bytes | `POST /api/pins`; which GPIO is each button and light. Missing, unreadable or invalid = the original wiring (buttons 4-7, lights 15-18), so phones from before 0.5.0 behave as before |
 | `provisioned` | u8 | provisioning (1 = done; trusted only if the SIP account and at least one number exist) |
-| `tw_key_sid`, `tw_key_sec` | str | provisioning; restricted Twilio API key (`SK...`) and its secret, used only for number updates. A sid without a secret = a key Twilio rejected, deleted on the next token run |
+| `tw_key_sid`, `tw_key_sec` | str | provisioning; restricted Twilio API key (`SK...`) and its secret, used only for number updates. A sid without a secret = a key Twilio rejected, deleted on the next token run. Never exported in a settings backup |
 | `tw_svc`, `tw_env` | str | provisioning; Serverless service and environment SIDs the key updates |
 | `max_call_min` | u16 | `POST /api/settings`; longest call in minutes, 1..120, missing or out of range = 30 |
 | `bed_on` | u8 | `POST /api/bedtime`; 1 = bedtime on, missing = off (configs from before 0.4.0 load unchanged) |

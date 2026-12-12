@@ -165,12 +165,8 @@ char *settings_backup_json(bool with_passwords)
     cJSON_AddNumberToObject(t, "call_program", c->call_program);
     cJSON_AddBoolToObject(t, "dedicated", c->tw_dedicated);
     cJSON_AddBoolToObject(t, "stir_allow_c", c->stir_allow_c);
-    cJSON_AddStringToObject(t, "key_sid", c->key_sid);
-    if (with_passwords) {
-        cJSON_AddStringToObject(t, "key_secret", c->key_secret);
-    }
-    cJSON_AddStringToObject(t, "svc_sid", c->svc_sid);
-    cJSON_AddStringToObject(t, "env_sid", c->env_sid);
+    /* The limited Twilio key (sid, secret, service, environment) stays in
+     * NVS. A backup must not carry it, with or without passwords. */
     cJSON *cs = cJSON_AddArrayToObject(root, "contacts");
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         cJSON_AddItemToArray(cs, contact_json(&c->contacts[i], i + 1));
@@ -410,8 +406,8 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     bool do_tx = false;
     bool do_low = false;
     bool do_bed = false, do_secret = false, do_lang = false, do_min = false, do_em = false;
-    bool do_account = false, do_key = false, do_policy = false, do_prog = false;
-    bool sip_pass_set = false, key_secret_set = false, smtp_pass_set = false;
+    bool do_account = false, do_policy = false, do_prog = false;
+    bool sip_pass_set = false, smtp_pass_set = false;
     int nnew = 0;
     bool ok = true;
 
@@ -693,10 +689,10 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     if (ok && field(root, "twilio")) {
         const cJSON *t = field(root, "twilio");
         char prev_user[33];
-        char prev_key[40];
         memcpy(prev_user, next->sip_user, sizeof(prev_user));
-        memcpy(prev_key, next->key_sid, sizeof(prev_key));
         int prog = next->call_program;
+        /* key_sid, key_secret, svc_sid and env_sid in an older file are
+         * ignored. This phone keeps the key already in NVS. */
         if (!cJSON_IsObject(t) ||
             !take_str(t, "account_sid", next->account_sid, sizeof(next->account_sid), NULL, err, err_n, "The Account SID") ||
             !take_str(t, "sip_domain", next->sip_domain, sizeof(next->sip_domain), NULL, err, err_n, "The SIP domain") ||
@@ -706,10 +702,6 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
             !take_int(t, "call_program", &prog, NULL, 0, 255, err, err_n, "The call program") ||
             !take_bool(t, "dedicated", &next->tw_dedicated, NULL, err, err_n, "The dedicated-account choice") ||
             !take_bool(t, "stir_allow_c", &next->stir_allow_c, NULL, err, err_n, "The caller-ID choice") ||
-            !take_str(t, "key_sid", next->key_sid, sizeof(next->key_sid), NULL, err, err_n, "The numbers key") ||
-            !take_str(t, "key_secret", next->key_secret, sizeof(next->key_secret), &key_secret_set, err, err_n, "The numbers key") ||
-            !take_str(t, "svc_sid", next->svc_sid, sizeof(next->svc_sid), NULL, err, err_n, "The service") ||
-            !take_str(t, "env_sid", next->env_sid, sizeof(next->env_sid), NULL, err, err_n, "The environment") ||
             !take_bool(t, "provisioned", &next->provisioned, NULL, err, err_n, "Whether the phone is set up")) {
             ok = false;
         } else if (strcmp(prev_user, next->sip_user) != 0 && !sip_pass_set) {
@@ -718,13 +710,9 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
         } else if (next->provisioned && !next->sip_pass[0]) {
             note(err, err_n, "This backup says the phone is set up, and it has no SIP password. Export again with Include passwords.");
             ok = false;
-        } else if (strcmp(prev_key, next->key_sid) != 0 && next->key_sid[0] && !key_secret_set) {
-            note(err, err_n, "This backup changes the numbers key and has no key secret. Export again with Include passwords.");
-            ok = false;
         } else {
             next->call_program = (uint8_t)prog;
             do_account = true;
-            do_key = true;
             do_policy = true;
             do_prog = true;
         }
@@ -808,10 +796,6 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     }
     if (ok && do_em && config_set_emergency_taps(next->emerg_taps) != ESP_OK) {
         note(err, err_n, "The emergency presses could not be saved. Try again.");
-        ok = false;
-    }
-    if (ok && do_key && config_set_twilio_key(next->key_sid, next->key_secret, next->svc_sid, next->env_sid) != ESP_OK) {
-        note(err, err_n, "The numbers key could not be saved. Try again.");
         ok = false;
     }
     if (ok && do_policy && config_set_call_policy(next->tw_dedicated, next->stir_allow_c) != ESP_OK) {

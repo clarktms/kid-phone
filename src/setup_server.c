@@ -370,8 +370,35 @@ static esp_err_t h_status(httpd_req_t *req)
      * clip): only a full setup run installs the new one. */
     cJSON_AddBoolToObject(t, "program_current", c->call_program >= APP_TW_PROGRAM_VERSION);
     /* Only whether the restricted numbers key exists; never the key itself. */
-    cJSON_AddBoolToObject(t, "numbers_key",
-                          c->key_sid[0] && c->key_secret[0] && c->svc_sid[0] && c->env_sid[0]);
+    const bool numbers_key = c->key_sid[0] && c->key_secret[0] && c->svc_sid[0] && c->env_sid[0];
+    cJSON_AddBoolToObject(t, "numbers_key", numbers_key);
+    /* Contact-list sync with Twilio: synced, syncing, or failed. */
+    const cJSON *setup_state = cJSON_GetObjectItem(setup, "state");
+    const char *sst = cJSON_IsString(setup_state) ? setup_state->valuestring : "idle";
+    const char *sync = "none";
+    if (c->provisioned) {
+        if (strcmp(sst, "running") == 0) {
+            sync = "syncing";
+        } else if (strcmp(sst, "failed") == 0 || !numbers_key) {
+            sync = "failed";
+        } else {
+            sync = "synced";
+        }
+    }
+    cJSON_AddStringToObject(t, "sync", sync);
+    if (strcmp(sync, "failed") == 0) {
+        const cJSON *setup_err = cJSON_GetObjectItem(setup, "error");
+        if (cJSON_IsString(setup_err) && setup_err->valuestring[0]) {
+            cJSON_AddStringToObject(t, "sync_error", setup_err->valuestring);
+        } else if (!numbers_key) {
+            cJSON_AddStringToObject(t, "sync_error",
+                                    "This phone has no limited Twilio key. Press Run setup again once.");
+        } else {
+            cJSON_AddStringToObject(t, "sync_error", "Twilio was not updated.");
+        }
+        const cJSON *needs = cJSON_GetObjectItem(setup, "needs_token");
+        cJSON_AddBoolToObject(t, "sync_needs_setup", cJSON_IsTrue(needs) || !numbers_key);
+    }
     const char *reg = "off";
     switch (sip_reg_state()) {
     case SIP_REG_TRYING: reg = "trying"; break;

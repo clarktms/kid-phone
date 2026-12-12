@@ -144,11 +144,11 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row"><span>Incoming calls</span><span id="s-reg">...</span></div>
     <div class="row"><span>Firmware</span><span id="s-fw">...</span></div>
     <div class="row"><span>Tools</span><span><a class="jump" href="/log">Log</a><a class="jump" href="/hwtest">Button and light test</a></span></div>
-    <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
+    <div class="row hidden" id="r-key"><span>Twilio contacts</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
     <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below and paste the Auth Token. WiFi, the people on the buttons, the pins, the hook, the ringer and bedtime stay. Update every kid phone to this version first: a phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</div>
-    <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons. Put that phone's name on a button here. Then press <b>Run setup again</b> on both, once, with the Auth Token.</p>
+    <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons, and put that phone's name on a button here. Then press <b>Save</b> on each phone. That updates only this phone's list. Press <b>Run setup again</b> once, with the Auth Token, only if Twilio contacts says the limited key is missing or no longer works.</p>
   </section>
 
   <section class="card">
@@ -405,7 +405,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <h2>Save and restore settings</h2>
     <p>Download a file of this phone's settings: Wi-Fi, Twilio, who each button calls, each button's ringtone choice, bedtime, volume and the rest. <b>Uploaded ringtone audio is not in the file.</b> After a restore onto a phone that does not already have those sounds, upload them again. The choices are restored either way.</p>
     <label><input type="checkbox" id="bk-pw"> Include passwords</label>
-    <p class="hint" id="bk-warn">Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.</p>
+    <p class="hint" id="bk-warn">Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token and the limited Twilio key are never in the file.</p>
     <button type="button" id="b-bk">Download settings</button>
     <label for="bk-file">Restore from a file</label>
     <input id="bk-file" type="file" accept="application/json,.json">
@@ -961,8 +961,17 @@ function render() {
   setText("s-reg", t.provisioned ? (regText[t.registered] || "...") : "Set up the phone first",
     t.registered === "ok" ? "good" : t.registered === "failed" ? "bad" : "");
   show("r-key", t.provisioned);
-  setText("s-key", t.numbers_key ? "Just press Save (no Auth Token needed)" :
-    "Needs your Auth Token each time (press Run setup again once to fix)", t.numbers_key ? "good" : "bad");
+  if (t.sync === "syncing") {
+    setText("s-key", "Syncing", "");
+  } else if (t.sync === "failed") {
+    let why = t.sync_error || "Twilio was not updated.";
+    if (t.sync_needs_setup) why += " Press Run setup again.";
+    setText("s-key", "Failed: " + why, "bad");
+  } else if (t.sync === "synced") {
+    setText("s-key", "Synced", "good");
+  } else {
+    setText("s-key", "Not set up", "");
+  }
   show("old-login", t.provisioned && !t.login_current);
   show("old-program", t.provisioned && t.login_current && t.program_current === false);
   if (!policyShown && $("tw-dedicated")) {
@@ -2001,8 +2010,8 @@ $("b-rerun").addEventListener("click", () => openTwilio("full",
 
 $("bk-pw").addEventListener("change", () => {
   $("bk-warn").textContent = $("bk-pw").checked
-    ? "This file will contain the Wi-Fi password, the SIP password and the mail password. Keep it private. The Twilio Auth Token is never on the phone, so it is never in the file."
-    : "Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.";
+    ? "This file will contain the Wi-Fi password, the SIP password and the mail password. Keep it private. The Twilio Auth Token and the limited Twilio key are never in the file."
+    : "Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token and the limited Twilio key are never in the file.";
 });
 $("b-bk").addEventListener("click", async () => {
   const pw = $("bk-pw").checked;

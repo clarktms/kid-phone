@@ -22,10 +22,12 @@
  *                              wiring (APP_BUTTON_GPIOS / APP_CONTACT_LED_GPIOS)
  *   provisioned                u8, 1 once Twilio setup finished
  *   tw_key_sid, tw_key_sec     restricted Twilio API key (SK... and its secret)
- *                              that can only set ALLOWED and redeploy (copy of
- *                              the live build), so a
- *                              number change needs no Auth Token
- *   tw_svc, tw_env             Serverless service and environment SIDs that key updates
+ *                              that can only set this phone's allowlist and
+ *                              redeploy a copy of the live build, so a number
+ *                              change needs no Auth Token. Never copied into a
+ *                              settings backup, the log, or a web response.
+ *   tw_svc, tw_env             Serverless service and environment SIDs that key updates.
+ *                              Kept with the key; not copied into a settings backup.
  *   tw_prog                    u8, APP_TW_PROGRAM_VERSION of the call program the last
  *                              full setup deployed (missing = 0, older firmware)
  *   max_call_min               u16, longest call in minutes (missing = APP_CALL_MAX_MIN_DEFAULT)

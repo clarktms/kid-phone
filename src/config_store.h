@@ -57,7 +57,7 @@
  *   dial_3v3                   u8, 1 = XH6 dial common is on 3.3 V (LEDs reversed).
  *                              Missing = common on GND (active-high LEDs, pull-up buttons)
  *   wifi_pwr                   u8, transmit-power choice: 0 full (driver default),
- *                              1 medium (~11 dBm), 2 low (~5 dBm). Missing = full.
+ *                              1 medium (~11 dBm), 2 low (~5 dBm). Missing = low.
  *   ring_bclk, ring_ws,        u8, MAX98357A I2S ringer pins. All three missing or 0 = no
  *   ring_dout                  ringer. A partial set is ignored.
  *   ring_tone                  u8, phone ringtone (ringtone.h ids). Missing = classic
@@ -208,7 +208,7 @@ typedef struct {
     bool dial_common_3v3;  /* dial_3v3: dial common on 3.3 V. Missing = off */
     bool mic_test_tone;    /* mic_tone: 1 kHz on the call instead of the mic. Missing = off */
     uint8_t mic_boost_db;  /* mic_db: fixed call-path gain, 0/3/6/9/12. Missing = 9 */
-    uint8_t wifi_tx_power; /* wifi_pwr: 0 full, 1 medium, 2 low. Missing = full */
+    uint8_t wifi_tx_power; /* wifi_pwr: 0 full, 1 medium, 2 low. Missing = low */
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;
@@ -373,7 +373,7 @@ uint8_t config_mic_boost_db(void);
 esp_err_t config_set_mic_boost_db(uint8_t db);
 
 /* Wi-Fi transmit power. 0 = full (the driver's own maximum), 1 = medium,
- * 2 = low. Missing or anything else is full. */
+ * 2 = low. Missing or anything else is low. A saved value wins. */
 uint8_t config_wifi_tx_power(void);
 esp_err_t config_set_wifi_tx_power(uint8_t mode);
 /* "full", "medium", or "low". An unknown mode reads as full. */

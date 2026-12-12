@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.12. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.13. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.12 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.13 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.12.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.13.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.13 lifts the muffled top of the mic and stops the +9 dB boost from slamming into full scale. After the 300 Hz high-pass, and before Mic boost, a high-shelf at 2 kHz adds about +6 dB. From 2.5 to 3.4 kHz that is +5.0 to +6.0 dB, and 700 Hz stays at about 0 dB. A peaking filter at 2.7 kHz would still be only about +2 dB at 3.4 kHz, so the shelf is the flatter choice. Just before mu-law, a soft limiter (1 ms attack, 100 ms release, threshold −3 dBFS, 4 dB knee, then a tanh ceiling at −1.5 dBFS) eases peaks. Levels at or below −6 dBFS are not touched, so ordinary speech does not pump. Mic boost stays +9 dB unless a saved value says otherwise. **Wi-Fi power** defaults to Low (20 quarter-dBm, about 5 dBm) when nothing is saved. A choice already stored (`wifi_pwr`), including Full, is left as it is. The test tone still skips the filters, the boost, and the limiter. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 
 0.9.12 adds **Wi-Fi power** on the hook card, next to Mic boost. Full is the radio's own maximum and is the default: the firmware does not call `esp_wifi_set_max_tx_power`. Medium is about 11 dBm and Low is about 5 dBm, in the driver's quarter-dBm units (44 and 20), clamped to the range the driver accepts (8 to 84). The choice is saved on the phone (`wifi_pwr`). It is applied when Wi-Fi starts and again as soon as it is saved, with no restart. Choosing Full again puts back the level read at startup. The log records the requested setting and the value read back with `esp_wifi_get_max_tx_power`. The microphone path is unchanged. This build does not change the Twilio program, so a phone already on program 6 does not need **Run setup again**.
 

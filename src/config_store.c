@@ -264,6 +264,7 @@ static void load(void)
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
     s_cfg.mic_boost_db = 9;
+    s_cfg.wifi_tx_power = 2;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }
@@ -383,9 +384,11 @@ static void load(void)
         mb = 9;
     }
     s_cfg.mic_boost_db = mb;
-    uint8_t wp = 0;
+    /* A saved choice, including Full, wins. Low is only for a phone that
+     * has never stored wifi_pwr. */
+    uint8_t wp = 2;
     if (nvs_get_u8(h, "wifi_pwr", &wp) != ESP_OK || wp > 2) {
-        wp = 0;
+        wp = 2;
     }
     s_cfg.wifi_tx_power = wp;
     uint8_t rb = 0, rw = 0, rd = 0;
@@ -1516,7 +1519,7 @@ uint8_t config_wifi_tx_power(void)
     lock();
     const uint8_t mode = s_cfg.wifi_tx_power;
     unlock();
-    return mode <= 2 ? mode : 0;
+    return mode <= 2 ? mode : 2;
 }
 
 esp_err_t config_set_wifi_tx_power(uint8_t mode)
@@ -1709,6 +1712,7 @@ esp_err_t config_factory_reset(void)
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
     s_cfg.mic_boost_db = 9;
+    s_cfg.wifi_tx_power = 2;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }

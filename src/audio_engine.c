@@ -195,23 +195,88 @@ static const float HP_A[2][2] = {
     {-1.78525305f, 0.835981369f},
     {-1.59971964f, 0.645175993f},
 };
-static float s_hp_z[2][2];
+/* High-shelf, 2 kHz, +6 dB, slope 1. Across 2.5–3.4 kHz this is +5.0 to
+ * +6.0 dB. A 2.7 kHz peaking filter (Q 0.8, +6 dB) is only +1.8 dB at
+ * 3.4 kHz, so the shelf is the flatter of the two. 700 Hz is +0.04 dB. */
+static const float PR_B[3] = {1.41253754f, -0.284718931f, 0.252511173f};
+static const float PR_A[2] = {0.201565567f, 0.178764221f};
+static int32_t mic_gain_q10(uint8_t db);
 
-static void mic_hpf_reset(void)
+static float s_hp_z[2][2];
+static float s_pr_z[2];
+/* Feedforward peak envelope. Attack 1 ms, release 100 ms, at 8 kHz. */
+static float s_lim_env;
+static const float LIM_ATT = 0.117503097f;
+static const float LIM_REL = 0.001249219f;
+static const float LIM_KNEE_LIN = 18426.8f; /* -5 dBFS: below this, gain is 1 */
+static const float LIM_SOFT = 27570.0f;     /* -1.5 dBFS tanh safety */
+
+static float df1t(float x, const float b0, const float b1, const float b2, const float a1, const float a2, float z[2])
 {
-    s_hp_z[0][0] = s_hp_z[0][1] = s_hp_z[1][0] = s_hp_z[1][1] = 0.0f;
+    const float y = b0 * x + z[0];
+    z[0] = b1 * x - a1 * y + z[1];
+    z[1] = b2 * x - a2 * y;
+    return y;
 }
 
-/* After the decimator, before the fixed boost. Gain is at most 1 in the
- * passband, so a sample past full scale is only a filter overshoot. */
-static void apply_mic_hpf(int16_t *s, size_t n)
+/* Infinite-ratio soft knee, 4 dB wide, centered on -3 dBFS. Unity at and
+ * below -5 dBFS, output held at -3 dBFS once the level is above -1 dBFS. */
+static float limiter_gain(float env)
 {
+    if (env <= LIM_KNEE_LIN) {
+        return 1.0f;
+    }
+    const float level_db = 20.0f * log10f(env * (1.0f / 32768.0f));
+    const float over = level_db - (-3.0f);
+    if (over > 2.0f) {
+        return 23170.4f / env; /* -3 dBFS */
+    }
+    const float x = over + 2.0f;
+    const float out_db = level_db - (x * x) * (1.0f / 8.0f);
+    return (32768.0f * powf(10.0f, out_db * 0.05f)) / env;
+}
+
+/* Linear below -1.5 dBFS. Above that, bend toward full scale so the 1 ms
+ * attack cannot hard-clip. Quiet speech never reaches it. */
+static float soft_ceiling(float y)
+{
+    const float ax = fabsf(y);
+    if (ax <= LIM_SOFT) {
+        return y;
+    }
+    const float room = 32767.0f - LIM_SOFT;
+    const float shaped = LIM_SOFT + room * tanhf((ax - LIM_SOFT) / room);
+    return copysignf(shaped, y);
+}
+
+static void mic_tx_reset(void)
+{
+    s_hp_z[0][0] = s_hp_z[0][1] = s_hp_z[1][0] = s_hp_z[1][1] = 0.0f;
+    s_pr_z[0] = s_pr_z[1] = 0.0f;
+    s_lim_env = 0.0f;
+}
+
+/* High-pass, then the presence shelf. encode also applies the fixed boost
+ * and the limiter, which is the sample mu-law will see. The shelf and the
+ * high-pass are not on the test tone. */
+static void apply_mic_tx(int16_t *s, size_t n, bool encode)
+{
+    const float boost = encode ? (float)mic_gain_q10(config_mic_boost_db()) * (1.0f / 1024.0f) : 1.0f;
     for (size_t i = 0; i < n; i++) {
         float x = (float)s[i];
         for (int k = 0; k < 2; k++) {
-            const float y = HP_B[k][0] * x + s_hp_z[k][0];
-            s_hp_z[k][0] = HP_B[k][1] * x - HP_A[k][0] * y + s_hp_z[k][1];
-            s_hp_z[k][1] = HP_B[k][2] * x - HP_A[k][1] * y;
+            x = df1t(x, HP_B[k][0], HP_B[k][1], HP_B[k][2], HP_A[k][0], HP_A[k][1], s_hp_z[k]);
+        }
+        x = df1t(x, PR_B[0], PR_B[1], PR_B[2], PR_A[0], PR_A[1], s_pr_z);
+        if (encode) {
+            x *= boost;
+            const float ax = fabsf(x);
+            s_lim_env += (ax > s_lim_env ? LIM_ATT : LIM_REL) * (ax - s_lim_env);
+            const float g = limiter_gain(s_lim_env);
+            const float y = soft_ceiling(x * g);
+            if (g < 0.999f || y != x * g) {
+                E.limited++;
+            }
             x = y;
         }
         if (x > 32767.0f) {
@@ -228,7 +293,7 @@ static void reset_paths(void)
     mic_ring_clear();
     s_raw_carry = 0;
     E.primed = false;
-    mic_hpf_reset();
+    mic_tx_reset();
     if (E.tel_ok) {
         resampler_reset(&E.dec);
         resampler_reset(&E.itp);
@@ -272,7 +337,7 @@ static void reconfigure(const ua_state_t *st)
                 dc += E.dec.coef[i];
             }
         }
-        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap polyphase at %.0f Hz, DC gain %.3f; call mic high-pass 300 Hz), wideband %s",
+        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap polyphase at %.0f Hz, DC gain %.3f; call mic high-pass 300 Hz, presence +6 dB), wideband %s",
                  E.have_mic ? "yes" : "NO", E.have_spk ? "yes" : "NO",
                  E.tel_ok ? "ready" : "unavailable", E.tel_ok ? E.dec.taps : 0, (double)APP_TEL_CUTOFF_HZ, (double)dc,
                  (E.have_mic && E.have_spk && E.mic.rate == E.spk.rate) ? "direct copy"
@@ -433,7 +498,7 @@ static void cap_on_raw(const int16_t *s, size_t n)
             chunk = max_in;
         }
         const size_t n8 = resampler_decim_process(&E.dec, s + off, chunk, tel);
-        apply_mic_hpf(tel, n8);
+        apply_mic_tx(tel, n8, false);
         cap_push(s_cap_8k, &s_cap_8k_n, s_cap_8k_max, tel, n8);
         off += chunk;
     }
@@ -574,30 +639,14 @@ static int32_t mic_gain_q10(uint8_t db)
     }
 }
 
-/* After the decimator, before mu-law. A sample past full scale is cut and
- * counted. The gain does not move from one sample to the next. */
-static void apply_mic_boost(int16_t *s, size_t n)
-{
-    const int32_t g = mic_gain_q10(config_mic_boost_db());
-    for (size_t i = 0; i < n; i++) {
-        int32_t y = ((int32_t)s[i] * g) >> 10;
-        if (y > 32767) {
-            y = 32767;
-            E.limited++;
-        } else if (y < -32768) {
-            y = -32768;
-            E.limited++;
-        }
-        s[i] = (int16_t)y;
-    }
-}
-
 /*
  * Call: the mode B pipeline split in two halves around the network.
- *   mic -> decimate to 8 kHz -> 300 Hz high-pass -> fixed boost -> mu-law -> RTP
+ *   mic -> decimate to 8 kHz -> 300 Hz high-pass -> presence shelf
+ *       -> fixed boost -> soft limiter -> mu-law -> RTP
  *   jitter buffer -> mu-law decode -> interpolate to the earpiece rate
  * The jitter buffer returns silence until early media or the answer arrives.
- * The boost is a constant. The test tone replaces the mic: no high-pass, no boost.
+ * The boost is a constant. The test tone replaces the mic: no high-pass,
+ * no presence shelf, no boost, no limiter.
  */
 static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
@@ -610,8 +659,7 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
     if (config_mic_test_tone()) {
         fill_test_tone(s_blk_tel, n8);
     } else {
-        apply_mic_hpf(s_blk_tel, n8);
-        apply_mic_boost(s_blk_tel, n8);
+        apply_mic_tx(s_blk_tel, n8, true);
     }
     cap_on_8k(s_blk_tel, n8);
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
@@ -961,7 +1009,7 @@ static void print_stats(app_mode_t mode, int window_ms)
     /* During a call this is once a second, so a dead mic shows up as
      * "in 0" and the read error (timeout = the driver ring is empty).
      * peak/rms are the USB samples. gain is the fixed boost. limited is
-     * how many samples that boost cut at full scale. */
+     * how many samples the soft limiter pulled down. */
     ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
              " | mic peak %d (%.1f dBFS) rms %.1f dBFS clips %" PRIu32

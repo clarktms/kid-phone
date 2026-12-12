@@ -19,6 +19,7 @@
 #include "app_config.h"
 #include "app_task.h"
 #include "config_store.h"
+#include "resampler.h"
 #include "ring_store.h"
 #include "ringtone.h"
 #include "sip.h"
@@ -92,6 +93,111 @@ void ringer_earpiece_set(bool on)
 bool ringer_earpiece(void)
 {
     return atomic_load(&s_earpiece) != 0;
+}
+
+/* 8 kHz far-end audio for speakerphone. About 80 ms. The audio task
+ * pushes, this task pulls. */
+#define SPK_CAP 640
+static int16_t s_spk_q[SPK_CAP];
+static size_t s_spk_r, s_spk_n;
+static portMUX_TYPE s_spk_mux = portMUX_INITIALIZER_UNLOCKED;
+static _Atomic int s_speaker;
+static resampler_t s_up;
+static bool s_up_ok;
+static ring_hpf_t s_sp_hpf;
+
+static void speaker_queue_clear(void)
+{
+    portENTER_CRITICAL(&s_spk_mux);
+    s_spk_r = 0;
+    s_spk_n = 0;
+    portEXIT_CRITICAL(&s_spk_mux);
+    if (s_up_ok) {
+        resampler_reset(&s_up);
+    }
+    ring_hpf_reset(&s_sp_hpf);
+}
+
+bool speaker_on(void)
+{
+    return atomic_load(&s_speaker) != 0 && sip_call_state() == CALL_IN_CALL && atomic_load(&s_configured) != 0;
+}
+
+bool speaker_toggle(void)
+{
+    if (sip_call_state() != CALL_IN_CALL) {
+        return false;
+    }
+    if (!atomic_load(&s_configured)) {
+        ESP_LOGW(TAG, "speakerphone stays on the handset (no ringer)");
+        return false;
+    }
+    const bool on = atomic_load(&s_speaker) == 0;
+    speaker_queue_clear();
+    atomic_store(&s_speaker, on ? 1 : 0);
+    ESP_LOGI(TAG, "speakerphone %s", on ? "on (ringer, earpiece muted)" : "off (handset)");
+    return true;
+}
+
+void speaker_rx_push(const int16_t *pcm, size_t n)
+{
+    if (!pcm || !n || !speaker_on()) {
+        return;
+    }
+    portENTER_CRITICAL(&s_spk_mux);
+    for (size_t i = 0; i < n; i++) {
+        if (s_spk_n == SPK_CAP) {
+            s_spk_r = (s_spk_r + 1) % SPK_CAP;
+            s_spk_n--;
+        }
+        s_spk_q[(s_spk_r + s_spk_n) % SPK_CAP] = pcm[i];
+        s_spk_n++;
+    }
+    portEXIT_CRITICAL(&s_spk_mux);
+}
+
+static size_t speaker_rx_take(int16_t *dst, size_t n)
+{
+    size_t got = 0;
+    portENTER_CRITICAL(&s_spk_mux);
+    while (got < n && s_spk_n) {
+        dst[got++] = s_spk_q[s_spk_r];
+        s_spk_r = (s_spk_r + 1) % SPK_CAP;
+        s_spk_n--;
+    }
+    portEXIT_CRITICAL(&s_spk_mux);
+    return got;
+}
+
+/* 8 kHz far end -> 16 kHz, then the 3V3 ringer cap: unity gain, the 250 Hz
+ * high-pass, and the low-power limiter (peaks held near 10000). */
+static void fill_speaker(int16_t *stereo)
+{
+    static int16_t in[RING_FRAMES / 2];
+    static int16_t up[RING_FRAMES];
+    const size_t got = speaker_rx_take(in, RING_FRAMES / 2);
+    size_t nup = 0;
+    if (got && s_up_ok) {
+        nup = resampler_interp_process(&s_up, in, got, up);
+    } else {
+        for (size_t i = 0; i < got && nup + 1 < RING_FRAMES; i++) {
+            up[nup++] = in[i];
+            up[nup++] = in[i];
+        }
+    }
+    if (nup > RING_FRAMES) {
+        nup = RING_FRAMES;
+    }
+    for (int i = 0; i < RING_FRAMES; i++) {
+        int16_t s = 0;
+        if ((size_t)i < nup) {
+            s = ring_apply_gain(up[i], RING_VOL_DEFAULT);
+            s = ring_hpf(&s_sp_hpf, s);
+            s = ring_limit_sample(s, true);
+        }
+        stereo[2 * i] = s;
+        stereo[2 * i + 1] = s;
+    }
 }
 
 bool ringer_monitor_pop(int16_t *sample)
@@ -392,6 +498,11 @@ static void ringer_task(void *arg)
         }
 
         const call_state_t st = sip_call_state();
+        if (st != CALL_IN_CALL && atomic_load(&s_speaker)) {
+            atomic_store(&s_speaker, 0);
+            speaker_queue_clear();
+            ESP_LOGI(TAG, "speakerphone off (call ended)");
+        }
         int tone = -1;
         bool testing = false;
         const uint32_t now = (uint32_t)xTaskGetTickCount();
@@ -449,7 +560,11 @@ static void ringer_task(void *arg)
             }
         } else if (tone < 0 && !stopping) {
             playing = -2;
-            memset(buf, 0, sizeof(buf));
+            if (speaker_on()) {
+                fill_speaker(buf);
+            } else {
+                memset(buf, 0, sizeof(buf));
+            }
         } else {
             if (!stopping && tone != playing) {
                 const int contact = sip_call_contact_index();
@@ -702,6 +817,10 @@ int ringer_test(void)
 
 void ringer_start(void)
 {
+    s_up_ok = resampler_interp_init(&s_up, 2, (float)RING_RATE, 3400.0f);
+    if (!s_up_ok) {
+        ESP_LOGW(TAG, "speakerphone resampler unavailable, using sample repeat");
+    }
     ring_store_init();
     s_mp3 = ring_mp3_play_new();
     s_lock = xSemaphoreCreateMutex();

@@ -1,5 +1,7 @@
 #include "contact_leds.h"
 
+#include <stdatomic.h>
+
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -17,15 +19,46 @@
 
 static const char *TAG = "leds";
 
+/* One blink is 100 ms on and 100 ms off, starting on. */
+static _Atomic int64_t s_confirm_until_us;
+static _Atomic int s_confirm_n;
+
+void contact_leds_confirm(int blinks)
+{
+    if (blinks < 1) {
+        blinks = 1;
+    }
+    if (blinks > 4) {
+        blinks = 4;
+    }
+    const int64_t us = esp_timer_get_time();
+    atomic_store(&s_confirm_n, blinks);
+    atomic_store(&s_confirm_until_us, us + (int64_t)blinks * 200000);
+}
+
 static void leds_task(void *arg)
 {
     (void)arg;
     while (1) {
-        const int64_t ms = esp_timer_get_time() / 1000;
+        const int64_t us = esp_timer_get_time();
+        const int64_t ms = us / 1000;
         cfg_pins_t pins;
         pins_applied(&pins);
         /* The test page owns the lamps until the browser goes away. */
         if (hwtest_drive_lamps(&pins, ms)) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        const int64_t confirm_until = atomic_load(&s_confirm_until_us);
+        if (us < confirm_until) {
+            const int n = atomic_load(&s_confirm_n);
+            const int64_t start = confirm_until - (int64_t)n * 200000;
+            const bool on = ((us - start) / 100000) % 2 == 0;
+            for (int i = 0; i < pins.count && i < CFG_MAX_CONTACTS; i++) {
+                if (pins.lamp[i] >= 0) {
+                    pins_write_lamp(pins.lamp[i], on);
+                }
+            }
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }

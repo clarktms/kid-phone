@@ -648,6 +648,47 @@ static int32_t mic_gain_q10(uint8_t db)
  * The boost is a constant. The test tone replaces the mic: no high-pass,
  * no presence shelf, no boost, no limiter.
  */
+/* Speakerphone echo duck. Far-end RMS at or above about -28 dBFS ducks the
+ * mic by 20 dB on the next block. After the far end drops, the duck holds
+ * and then releases across 180 ms. Handset mode leaves the mic alone. */
+static int32_t s_duck_q15 = 32768;
+static int s_duck_hold;
+
+static void duck_observe(const int16_t *s, size_t n)
+{
+    int64_t ss = 0;
+    for (size_t i = 0; i < n; i++) {
+        ss += (int32_t)s[i] * (int32_t)s[i];
+    }
+    const int64_t hot = (int64_t)1305 * 1305 * (int64_t)n;
+    if (ss >= hot) {
+        s_duck_q15 = 3277; /* 0.1, about -20 dB */
+        s_duck_hold = 18;  /* 180 ms at 10 ms blocks */
+        return;
+    }
+    if (s_duck_hold > 0) {
+        s_duck_hold--;
+        if (s_duck_hold < 4 && s_duck_q15 < 32768) {
+            s_duck_q15 += (32768 - 3277) / 4;
+            if (s_duck_q15 > 32768) {
+                s_duck_q15 = 32768;
+            }
+        }
+        return;
+    }
+    s_duck_q15 = 32768;
+}
+
+static void duck_apply(int16_t *s, size_t n)
+{
+    if (s_duck_q15 >= 32768) {
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        s[i] = (int16_t)(((int32_t)s[i] * s_duck_q15) >> 15);
+    }
+}
+
 static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
@@ -655,11 +696,20 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
     /* Same encode and RTP path, with the mic replaced by a steady tone.
      * The 8 kHz capture below records whatever is about to be encoded. */
     /* The test tone stays at -12 dBFS so a clean-or-not check is not also
-     * a level check. The boost is only the microphone. */
-    if (config_mic_test_tone()) {
+     * a level check. The boost is only the microphone. The filter, boost,
+     * and limiter are unchanged; speakerphone ducking is a later multiply. */
+    const bool tone = config_mic_test_tone();
+    if (tone) {
         fill_test_tone(s_blk_tel, n8);
     } else {
         apply_mic_tx(s_blk_tel, n8, true);
+    }
+    const bool speaker = speaker_on();
+    if (!speaker) {
+        s_duck_q15 = 32768;
+        s_duck_hold = 0;
+    } else if (!tone) {
+        duck_apply(s_blk_tel, n8);
     }
     cap_on_8k(s_blk_tel, n8);
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
@@ -667,7 +717,14 @@ static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 
     rtp_audio_rx_pull(s_blk_ulaw, TEL_BLOCK);
     g711_ulaw_decode_buf(s_blk_ulaw, s_blk_tel, TEL_BLOCK);
-    resampler_interp_process(&E.itp, s_blk_tel, TEL_BLOCK, out);
+    if (speaker) {
+        duck_observe(s_blk_tel, TEL_BLOCK);
+        speaker_rx_push(s_blk_tel, TEL_BLOCK);
+    }
+    const size_t nout = resampler_interp_process(&E.itp, s_blk_tel, TEL_BLOCK, out);
+    if (speaker && nout) {
+        memset(out, 0, nout * sizeof(int16_t));
+    }
 }
 
 static void dial_tone(int16_t *out, size_t n, uint32_t rate)

@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.13"
+#define APP_VERSION             "0.9.14"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -388,6 +388,10 @@
  * Secret messages: a recording from the handset mic, emailed by the phone
  * itself over SMTP (secret.c, smtp.c)
  * ------------------------------------------------------------------------- */
+
+/* During a connected call, holding any contact button this long toggles the
+ * loudspeaker. A shorter press still hangs up, on the release. */
+#define APP_SPEAKER_HOLD_MS     2000
 
 /* Hold a "long press" button this long to start a secret (shorter = a call
  * on release). */

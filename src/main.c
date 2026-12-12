@@ -10,7 +10,10 @@
  *   idle, press i             call contact i (a spoken prompt, then a short
  *                             busy tone, if it is bedtime, the slot is empty
  *                             or the contact is outside their available hours)
- *   in a call, press any      hang up (CANCEL while ringing, BYE when answered)
+ *   in a call, press any      hang up (CANCEL while ringing, BYE when answered).
+ *                             Once the call is connected, the hang-up waits
+ *                             for the release. Holding any button 2 s toggles
+ *                             the loudspeaker and does not hang up.
  *   incoming, no hook switch  press any button to answer
  * A hook switch (NVS hook_gpio, switch to GND, internal pull-up) changes that:
  *   on hook                   buttons do nothing; the earpiece is silent
@@ -28,7 +31,9 @@
  *                             starts a secret for that contact
  *   dedicated                 idle: a press starts a secret (no number)
  *   while recording           a press of the same button stops it
- * In a call every button still hangs up on the press edge.
+ * In a call every button still hangs up. Before the call is connected that
+ * is the press itself. Once connected, a short press hangs up on the release
+ * and a 2 s hold toggles the loudspeaker instead.
  * Emergency override (off unless the parent sets a count, config_emergency_taps):
  *   the same button pressed that many times, each press within
  *   APP_EMERGENCY_GAP_MS of the last, calls that person even at bedtime or
@@ -639,20 +644,25 @@ static int button_debounce(button_t *b)
 /*
  * Contact buttons. Secret mode off (the default, and every phone before
  * 0.6.0): one action per press, on the press edge. Idle: call that contact
- * (subject to the prompt / cooldown / schedule rules). In a call: hang up.
- * Holding does nothing more, and a held button never repeats: the next
- * action needs a release and a new press.
+ * (subject to the prompt / cooldown / schedule rules). Before a call is
+ * connected: hang up. Once connected, a short press hangs up on the release.
+ * Holding any contact button for APP_SPEAKER_HOLD_MS toggles the loudspeaker
+ * and the release does not also hang up. A held button never repeats: the
+ * next action needs a release and a new press.
  *
  * Secret mode dedicated: idle, a press starts a secret. Long press: idle,
  * the press only arms the button; released before APP_SECRET_HOLD_MS it
  * calls, held that long it starts a secret (and the release then does
- * nothing). In every mode a press during a call hangs up, and a press while
- * a secret is going goes to secret_press() (stops the recording on its own
- * button, ignored on the others). Outside a secret every press edge is
- * counted in a run first (run_press), which may swallow it.
+ * nothing). A press while a secret is going goes to secret_press() (stops
+ * the recording on its own button, ignored on the others). Outside a secret
+ * every press edge is counted in a run first (run_press), which may swallow it.
  */
 static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
 {
+    /* A connected-call press. Armed on the way down. Eaten if it was held
+     * long enough to toggle the speaker; otherwise the release hangs up. */
+    static bool spk_arm[CFG_MAX_CONTACTS];
+    static bool spk_ate[CFG_MAX_CONTACTS];
     const int edge = button_debounce(b);
     /* The button-test page is open: count the click, do not call. */
     if (hwtest_active()) {
@@ -666,9 +676,20 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
      * the moment it is lifted. */
     if (atomic_load(&s_hook_on) == 1) {
         *armed = false;
+        spk_arm[idx] = false;
+        spk_ate[idx] = false;
         return;
     }
     if (edge == -1) {
+        if (spk_arm[idx]) {
+            const bool hang = !spk_ate[idx] && sip_call_state() == CALL_IN_CALL;
+            spk_arm[idx] = false;
+            spk_ate[idx] = false;
+            if (hang) {
+                ESP_LOGI(TAG, "BUTTON %d: hang up (state %s)", idx, sip_call_state_name(sip_call_state()));
+                sip_call_hangup();
+            }
+        }
         if (*armed) {
             *armed = false;
             if (sip_call_state() == CALL_IDLE && !secret_active()) {
@@ -678,6 +699,13 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         return;
     }
     if (edge != 1) {
+        if (spk_arm[idx] && !spk_ate[idx] && b->stable == 0 && b->held_ms >= APP_SPEAKER_HOLD_MS &&
+            sip_call_state() == CALL_IN_CALL) {
+            spk_ate[idx] = true;
+            if (speaker_toggle()) {
+                contact_leds_confirm(speaker_on() ? 2 : 1);
+            }
+        }
         if (*armed && b->stable == 0 && b->held_ms >= APP_SECRET_HOLD_MS) {
             *armed = false;
             s_run.slot = -1; /* a hold is not a quick press: the run is over */
@@ -692,6 +720,12 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         s_run.slot = -1;
     } else if (run_press(idx)) {
         return; /* part of a run that started a call, or is spent */
+    }
+    if (sip_call_state() == CALL_IN_CALL) {
+        /* Hang up on the release, unless the hold toggles the speaker. */
+        spk_arm[idx] = true;
+        spk_ate[idx] = false;
+        return;
     }
     if (sip_call_state() == CALL_INCOMING) {
         /* No hook, or already off-hook: a button answers. It must not hang
@@ -983,8 +1017,9 @@ void app_main(void)
     boot_diag_prepare();
     log_buf_install();
     ESP_LOGI(TAG, "kid_phone: button i calls contact i");
-    ESP_LOGI(TAG, "Buttons (to GND): press = call / hang up, holding does nothing (secret message buttons: "
-                  "hold %d ms or press a dedicated one = record, press again = stop)", APP_SECRET_HOLD_MS);
+    ESP_LOGI(TAG, "Buttons (to GND): press = call / hang up, hold %d ms during a call = speaker "
+                  "(secret message buttons: hold %d ms or press a dedicated one = record, press again = stop)",
+             APP_SPEAKER_HOLD_MS, APP_SECRET_HOLD_MS);
     ESP_LOGI(TAG, "BOOT (GPIO %d): short press while idle = cycle test modes A-D, hold %d ms = factory reset",
              APP_BOOT_GPIO, APP_FACTORY_RESET_MS);
 

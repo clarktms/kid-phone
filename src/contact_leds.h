@@ -13,3 +13,7 @@
 #pragma once
 
 void contact_leds_start(void);
+
+/* All the contact lights blink together, then go back to the call pattern.
+ * 2 = speaker on, 1 = handset. */
+void contact_leds_confirm(int blinks);

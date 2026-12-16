@@ -14,7 +14,14 @@
 // Allowlists: A_<6 hex> is that phone's own list (the SIP user is
 // kidphone-<6 hex>). If that variable is absent, an inbound call does not
 // ring that phone. ALLOWED is the union, used only when the calling phone
-// has not published A_ yet (outbound). PHONES is every kidphone-* credential,
+// has not published A_ yet (outbound). M_<6 hex> is that phone's mode.
+// Absent, empty, or "k" is kid mode: outbound must be on A_ (or ALLOWED
+// when A_ was never published) and inbound rings only when A_ contains the
+// caller. "gaa", "gal", "gla" and "gll" are grownup mode. The second letter
+// is outgoing (a = any number, l = the list) and the third is incoming.
+// A grownup phone is always offered an inbound call, including one that is
+// not on its list, so the phone can decline it without ringing and remember
+// the number. Kid phones are unchanged. PHONES is every kidphone-* credential,
 // at most 10. SIP_DOMAIN is the SIP domain host. CALLER_ID is the Twilio
 // number. STIR_ALLOW_C is "0" to refuse attestation C and missing
 // attestation; anything else (including unset) allows them. Failed
@@ -85,6 +92,21 @@ function ownList(context, user) {
   const key = 'A_' + hex;
   if (Object.prototype.hasOwnProperty.call(context, key)) return listOf(context[key]);
   return null;
+}
+
+// "k" unless M_<hex> is one of the grownup codes. Matches call_policy_code.
+function phoneMode(context, user) {
+  const hex = hexOf(user);
+  if (!hex) return 'k';
+  const key = 'M_' + hex;
+  if (!Object.prototype.hasOwnProperty.call(context, key)) return 'k';
+  const v = String(context[key] || '').trim().toLowerCase();
+  if (v === 'gaa' || v === 'gal' || v === 'gla' || v === 'gll') return v;
+  return 'k';
+}
+
+function outAny(mode) {
+  return mode.length === 3 && mode.charAt(1) === 'a';
 }
 
 function eventField(event, name) {
@@ -241,6 +263,8 @@ exports.handler = function (context, event, callback) {
     console.log('kid_phone sip identity', authUser, source);
     const own = ownList(context, authUser);
     const allowed = own === null ? listOf(context.ALLOWED) : own;
+    const mode = phoneMode(context, authUser);
+    const skipList = outAny(mode);
     const action = base + '/voice' + (lang === 'en' ? '' : '?lang=' + lang);
     const peer = sipUserOf(to);
     if (peer) {
@@ -257,7 +281,7 @@ exports.handler = function (context, event, callback) {
         twiml.hangup();
         return callback(null, twiml);
       }
-      if (!listHas(allowed, peer)) {
+      if (!skipList && !listHas(allowed, peer)) {
         console.log('kid_phone reject peer: not on this phone allowlist', authUser, peer);
         twiml.say({ language: L.say }, L.cantCall);
         twiml.hangup();
@@ -271,7 +295,7 @@ exports.handler = function (context, event, callback) {
     }
     const dest = canon(angleUser(to));
     console.log('kid_phone call', authUser, '->', dest, lang);
-    if (!dest || !listHas(allowed, dest)) {
+    if (!dest || (!skipList && !listHas(allowed, dest))) {
       console.log('kid_phone reject pstn: number is not on this phone allowlist', authUser, dest || '(none)');
       twiml.say({ language: L.say }, L.cantCall);
       twiml.hangup();
@@ -298,6 +322,8 @@ exports.handler = function (context, event, callback) {
   }
   const phones = listOf(context.PHONES).filter((p) => hexOf(p)).slice(0, 10);
   const ring = phones.filter((p) => {
+    const mode = phoneMode(context, p);
+    if (mode !== 'k') return true;
     const list = ownList(context, p);
     return list !== null && listHas(list, fromNum);
   });

@@ -236,6 +236,47 @@ void config_wipe(app_cfg_t *c);
 bool config_has_wifi(void);
 bool config_is_provisioned(void);
 
+/* Who may call, besides the buttons. Kid mode (the default, and what a
+ * missing value means) ignores these and keeps button-only calling, bedtime
+ * and schedules. Grownup mode is a normal phone: each direction is either
+ * any number, or only the buttons plus this extra list. */
+#define CFG_MAX_EXTRA   8
+#define CFG_MAX_BLOCKED 16
+typedef struct {
+    char name[24];
+    char number[20];
+} cfg_extra_t;
+typedef struct __attribute__((packed)) {
+    char number[20];
+    uint16_t count;
+    uint32_t last_unix; /* 0 when the clock was not set */
+} cfg_blocked_t;
+
+bool config_is_grownup(void);
+bool config_out_any(void);
+bool config_in_any(void);
+/* The saved choices, including out_any and in_any while the phone is in kid mode. */
+void config_call_policy_get(bool *grownup, bool *out_any, bool *in_any);
+/* out_any and in_any matter only while grownup is true. */
+esp_err_t config_set_phone_mode(bool grownup, bool out_any, bool in_any);
+int config_extra_list(cfg_extra_t *out, int max);
+/* number is stored in canonical form. An empty name is saved as "Caller".
+ * The same number updates the name. ESP_ERR_NO_MEM when the list is full. */
+esp_err_t config_extra_add(const char *name, const char *number);
+esp_err_t config_extra_remove(const char *number);
+int config_blocked_list(cfg_blocked_t *out, int max);
+/* Incoming number the filter rejected. Deduped, capped at CFG_MAX_BLOCKED.
+ * Safe from the SIP task: it updates RAM and the write to NVS happens on
+ * another task (the SIP stack lives in PSRAM, and NVS uses the flash). */
+void config_blocked_note(const char *number);
+esp_err_t config_blocked_dismiss(const char *number);
+/* Kid: a contact number only. Grownup any: any parsed number. Grownup list:
+ * a contact or an extra. */
+bool config_call_out_ok(const char *target);
+bool config_call_in_ok(const char *caller);
+/* M_<hex> value: "k", "gaa", "gal", "gla" or "gll". out is 4 bytes. */
+void config_call_policy_code(char out[4]);
+
 /* Bumps on every saved change (contacts, schedules, Twilio, WiFi). */
 uint32_t config_generation(void);
 

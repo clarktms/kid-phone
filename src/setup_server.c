@@ -437,6 +437,31 @@ static esp_err_t h_status(httpd_req_t *req)
         cJSON_AddNumberToObject(em, "slot", em_slot);
         cJSON_AddNumberToObject(em, "ago_s", (double)(em_ago / 1000));
     }
+    bool grownup = false, out_any = false, in_any = false;
+    config_call_policy_get(&grownup, &out_any, &in_any);
+    cJSON *calling = cJSON_AddObjectToObject(o, "calling");
+    cJSON_AddBoolToObject(calling, "grownup", grownup);
+    cJSON_AddBoolToObject(calling, "out_any", out_any);
+    cJSON_AddBoolToObject(calling, "in_any", in_any);
+    cfg_extra_t extras[CFG_MAX_EXTRA];
+    const int nextra = config_extra_list(extras, CFG_MAX_EXTRA);
+    cJSON *xa = cJSON_AddArrayToObject(calling, "extra");
+    for (int i = 0; i < nextra; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "name", extras[i].name);
+        cJSON_AddStringToObject(e, "number", extras[i].number);
+        cJSON_AddItemToArray(xa, e);
+    }
+    cfg_blocked_t blocked[CFG_MAX_BLOCKED];
+    const int nblocked = config_blocked_list(blocked, CFG_MAX_BLOCKED);
+    cJSON *ba = cJSON_AddArrayToObject(calling, "blocked");
+    for (int i = 0; i < nblocked; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "number", blocked[i].number);
+        cJSON_AddNumberToObject(e, "count", blocked[i].count);
+        cJSON_AddNumberToObject(e, "last", blocked[i].last_unix);
+        cJSON_AddItemToArray(ba, e);
+    }
     bedtime_json(cJSON_AddObjectToObject(o, "bedtime"), &c->bedtime);
     pins_json(cJSON_AddObjectToObject(o, "pins"), &c->pins);
     cJSON *hw = cJSON_AddObjectToObject(o, "hardware");
@@ -1189,16 +1214,151 @@ static esp_err_t h_call(httpd_req_t *req)
     if (!config_get_contact(idx, &ct)) {
         return send_msg(req, "409 Conflict", false, "Nobody is set up on this button.");
     }
-    sched_state_t st;
-    schedule_eval(&ct.sched, &st);
-    if (!st.available) {
-        return send_msg(req, "409 Conflict", false,
-                        "They are outside their available hours, so the phone would say they can't talk right now.");
+    if (!config_is_grownup()) {
+        sched_state_t st;
+        schedule_eval(&ct.sched, &st);
+        if (!st.available) {
+            return send_msg(req, "409 Conflict", false,
+                            "They are outside their available hours, so the phone would say they can't talk right now.");
+        }
     }
     ESP_LOGI(TAG, "test call to contact %d from the web page", idx);
     app_hook_exempt_this_call();
     sip_call_contact(idx);
     return send_msg(req, "202 Accepted", true, "Calling.");
+}
+
+/* Tell Twilio the lists and M_<hex> when this phone has the limited key.
+ * The new choice is already in NVS. Without a key, the phone keeps it and
+ * asks for Run setup again (that is what uploads the program that reads M_). */
+static esp_err_t reply_twilio_lists(httpd_req_t *req, const char *saved)
+{
+    if (!config_is_provisioned() || !config_has_twilio_key()) {
+        return send_msg(req, "200 OK", true,
+                        config_is_provisioned() ? "Saved on this phone. Press Run setup again once so Twilio uses it."
+                                                : saved);
+    }
+    if (!wifi_is_connected()) {
+        return send_msg(req, "200 OK", true, "Saved on this phone. It is not on Wi-Fi, so Twilio was not updated.");
+    }
+    if (twilio_provision_running()) {
+        return send_msg(req, "200 OK", true, "Saved on this phone. Twilio is busy; save again in a moment.");
+    }
+    cfg_contact_t *ct = calloc(CFG_MAX_CONTACTS, sizeof(*ct));
+    app_cfg_t *c = malloc(sizeof(*c));
+    if (!ct || !c) {
+        free(ct);
+        free(c);
+        return send_msg(req, "200 OK", true, "Saved on this phone. Twilio was not updated.");
+    }
+    config_get(c);
+    memcpy(ct, c->contacts, sizeof(c->contacts));
+    config_wipe(c);
+    free(c);
+    const bool started = twilio_provision_start_with_key(ct);
+    free(ct);
+    if (!started) {
+        return send_msg(req, "200 OK", true, "Saved on this phone. Twilio was not updated. Try again.");
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    cJSON_AddBoolToObject(o, "updating", true);
+    cJSON_AddNumberToObject(o, "run", twilio_provision_run_id());
+    cJSON_AddStringToObject(o, "message", "Telling Twilio...");
+    return send_json(req, "202 Accepted", o);
+}
+
+/* POST /api/calling {op, ...}. policy, allow, remove, approve, dismiss, dial. */
+static esp_err_t h_calling(httpd_req_t *req)
+{
+    if (!post_ok(req)) {
+        return ESP_OK;
+    }
+    cJSON *j = read_json(req);
+    if (!j) {
+        return send_msg(req, "400 Bad Request", false, "Missing, too large or bad request.");
+    }
+    const cJSON *opv = cJSON_GetObjectItem(j, "op");
+    char op[16] = "";
+    if (cJSON_IsString(opv)) {
+        strlcpy(op, opv->valuestring, sizeof(op));
+    }
+    const cJSON *namev = cJSON_GetObjectItem(j, "name");
+    const cJSON *numv = cJSON_GetObjectItem(j, "number");
+    char name[24] = "";
+    char number[32] = "";
+    if (cJSON_IsString(namev)) {
+        strlcpy(name, namev->valuestring, sizeof(name));
+    }
+    if (cJSON_IsString(numv)) {
+        strlcpy(number, numv->valuestring, sizeof(number));
+    }
+    const bool grown = cJSON_IsTrue(cJSON_GetObjectItem(j, "grownup"));
+    const bool out_any = cJSON_IsTrue(cJSON_GetObjectItem(j, "out_any"));
+    const bool in_any = cJSON_IsTrue(cJSON_GetObjectItem(j, "in_any"));
+    cJSON_Delete(j);
+
+    if (strcmp(op, "dial") == 0) {
+        if (!config_is_grownup()) {
+            return send_msg(req, "409 Conflict", false, "Switch to Grownup mode to dial a number.");
+        }
+        if (!wifi_is_connected() || !config_is_provisioned() || twilio_provision_running()) {
+            return send_msg(req, "409 Conflict", false, "The phone is not ready to call yet.");
+        }
+        if (sip_call_state() != CALL_IDLE) {
+            return send_msg(req, "409 Conflict", false, "A call is already in progress.");
+        }
+        if (secret_active()) {
+            return send_msg(req, "409 Conflict", false, "The phone is recording a secret message right now.");
+        }
+        if (!config_call_out_ok(number)) {
+            return send_msg(req, "409 Conflict", false, "That number is not allowed.");
+        }
+        ESP_LOGI(TAG, "dial from the web page");
+        app_hook_exempt_this_call();
+        sip_call_target(number);
+        return send_msg(req, "202 Accepted", true, "Calling.");
+    }
+
+    esp_err_t err = ESP_OK;
+    const char *bad = NULL;
+    bool tell_twilio = true;
+    if (strcmp(op, "policy") == 0) {
+        err = config_set_phone_mode(grown, out_any, in_any);
+    } else if (strcmp(op, "allow") == 0 || strcmp(op, "approve") == 0) {
+        err = config_extra_add(name, number);
+        if (err == ESP_OK && strcmp(op, "approve") == 0) {
+            config_blocked_dismiss(number);
+        }
+        if (err == ESP_ERR_INVALID_ARG) {
+            bad = "That is not a phone number or a kid-phone name.";
+        } else if (err == ESP_ERR_NO_MEM) {
+            bad = "The approved list is full (8). Remove one first.";
+        }
+    } else if (strcmp(op, "remove") == 0) {
+        err = config_extra_remove(number);
+        if (err == ESP_ERR_NOT_FOUND) {
+            err = ESP_OK;
+        } else if (err == ESP_ERR_INVALID_ARG) {
+            bad = "That is not a phone number.";
+        }
+    } else if (strcmp(op, "dismiss") == 0) {
+        err = config_blocked_dismiss(number);
+        if (err == ESP_ERR_NOT_FOUND) {
+            err = ESP_OK;
+        }
+        tell_twilio = false;
+    } else {
+        err = ESP_ERR_INVALID_ARG;
+        bad = "Unknown request.";
+    }
+    if (err != ESP_OK) {
+        return send_msg(req, "400 Bad Request", false, bad ? bad : "Could not save that.");
+    }
+    if (!tell_twilio) {
+        return send_msg(req, "200 OK", true, "Removed.");
+    }
+    return reply_twilio_lists(req, "Saved on this phone.");
 }
 
 /* smtp_security from the page: "tls" (or missing) = SMTP_TLS, "starttls" =
@@ -2497,7 +2657,7 @@ void setup_server_start(void)
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 48; /* 39 registered */
+    cfg.max_uri_handlers = 48; /* 40 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2527,6 +2687,7 @@ void setup_server_start(void)
         {.uri = "/api/secret", .method = HTTP_POST, .handler = h_secret},
         {.uri = "/api/secret/test", .method = HTTP_POST, .handler = h_secret_test},
         {.uri = "/api/call", .method = HTTP_POST, .handler = h_call},
+        {.uri = "/api/calling", .method = HTTP_POST, .handler = h_calling},
         {.uri = "/api/hangup", .method = HTTP_POST, .handler = h_hangup},
         {.uri = "/api/factory_reset", .method = HTTP_POST, .handler = h_factory_reset},
         {.uri = "/api/wifi", .method = HTTP_GET, .handler = h_wifi},

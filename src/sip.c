@@ -446,8 +446,11 @@ static bool auth_param(const char *v, const char *key, char *out, size_t out_len
 typedef enum { END_NORMAL = 0, END_TIME_LIMIT, END_RING_TIMEOUT, END_NETWORK } end_kind_t;
 
 /* CMD_START + n = call contact n (0..CFG_MAX_CONTACTS-1).
- * CMD_ANSWER is above that range (CFG_MAX_CONTACTS is 24). */
-typedef enum { CMD_HANGUP = 0, CMD_START = 1, CMD_ANSWER = 64 } cmd_t;
+ * CMD_ANSWER and CMD_DIAL are above that range (CFG_MAX_CONTACTS is 24). */
+typedef enum { CMD_HANGUP = 0, CMD_START = 1, CMD_ANSWER = 64, CMD_DIAL = 96 } cmd_t;
+
+/* Number for CMD_DIAL, copied before the command is queued. */
+static char s_dial_num[20];
 
 typedef struct {
     bool valid;
@@ -733,6 +736,18 @@ void sip_call_contact(int idx)
         idx = 0;
     }
     cmd_t c = (cmd_t)(CMD_START + idx);
+    if (s_cmd_q) {
+        xQueueSend(s_cmd_q, &c, 0);
+    }
+}
+
+void sip_call_target(const char *number)
+{
+    if (!number || !number[0]) {
+        return;
+    }
+    strlcpy(s_dial_num, number, sizeof(s_dial_num));
+    cmd_t c = CMD_DIAL;
     if (s_cmd_q) {
         xQueueSend(s_cmd_q, &c, 0);
     }
@@ -1186,10 +1201,11 @@ static void wait_rtp_nat(void)
 
 static void start_call(int contact)
 {
+    const bool dial = contact < 0;
     /* The whole config is several KB (CFG_MAX_CONTACTS slots): heap, not stack. */
     app_cfg_t *cfg = malloc(sizeof(app_cfg_t));
     if (!cfg) {
-        atomic_store(&s_contact, contact);
+        atomic_store(&s_contact, dial ? -1 : contact);
         start_failed("out of memory, cannot call");
         return;
     }
@@ -1197,12 +1213,20 @@ static void start_call(int contact)
     strlcpy(s_domain, cfg->sip_domain, sizeof(s_domain));
     strlcpy(s_user, cfg->sip_user, sizeof(s_user));
     strlcpy(s_pass, cfg->sip_pass, sizeof(s_pass));
-    strlcpy(s_dest, cfg->contacts[contact].number, sizeof(s_dest));
+    if (dial) {
+        strlcpy(s_dest, s_dial_num, sizeof(s_dest));
+    } else {
+        strlcpy(s_dest, cfg->contacts[contact].number, sizeof(s_dest));
+    }
     bool ready = cfg->provisioned;
     const unsigned max_min = cfg->max_call_min;
     config_wipe(cfg);
     free(cfg);
-    atomic_store(&s_contact, contact);
+    atomic_store(&s_contact, dial ? -1 : contact);
+    if (dial && !config_call_out_ok(s_dest)) {
+        start_failed("that number is not allowed");
+        return;
+    }
 
     if (!ready || !s_dest[0]) {
         start_failed(!ready ? "not set up yet, cannot call" : "no number for this contact");
@@ -1280,7 +1304,11 @@ static void start_call(int contact)
     rtp_session_begin();
     wifi_power_save_off_now();
     char why[24];
-    snprintf(why, sizeof(why), "contact %d", contact);
+    if (dial) {
+        snprintf(why, sizeof(why), "dial");
+    } else {
+        snprintf(why, sizeof(why), "contact %d", contact);
+    }
     set_state(CALL_CALLING, why);
     /* Give the RTP STUN probe a moment so the INVITE's m= port is the
      * public one. Outbound already sends RTP as soon as 183/200 arrives. */
@@ -2630,7 +2658,8 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
     /* Bedtime declines before any ring state, so the ringer stays quiet
      * and the caller hears nothing from this phone. Contact hours are
      * unchanged: a parent calling outside a contact's window still rings. */
-    if (schedule_bedtime_active()) {
+    /* Kid mode only. Grownup is a normal phone: bedtime does not decline. */
+    if (!config_is_grownup() && schedule_bedtime_active()) {
         ESP_LOGI(TAG, "inbound during bedtime, declining");
         respond(m, 480, "Temporarily Unavailable", NULL, NULL, from);
         return;
@@ -2639,8 +2668,14 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
     const int slot = match_inbound(m, who, sizeof(who));
     char shown[24];
     mask_who(who, shown, sizeof(shown));
-    if (slot < 0) {
-        ESP_LOGW(TAG, "inbound from %s declined (not on a button)", shown);
+    /* 403, and no 180, so this phone does not ring. There is no voicemail
+     * to hand the call to. Kid mode is the contact list. Grownup list mode
+     * also accepts an approved number. Grownup "any" does not decline. */
+    if (slot < 0 && !config_call_in_ok(who)) {
+        if (who[0]) {
+            config_blocked_note(who);
+        }
+        ESP_LOGW(TAG, "inbound from %s declined (not allowed), no ring", shown);
         respond(m, 403, "Forbidden", NULL, NULL, from);
         return;
     }
@@ -2655,7 +2690,11 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
     rtp_nat_probe();
     apply_sdp(m, "inbound offer");
     char why[40];
-    snprintf(why, sizeof(why), "inbound button %d", slot + 1);
+    if (slot >= 0) {
+        snprintf(why, sizeof(why), "inbound button %d", slot + 1);
+    } else {
+        snprintf(why, sizeof(why), "inbound");
+    }
     set_state(CALL_INCOMING, why);
     char extra[180];
     sb_t s;
@@ -2664,7 +2703,11 @@ static void inbound_invite(const msg_t *m, const struct sockaddr_in *from)
     sb_printf(&s, "Allow: " ALLOW_METHODS "\r\n");
     inbound_send(100, "Trying", NULL, NULL, NULL, 0, NULL);
     inbound_send(180, "Ringing", extra, NULL, C.ring_msg, sizeof(C.ring_msg), &C.ring_len);
-    ESP_LOGI(TAG, "ringing for %s (button %d)", shown, slot + 1);
+    if (slot >= 0) {
+        ESP_LOGI(TAG, "ringing for %s (button %d)", shown, slot + 1);
+    } else {
+        ESP_LOGI(TAG, "ringing for %s", shown);
+    }
 }
 
 static void inbound_decline(void)
@@ -2768,6 +2811,12 @@ static void sip_task(void *arg)
             if (cmd == CMD_ANSWER) {
                 if (sip_call_state() == CALL_INCOMING) {
                     inbound_answer();
+                }
+            } else if (cmd == CMD_DIAL) {
+                if (sip_call_state() == CALL_IDLE) {
+                    start_call(-1);
+                } else {
+                    ESP_LOGW(TAG, "dial ignored, state %s", sip_call_state_name(sip_call_state()));
                 }
             } else if (cmd >= CMD_START) {
                 if (sip_call_state() == CALL_IDLE) {

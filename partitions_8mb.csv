@@ -1,0 +1,10 @@
+# Seeed XIAO ESP32S3, 8 MB. Two OTA slots of 4,063,232 bytes. The kid-phone
+# 16 MB table (partitions.csv) is unchanged. NVS stays at 0x9000 so a later
+# flash of this image keeps settings. No ringtone partition: the adapter
+# rings the SLIC, not an MP3.
+# Name,     Type, SubType, Offset,   Size,     Flags
+nvs,        data, nvs,     0x9000,   0x6000,
+phy_init,   data, phy,     0xf000,   0x1000,
+otadata,    data, ota,     0x10000,  0x2000,
+app0,       app,  ota_0,   0x20000,  0x3E0000,
+app1,       app,  ota_1,   0x400000, 0x3E0000,

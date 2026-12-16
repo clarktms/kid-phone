@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.15. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.16. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.15 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.16 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.15.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.16.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.16 adds a Grownup mode on the setup page, and a second build for a plain phone on a VoIP line. The kid-phone image still starts in Kid mode: only the people on the buttons, plus bedtime and each person's hours. Grownup mode drops those limits. Incoming and outgoing are chosen separately: any number, or only listed numbers. A listed number is a button or a number added under Also allowed. A call the filter rejects is answered with SIP 403 Forbidden before any 180 Ringing, so the phone does not ring. There is no voicemail. The number, how many times it called, and the last time are kept (up to 16 numbers) and shown under Blocked incoming calls. Approve adds it to the allowed list. Remove forgets the row. `voice.js` is program 7 (`M_<6 hex>` is `k`, or `gaa` / `gal` / `gla` / `gll`). **Run setup again** once so Twilio gets that program. After that, saving the mode or the extra list uses the limited key already on the phone. Until that setup, a grownup phone still follows the old Twilio list. The VoIP adapter is `pio run -e voip-adapter` (Seeed XIAO ESP32S3, 8 MB flash, USB CDC log, ES8311, AG1171). It is not the image in `out\kid-phone-update-0.9.16.bin`.
 
 0.9.15 lets a later change of who the buttons call update Twilio without the Auth Token. **Run setup again** once (the Auth Token, one last time) stores a restricted Twilio API key in NVS. After that, **Save** pushes this phone's own `A_<6 hex>` list and folds it into the shared `ALLOWED` list, then deploys a copy of the call program that is already live. Another phone's list is left in place: a number this phone drops stays in `ALLOWED` while any other phone still publishes it. The status row **Twilio contacts** says Synced, Syncing, or Failed with the reason. A revoked key (HTTP 401, 403, or 404) asks for **Run setup again**. A Twilio timeout, 429, or 5xx is tried once more. The key can only read the serverless environment, read and create builds, list and update variables, and create a deployment. It cannot upload `voice.js`. The key sid and secret are never logged and never written into a settings backup. `voice.js` is unchanged (`APP_TW_PROGRAM_VERSION` stays 6), so a phone that already has this key does not need **Run setup again** for this build. A phone whose **Twilio contacts** row says the key is missing does.
 

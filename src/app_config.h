@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.15"
+#define APP_VERSION             "0.9.16"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -365,8 +365,12 @@
  *   6  (2026-12-09, 0.9.5): SipUsername is optional. Twilio authenticates the
  *      INVITE but does not send that parameter, so the From user
  *      (kidphone-<hex>) authorizes the call when it is absent.
- *      0.9.6 does not change voice.js, so this stays 6. */
-#define APP_TW_PROGRAM_VERSION  6
+ *      0.9.6 does not change voice.js, so this stays 6.
+ *   7  (2026-12-16, 0.9.16): M_<hex> is kid ("k") or grownup (gaa, gal, gla,
+ *      gll). Grownup outgoing "any" skips the allowlist. A grownup phone is
+ *      offered every inbound call so it can decline one that is not listed
+ *      without ringing. Kid phones stay on A_<hex>. */
+#define APP_TW_PROGRAM_VERSION  7
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the
  * shared caller-id number, which would light the wrong button. Must match
@@ -376,6 +380,9 @@
  * (A_a1b2c3). The shared ALLOWED variable is the union, for a phone that has
  * not published its own list yet. Must match voice.js. */
 #define APP_TW_ALLOW_PREFIX     "A_"
+/* Per-phone mode: "M_" plus the same 6 hex digits. "k" or one of the grownup
+ * codes from call_policy_code(). Must match phoneMode in twilio/voice.js. */
+#define APP_TW_MODE_PREFIX      "M_"
 #define APP_TW_PHONES_VAR       "PHONES"
 #define APP_TW_SIP_DOMAIN_VAR   "SIP_DOMAIN"
 /* "0" refuses attestation C and missing attestation. Unset or "1" allows

@@ -98,6 +98,7 @@
 #include "mbedtls/platform_util.h"
 
 #include "app_config.h"
+#include "config_store.h"
 #include "app_task.h"
 #include "call_allow.h"
 
@@ -1018,10 +1019,38 @@ static void allowed_list(const prov_t *p, char *out, size_t len)
         if (dup) {
             continue;
         }
+        if (strlen(out) + strlen(p->contacts[i].number) + (out[0] ? 1 : 0) > 450) {
+            break;
+        }
         if (out[0]) {
             strlcat(out, ",", len);
         }
         strlcat(out, p->contacts[i].number, len);
+    }
+    /* Grownup publishes the extra approved numbers too, so a listed outgoing
+     * call is allowed by Twilio. Kid mode leaves them out: a kid phone's A_
+     * stays the buttons only. */
+    if (!config_is_grownup()) {
+        return;
+    }
+    cfg_extra_t extra[CFG_MAX_EXTRA];
+    const int n = config_extra_list(extra, CFG_MAX_EXTRA);
+    for (int i = 0; i < n; i++) {
+        bool dup = false;
+        for (int j = 0; j < CFG_MAX_CONTACTS && !dup; j++) {
+            dup = strcmp(p->contacts[j].number, extra[i].number) == 0;
+        }
+        if (dup) {
+            continue;
+        }
+        if (strlen(out) + strlen(extra[i].number) + (out[0] ? 1 : 0) > 450) {
+            step("Warning: an approved number did not fit in this phone's Twilio list.");
+            break;
+        }
+        if (out[0]) {
+            strlcat(out, ",", len);
+        }
+        strlcat(out, extra[i].number, len);
     }
 }
 
@@ -1100,7 +1129,7 @@ static bool other_allow_lists(const prov_t *p, const char *my_key, char *out, si
  * Twilio's 450 character value leaves ALLOWED unchanged. */
 static bool save_allowlists(prov_t *p)
 {
-    char ours[ALLOWED_MAX];
+    char ours[456];
     allowed_list(p, ours, sizeof(ours));
     char key[16];
     if (!allow_key_for(p->sip_user, key, sizeof(key))) {
@@ -1125,9 +1154,18 @@ static bool save_allowlists(prov_t *p)
     if (!fits) {
         step("Warning: the shared number list does not fit, so it was left unchanged. The other phone should press "
              "Run setup again.");
+    } else if (!set_variable(p, "ALLOWED", merged)) {
+        return false;
+    }
+    char mode_key[16];
+    char norm[20];
+    if (call_target_parse(p->sip_user, norm, sizeof(norm)) != CALL_TARGET_PEER) {
         return true;
     }
-    return set_variable(p, "ALLOWED", merged);
+    snprintf(mode_key, sizeof(mode_key), "%s%.6s", APP_TW_MODE_PREFIX, norm + strlen(APP_TW_SIP_USER_PREFIX));
+    char code[4];
+    config_call_policy_code(code);
+    return set_variable(p, mode_key, code);
 }
 
 /* kidphone-* usernames on the shared credential list, this phone included,

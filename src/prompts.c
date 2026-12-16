@@ -8,8 +8,10 @@
 
 static const char *TAG = "prompt";
 
+#if !APP_HW_ADAPTER
 /* src/prompts/<name>.pcm (English) and <name>_ca.pcm / <name>_es.pcm,
- * embedded by src/CMakeLists.txt (EMBED_FILES, no NUL). */
+ * embedded by src/CMakeLists.txt (EMBED_FILES, no NUL). The adapter build
+ * has no room for the clips and does not play them. */
 #define CLIP(name)                                                        \
     extern const uint8_t name##_start[] asm("_binary_" #name "_pcm_start"); \
     extern const uint8_t name##_end[] asm("_binary_" #name "_pcm_end");
@@ -50,6 +52,7 @@ static const clip_t k_clips[PROMPT_LANG_COUNT][PROMPT_COUNT] = {
     [PROMPT_LANG_CA] = LANG_CLIPS(_ca),
     [PROMPT_LANG_ES] = LANG_CLIPS(_es),
 };
+#endif
 
 static const char *const k_lang_codes[PROMPT_LANG_COUNT] = {
     [PROMPT_LANG_EN] = "en",
@@ -101,6 +104,9 @@ static _Atomic uint32_t s_done_seq;
 
 void prompt_play(prompt_id_t id)
 {
+#if APP_HW_ADAPTER
+    (void)id;
+#else
     if (id <= PROMPT_NONE || id >= PROMPT_COUNT) {
         return;
     }
@@ -108,6 +114,7 @@ void prompt_play(prompt_id_t id)
              prompt_duration_ms(id));
     atomic_store(&s_req_id, id);
     atomic_fetch_add(&s_req_seq, 1);
+#endif
 }
 
 bool prompt_active(void)
@@ -124,7 +131,15 @@ uint32_t prompt_duration_ms(prompt_id_t id)
 
 const char *prompt_name(prompt_id_t id)
 {
+#if APP_HW_ADAPTER
+    static const char *const names[PROMPT_COUNT] = {
+        "none", "time_up", "unavailable", "no_answer", "no_wifi", "not_ready",
+        "cant_call", "sleep_time", "secret_start", "secret_sent",
+    };
+    return (unsigned)id < PROMPT_COUNT ? names[id] : "?";
+#else
     return (unsigned)id < PROMPT_COUNT ? k_clips[PROMPT_LANG_EN][id].name : "?";
+#endif
 }
 
 prompt_id_t prompt_poll(uint32_t *req)
@@ -144,6 +159,11 @@ void prompt_done(uint32_t req)
 
 const uint8_t *prompt_clip(prompt_id_t id, size_t *n)
 {
+#if APP_HW_ADAPTER
+    (void)id;
+    *n = 0;
+    return NULL;
+#else
     if (id <= PROMPT_NONE || id >= PROMPT_COUNT) {
         *n = 0;
         return NULL;
@@ -151,4 +171,5 @@ const uint8_t *prompt_clip(prompt_id_t id, size_t *n)
     const clip_t *c = &k_clips[prompt_lang()][id];
     *n = (size_t)(c->end - c->start) / 2;
     return c->start;
+#endif
 }

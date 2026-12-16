@@ -153,7 +153,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
 
   <section class="card">
     <h2>Who the phone calls</h2>
-    <p>Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. Someone who is not on a button cannot call this phone.</p>
+    <p id="family-blurb">Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. In Kid mode, someone who is not on a button cannot call this phone.</p>
     <form id="family" autocomplete="off"></form>
     <button type="button" id="b-save" class="hidden">Save</button>
     <p class="hint" id="save-msg"></p>
@@ -161,6 +161,39 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
       <b id="save-err-t"></b><span id="save-err-h"></span>
       <div><button type="button" class="secondary mini" id="b-save-retry">Try again</button><button type="button" class="secondary mini" id="b-save-token">Use the Auth Token instead</button></div>
     </div>
+  </section>
+
+  <section class="card" id="c-calling">
+    <h2>Who can call</h2>
+    <p>Kid mode is the phone as it is now: only the people on the buttons, plus bedtime and the hours on each person. Grownup mode is a normal phone. For incoming and outgoing separately, allow any number, or only numbers on the buttons and the list below.</p>
+    <label><input type="radio" name="call-mode" id="mode-kid" value="kid"> Kid mode</label>
+    <label><input type="radio" name="call-mode" id="mode-grown" value="grown"> Grownup mode</label>
+    <div id="grown-opts" class="hidden">
+      <p class="hint">Outgoing</p>
+      <label><input type="radio" name="out-pol" id="out-any" value="any"> Any number</label>
+      <label><input type="radio" name="out-pol" id="out-list" value="list"> Only listed numbers</label>
+      <p class="hint">Incoming</p>
+      <label><input type="radio" name="in-pol" id="in-any" value="any"> Any number</label>
+      <label><input type="radio" name="in-pol" id="in-list" value="list"> Only listed numbers</label>
+      <p class="hint">A number that is not allowed does not ring this phone. It is declined, and listed under blocked calls. There is no voicemail.</p>
+      <div id="dial-box">
+        <label for="dial-num">Call a number</label>
+        <input id="dial-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
+        <button type="button" class="secondary mini" id="b-dial">Call</button>
+      </div>
+    </div>
+    <h3>Also allowed</h3>
+    <p class="hint">These count as listed, in Grownup mode, for whichever direction is set to only listed numbers. The buttons always count.</p>
+    <div id="extra-list"></div>
+    <label for="allow-name">Name (optional)</label>
+    <input id="allow-name" type="text" autocomplete="off" maxlength="23" style="max-width: 220px">
+    <label for="allow-num">Number</label>
+    <input id="allow-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
+    <button type="button" class="secondary mini" id="b-allow">Add</button>
+    <h3>Blocked incoming calls</h3>
+    <p class="hint">Each number this phone declined, with how many times and when it last called. Approve adds it to the allowed list. Remove forgets the row.</p>
+    <div id="blocked-list"></div>
+    <p class="hint" id="calling-msg"></p>
   </section>
 
   <section class="card" id="c-calls">
@@ -1005,6 +1038,7 @@ function render() {
   const eml = set.emergency_last;
   $("emlast").textContent = eml ? "Last used: button " + (eml.slot + 1) + ((cs[eml.slot] || {}).name ? " (" + cs[eml.slot].name + ")" : "") +
     ", " + agoText(eml.ago_s) + "." : "";
+  renderCalling();
   renderBedtime();
   renderPins();
   renderHardware();
@@ -1465,6 +1499,71 @@ function loadBed(b) {
   $("bed-zone-box").replaceChildren(zs);
   bedWrapNote();
   bedDirty = false;
+}
+
+let callingSig = "";
+let callingBusy = false;
+
+function whenLast(unix) {
+  if (!unix) return "time not known";
+  try { return new Date(unix * 1000).toLocaleString(); } catch (e) { return "time not known"; }
+}
+
+function renderCalling() {
+  const c = st.calling || {};
+  if (callingBusy) return;
+  const grown = !!c.grownup;
+  $("mode-kid").checked = !grown;
+  $("mode-grown").checked = grown;
+  show("grown-opts", grown);
+  $("out-any").checked = !!c.out_any;
+  $("out-list").checked = !c.out_any;
+  $("in-any").checked = !!c.in_any;
+  $("in-list").checked = !c.in_any;
+  const sig = JSON.stringify({e: c.extra || [], b: c.blocked || []});
+  if (sig === callingSig) return;
+  callingSig = sig;
+  const elist = $("extra-list");
+  elist.replaceChildren();
+  (c.extra || []).forEach((e) => {
+    const b = el("button", {type: "button", className: "secondary mini"}, "Remove");
+    b.addEventListener("click", () => callingOp({op: "remove", number: e.number}));
+    elist.append(el("div", {className: "row"}, el("span", {}, (e.name ? e.name + " · " : "") + e.number), b));
+  });
+  if (!(c.extra || []).length) elist.append(el("p", {className: "hint"}, "None yet. The buttons are still allowed."));
+  const bl = $("blocked-list");
+  bl.replaceChildren();
+  (c.blocked || []).forEach((e) => {
+    const name = el("input", {type: "text", placeholder: "Name", maxLength: 23, style: "max-width: 140px"});
+    const ok = el("button", {type: "button", className: "secondary mini"}, "Approve");
+    ok.addEventListener("click", () => callingOp({op: "approve", number: e.number, name: name.value}));
+    const no = el("button", {type: "button", className: "secondary mini"}, "Remove");
+    no.addEventListener("click", () => callingOp({op: "dismiss", number: e.number}));
+    bl.append(el("div", {className: "row"},
+      el("span", {}, e.number + " · " + (e.count || 1) + " · " + whenLast(e.last)), name, ok, no));
+  });
+  if (!(c.blocked || []).length) bl.append(el("p", {className: "hint"}, "None."));
+}
+
+async function callingOp(body) {
+  callingBusy = true;
+  $("calling-msg").textContent = "Saving…";
+  let r;
+  try { r = await api("/api/calling", body); }
+  catch (e) { r = {ok: false, j: {error: "The phone did not answer."}}; }
+  $("calling-msg").textContent = (r.j && (r.j.message || r.j.error)) || (r.ok ? "Saved." : "Could not save that.");
+  callingSig = "";
+  callingBusy = false;
+  try { await poll(); } catch (e) {}
+}
+
+async function saveCallPolicy() {
+  await callingOp({
+    op: "policy",
+    grownup: $("mode-grown").checked,
+    out_any: $("out-any").checked,
+    in_any: $("in-any").checked,
+  });
 }
 
 function renderBedtime() {
@@ -2111,6 +2210,16 @@ async function testCall(i) {
   kick();
 }
 $("b-hang").addEventListener("click", async () => { await api("/api/hangup", {}); kick(); });
+
+["mode-kid", "mode-grown", "out-any", "out-list", "in-any", "in-list"].forEach((id) => {
+  $(id).addEventListener("change", () => saveCallPolicy());
+});
+$("b-allow").addEventListener("click", () => {
+  callingOp({op: "allow", name: $("allow-name").value.trim(), number: $("allow-num").value.trim()});
+});
+$("b-dial").addEventListener("click", () => {
+  callingOp({op: "dial", number: $("dial-num").value.trim()});
+});
 
 poll();
 </script>

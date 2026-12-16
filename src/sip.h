@@ -14,8 +14,10 @@
  *     |                |                |                |
  *     +----------------+---- ENDING <---+----------------+
  *
- * Inbound (Twilio INVITE after this phone has REGISTERed). The caller has
- * to match a contact or the INVITE is declined without ringing.
+ * Inbound (Twilio INVITE after this phone has REGISTERed). In kid mode the
+ * caller has to match a contact. In grownup mode the setup-page choice
+ * applies. A caller the filter rejects is declined with 403 before any 180,
+ * so the phone does not ring. There is no voicemail.
  *   IDLE --INVITE--> INCOMING --answer--> IN_CALL
  *     ^                 |                    |
  *     |               CANCEL,              hangup: BYE,
@@ -53,6 +55,10 @@ void sip_start(void);
 
 /* Queue a call to contact idx (0..CFG_MAX_CONTACTS-1). Ignored unless idle. */
 void sip_call_contact(int idx);
+
+/* Queue a call to a number or kid-phone name. Ignored unless idle. The SIP
+ * task still refuses it when the current mode does not allow that number. */
+void sip_call_target(const char *number);
 
 /* Queue a hang up: CANCEL while ringing, 480 while an inbound call rings,
  * BYE in a call. */

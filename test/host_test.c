@@ -258,6 +258,36 @@ static int mem_src_read_test(void *ctx, uint32_t offset, void *dst, uint32_t n)
     return (int)n;
 }
 
+static void test_policy(void)
+{
+    const char contacts[][20] = {"+15551110000", ""};
+    const char extras[][20] = {"+15552220000"};
+    expect(call_policy_out_ok(false, true, "+15551110000", contacts, 2, extras, 1), "kid calls a contact");
+    expect(!call_policy_out_ok(false, true, "+15552220000", contacts, 2, extras, 1), "kid ignores any and extras");
+    expect(!call_policy_out_ok(false, false, "555", contacts, 2, extras, 1), "kid rejects a bad number");
+    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1), "grownup any");
+    expect(!call_policy_out_ok(true, false, "+15559990000", contacts, 2, extras, 1), "grownup list rejects");
+    expect(call_policy_out_ok(true, false, "+15552220000", contacts, 2, extras, 1), "grownup list allows an extra");
+    expect(call_policy_out_ok(true, false, "+15551110000", contacts, 2, extras, 1), "grownup list allows a contact");
+    expect(call_policy_in_ok(false, true, "+15551110000", contacts, 2, extras, 1), "kid incoming contact");
+    expect(!call_policy_in_ok(false, true, "+15552220000", contacts, 2, extras, 1), "kid incoming ignores extras");
+    expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1), "grownup incoming any");
+    expect(call_policy_in_ok(true, true, "", contacts, 2, extras, 1), "grownup incoming any with no caller id");
+    expect(!call_policy_in_ok(true, false, "+15550000000", contacts, 2, extras, 1), "grownup incoming list rejects");
+    expect(call_policy_in_ok(true, false, "+1 555 222 0000", contacts, 2, extras, 1), "grownup incoming list extra");
+    char code[4];
+    call_policy_code(false, true, true, code);
+    expect(strcmp(code, "k") == 0, "kid code");
+    call_policy_code(true, true, true, code);
+    expect(strcmp(code, "gaa") == 0, "grownup both any");
+    call_policy_code(true, true, false, code);
+    expect(strcmp(code, "gal") == 0, "grownup out any in list");
+    call_policy_code(true, false, true, code);
+    expect(strcmp(code, "gla") == 0, "grownup out list in any");
+    call_policy_code(true, false, false, code);
+    expect(strcmp(code, "gll") == 0, "grownup both lists");
+}
+
 static void test_ringtones(void)
 {
     expect(ring_layout_ok(), "two OTA apps, NVS unmoved, four 1 MB sounds still fit");
@@ -452,6 +482,7 @@ int main(void)
     test_merge();
     test_identity();
     test_hook();
+    test_policy();
     test_preset();
     test_ringtones();
     if (g_fail) {

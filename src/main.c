@@ -496,15 +496,18 @@ static void on_press_idle(int idx)
         return;
     }
     /* Bedtime first: whatever else is wrong, the child only needs to hear
-     * that it is sleep time. Off until the clock has synced. */
-    cfg_bedtime_t bed;
-    bedtime_state_t bst;
-    config_get_bedtime(&bed);
-    schedule_bedtime_eval(&bed, &bst);
-    if (bst.active) {
-        ESP_LOGI(TAG, "BUTTON %d: bedtime, busy tone", idx);
-        refuse(idx, PROMPT_SLEEP_TIME, APP_SHORT_BUSY_MS);
-        return;
+     * that it is sleep time. Off until the clock has synced. Grownup mode
+     * is a normal phone and does not use bedtime or contact hours. */
+    if (!config_is_grownup()) {
+        cfg_bedtime_t bed;
+        bedtime_state_t bst;
+        config_get_bedtime(&bed);
+        schedule_bedtime_eval(&bed, &bst);
+        if (bst.active) {
+            ESP_LOGI(TAG, "BUTTON %d: bedtime, busy tone", idx);
+            refuse(idx, PROMPT_SLEEP_TIME, APP_SHORT_BUSY_MS);
+            return;
+        }
     }
     if (!wifi_is_connected()) {
         ESP_LOGW(TAG, "BUTTON %d: no WiFi yet, cannot call", idx);
@@ -522,15 +525,17 @@ static void on_press_idle(int idx)
         refuse(idx, PROMPT_NOT_READY, APP_SHORT_BUSY_MS);
         return;
     }
-    sched_state_t st;
-    schedule_eval(&c.sched, &st);
-    if (!st.available) {
-        ESP_LOGI(TAG, "BUTTON %d: %s is outside their available hours, busy tone", idx, c.name);
-        refuse(idx, PROMPT_UNAVAILABLE, APP_SHORT_BUSY_MS);
-        return;
-    }
-    if (st.scheduled && !schedule_time_synced()) {
-        ESP_LOGW(TAG, "BUTTON %d: clock not synced, calling without checking the schedule", idx);
+    if (!config_is_grownup()) {
+        sched_state_t st;
+        schedule_eval(&c.sched, &st);
+        if (!st.available) {
+            ESP_LOGI(TAG, "BUTTON %d: %s is outside their available hours, busy tone", idx, c.name);
+            refuse(idx, PROMPT_UNAVAILABLE, APP_SHORT_BUSY_MS);
+            return;
+        }
+        if (st.scheduled && !schedule_time_synced()) {
+            ESP_LOGW(TAG, "BUTTON %d: clock not synced, calling without checking the schedule", idx);
+        }
     }
     ESP_LOGI(TAG, "BUTTON %d: call %s", idx, c.name);
     atomic_store(&s_test_mode, -1); /* back to the normal idle sound after the call */

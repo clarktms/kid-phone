@@ -169,6 +169,11 @@ static int16_t mix_tone(adapt_tone_t kind, uint32_t sample)
     return (int16_t)(sine(&p1, f1, a) / 2 + sine(&p2, f2, b) / 2);
 }
 
+#define DTMF_BLOCK_SAMPLES 205
+
+static volatile char s_digit_down;
+static volatile char s_digit_held;
+
 /* N = 205 at 8 kHz. k is the nearest bin for each DTMF tone. */
 static float goertzel(const int16_t *x, int n, int k)
 {
@@ -224,28 +229,49 @@ static char dtmf_of(const int16_t *mono, int n)
     return map[row][col - 4];
 }
 
+static void publish_tone(char digit, int blocks)
+{
+    if (!digit || blocks < 2) {
+        s_digit_down = 0;
+        s_digit_held = 0;
+        return;
+    }
+    s_digit_down = digit;
+    const int ms = (blocks * DTMF_BLOCK_SAMPLES * 1000) / RATE;
+    s_digit_held = ms >= DTMF_HOLD_MS ? digit : 0;
+}
+
 static void consider_digit(const int16_t *mono, int n)
 {
     static char held;
     static int seen;
+    static int gap;
     static bool sent;
     const char d = dtmf_of(mono, n);
-    if (!d) {
-        held = 0;
-        seen = 0;
-        sent = false;
+    if (d && d == held) {
+        gap = 0;
+        if (seen < 10000) {
+            seen++;
+        }
+        publish_tone(d, seen);
+        if (!sent && seen >= 2 && s_digits) {
+            xQueueSend(s_digits, &d, 0);
+            sent = true;
+        }
         return;
     }
-    if (d != held) {
-        held = d;
-        seen = 1;
-        sent = false;
+    /* One quiet block is not a release, and it must not queue the key again.
+     * A second quiet block, or a different key, ends the tone. */
+    if (sent && held && !d && gap < 1) {
+        gap++;
+        publish_tone(held, seen);
         return;
     }
-    if (!sent && ++seen >= 2 && s_digits) {
-        xQueueSend(s_digits, &d, 0);
-        sent = true;
-    }
+    gap = 0;
+    held = d;
+    seen = d ? 1 : 0;
+    sent = false;
+    publish_tone(0, 0);
 }
 
 static void audio_task(void *arg)
@@ -256,7 +282,7 @@ static void audio_task(void *arg)
     int16_t play[FRAME];
     uint8_t ulaw[FRAME];
     uint32_t sample = 0;
-    int16_t dtmf_buf[205];
+    int16_t dtmf_buf[DTMF_BLOCK_SAMPLES];
     int dtmf_n = 0;
     while (1) {
         size_t got = 0;
@@ -275,8 +301,8 @@ static void audio_task(void *arg)
             }
             for (int i = 0; i < n; i++) {
                 dtmf_buf[dtmf_n++] = mono[i];
-                if (dtmf_n == 205) {
-                    consider_digit(dtmf_buf, 205);
+                if (dtmf_n == DTMF_BLOCK_SAMPLES) {
+                    consider_digit(dtmf_buf, DTMF_BLOCK_SAMPLES);
                     dtmf_n = 0;
                 }
             }
@@ -316,6 +342,16 @@ bool adapter_audio_take_digit(char *out)
         return false;
     }
     return xQueueReceive(s_digits, out, 0) == pdTRUE;
+}
+
+char adapter_audio_digit_down(void)
+{
+    return s_digit_down;
+}
+
+char adapter_audio_held_digit(void)
+{
+    return s_digit_held;
 }
 
 void adapter_audio_start(void)

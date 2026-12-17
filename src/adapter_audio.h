@@ -18,5 +18,17 @@ typedef enum {
 void adapter_audio_start(void);
 void adapter_audio_set_tone(adapt_tone_t tone);
 
-/* Next DTMF digit, if the line audio had one. */
+/* First off-hook DTMF tone still sounding this long speed-dials that button.
+ * Counted in the detector: 40 blocks of 205 samples at 8 kHz is 1.025 s. */
+#define DTMF_HOLD_MS 1000
+
+/* Next DTMF digit, if the line audio had one. A digit is reported once, when
+ * it has been present for two blocks, and not again until the tone stops. */
 bool adapter_audio_take_digit(char *out);
+
+/* Digit whose tone is sounding now (0 if none). Valid after the two-block
+ * check above. One quiet block does not clear it. */
+char adapter_audio_digit_down(void);
+
+/* That same digit once it has sounded for DTMF_HOLD_MS, else 0. */
+char adapter_audio_held_digit(void);

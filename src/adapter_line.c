@@ -144,6 +144,10 @@ static void line_task(void *arg)
     bool session = false;
     char digits[20] = "";
     int ndigits = 0, since_digit = 0;
+    /* The first DTMF digit after off-hook, while that tone can still be a hold.
+     * dtmf_used stays set for the rest of the off-hook, so a later key does not. */
+    char first_dtmf = 0;
+    bool dtmf_used = false;
     int ring_ms = 0;
     call_state_t prev = CALL_IDLE;
     uint32_t seen_seq = sip_result_seq();
@@ -176,6 +180,8 @@ static void line_task(void *arg)
                     ndigits = 0;
                     digits[0] = '\0';
                     pulses = 0;
+                    first_dtmf = 0;
+                    dtmf_used = false;
                 }
                 onhook_ms = 0;
             }
@@ -196,6 +202,8 @@ static void line_task(void *arg)
             ndigits = 0;
             digits[0] = '\0';
             pulses = 0;
+            first_dtmf = 0;
+            dtmf_used = false;
         }
 
         if (stable && pulses && since_pulse >= 300) {
@@ -216,11 +224,30 @@ static void line_task(void *arg)
             if (!stable || pulses) {
                 continue;
             }
+            /* Only the first DTMF key of this off-hook can be a hold. A later
+             * key, '*', or '#' leaves the pause-or-'#' path to finish the number. */
+            const bool arm = !dtmf_used && ndigits == 0 && ch >= '0' && ch <= '9' &&
+                             sip_call_state() == CALL_IDLE;
+            dtmf_used = true;
+            if (!arm) {
+                first_dtmf = 0;
+            }
             if (ch == '#') {
                 place(digits, &ndigits);
             } else {
                 push_digit(digits, &ndigits, &since_digit, ch);
+                if (arm && ndigits == 1 && digits[0] == ch) {
+                    first_dtmf = ch;
+                }
             }
+        }
+        if (first_dtmf && stable && !pulses && ndigits == 1 && digits[0] == first_dtmf &&
+            sip_call_state() == CALL_IDLE && adapter_audio_held_digit() == first_dtmf) {
+            ESP_LOGI(TAG, "held %c for %d ms, speed dial", first_dtmf, DTMF_HOLD_MS);
+            first_dtmf = 0;
+            place(digits, &ndigits);
+        } else if (first_dtmf && adapter_audio_digit_down() != first_dtmf) {
+            first_dtmf = 0;
         }
         if (stable && ndigits && since_digit >= 5000 && sip_call_state() == CALL_IDLE) {
             place(digits, &ndigits);

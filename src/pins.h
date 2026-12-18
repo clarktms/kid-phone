@@ -33,6 +33,11 @@ int pins_assignable(int *out, int max);
  * else a message for the parent (written to err). */
 const char *pins_validate(const cfg_pins_t *p, char *err, size_t err_len);
 
+/* pins_validate, then the hook and the MAX98357A speaker (BCLK, LRC, DIN).
+ * Speaker pins are all set or all zero. A pin used twice, or one that does
+ * not exist or is unsafe, is named in err. NULL if the layout is fine. */
+const char *pins_layout_check(const cfg_pins_t *pins, int hook, int bclk, int ws, int dout, char *err, size_t err_len);
+
 /* The 10-button case (APP_PRESET_10_*): 10 buttons and 10 lights. Hook and
  * ringer pins are not part of cfg_pins_t; the caller saves those too. */
 void pins_preset_case10(cfg_pins_t *out);

@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 
 #include "app_config.h"
+#include "pin_choice.h"
 
 static const char *TAG = "pins";
 
@@ -69,13 +70,40 @@ int pins_assignable(int *out, int max)
     return n;
 }
 
+/* kind 1 = button, 2 = light. who_* is -1 until a pin is claimed. */
+static const char *claim_pin(int gpio, int slot, int kind, int8_t *who_slot, int8_t *who_kind, char *err, size_t err_len)
+{
+    char why[160];
+    if (pin_choice_block(gpio, why, sizeof(why))) {
+        snprintf(err, err_len, "Button %d: %s", slot + 1, why);
+        return err;
+    }
+    if (gpio < 0 || gpio > 48) {
+        snprintf(err, err_len, "Button %d: GPIO %d does not exist on this board.", slot + 1, gpio);
+        return err;
+    }
+    if (who_slot[gpio] >= 0) {
+        const int other = who_slot[gpio];
+        const char *was = who_kind[gpio] == 1 ? "button" : "the light for button";
+        const char *now = kind == 1 ? "button" : "the light for button";
+        snprintf(err, err_len, "GPIO %d is already %s %d, so it cannot also be %s %d.", gpio, was, other + 1, now, slot + 1);
+        return err;
+    }
+    who_slot[gpio] = (int8_t)slot;
+    who_kind[gpio] = (int8_t)kind;
+    return NULL;
+}
+
 const char *pins_validate(const cfg_pins_t *p, char *err, size_t err_len)
 {
     if (p->count < 1 || p->count > CFG_MAX_CONTACTS) {
         snprintf(err, err_len, "The phone needs 1 to %d buttons.", CFG_MAX_CONTACTS);
         return err;
     }
-    uint64_t used = 0;
+    int8_t who_slot[49];
+    int8_t who_kind[49];
+    memset(who_slot, -1, sizeof(who_slot));
+    memset(who_kind, -1, sizeof(who_kind));
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         const int b = p->button[i], l = p->lamp[i];
         if (i >= p->count) {
@@ -85,27 +113,70 @@ const char *pins_validate(const cfg_pins_t *p, char *err, size_t err_len)
             }
             continue;
         }
-        if (!pins_is_assignable(b)) {
-            snprintf(err, err_len, "Button %d: pick a pin for the button.", i + 1);
+        if (claim_pin(b, i, 1, who_slot, who_kind, err, err_len)) {
             return err;
         }
-        if (used & (1ULL << b)) {
-            snprintf(err, err_len, "Button %d: pin %d is already used by another button or light.", i + 1, b);
-            return err;
-        }
-        used |= 1ULL << b;
         if (l == -1) {
             continue;
         }
-        if (!pins_is_assignable(l)) {
-            snprintf(err, err_len, "Button %d: pin %d can't be used for a light.", i + 1, l);
+        if (claim_pin(l, i, 2, who_slot, who_kind, err, err_len)) {
             return err;
         }
-        if (used & (1ULL << l)) {
-            snprintf(err, err_len, "Button %d: pin %d is already used by another button or light.", i + 1, l);
+    }
+    return NULL;
+}
+
+static const char *used_by_button(const cfg_pins_t *pins, int gpio, char *err, size_t err_len, const char *job)
+{
+    for (int s = 0; s < pins->count && s < CFG_MAX_CONTACTS; s++) {
+        if (pins->button[s] == gpio) {
+            snprintf(err, err_len, "GPIO %d is already button %d, so it cannot be the %s.", gpio, s + 1, job);
             return err;
         }
-        used |= 1ULL << l;
+        if (pins->lamp[s] == gpio) {
+            snprintf(err, err_len, "GPIO %d is already the light for button %d, so it cannot be the %s.", gpio, s + 1, job);
+            return err;
+        }
+    }
+    return NULL;
+}
+
+const char *pins_layout_check(const cfg_pins_t *pins, int hook, int bclk, int ws, int dout, char *err, size_t err_len)
+{
+    if (pins_validate(pins, err, err_len)) {
+        return err;
+    }
+    if (hook) {
+        if (pin_choice_block(hook, err, err_len) || used_by_button(pins, hook, err, err_len, "hook switch")) {
+            return err;
+        }
+    }
+    if ((bclk || ws || dout) && !(bclk && ws && dout)) {
+        snprintf(err, err_len, "The speaker needs all three pins (BCLK, LRC and DIN), or none.");
+        return err;
+    }
+    if (!bclk) {
+        return NULL;
+    }
+    const int spk[3] = {bclk, ws, dout};
+    const char *job[3] = {"speaker BCLK", "speaker LRC", "speaker DIN"};
+    for (int i = 0; i < 3; i++) {
+        if (pin_choice_block(spk[i], err, err_len)) {
+            return err;
+        }
+        if (hook && spk[i] == hook) {
+            snprintf(err, err_len, "GPIO %d is the hook switch, so it cannot be the %s.", spk[i], job[i]);
+            return err;
+        }
+        for (int j = 0; j < i; j++) {
+            if (spk[j] == spk[i]) {
+                snprintf(err, err_len, "GPIO %d is already the %s, so it cannot also be the %s.", spk[i], job[j], job[i]);
+                return err;
+            }
+        }
+        if (used_by_button(pins, spk[i], err, err_len, job[i])) {
+            return err;
+        }
     }
     return NULL;
 }

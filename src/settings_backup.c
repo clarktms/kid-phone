@@ -321,39 +321,9 @@ static bool parse_contacts(const cJSON *arr, cfg_contact_t *out, char *err, size
     return true;
 }
 
-static bool pin_used(const cfg_pins_t *p, int gpio)
-{
-    if (gpio <= 0) {
-        return false;
-    }
-    for (int i = 0; i < p->count && i < CFG_MAX_CONTACTS; i++) {
-        if (p->button[i] == gpio || p->lamp[i] == gpio) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool hardware_ok(const cfg_pins_t *pins, int hook, int bclk, int ws, int dout, char *err, size_t err_n)
 {
-    if (pins_validate(pins, err, err_n)) {
-        return false;
-    }
-    if (hook && (!pins_is_assignable(hook) || pin_used(pins, hook))) {
-        note(err, err_n, "The hook pin in this file cannot be used.");
-        return false;
-    }
-    if ((bclk || ws || dout) && !(bclk && ws && dout)) {
-        note(err, err_n, "The ringer needs all three pins, or none.");
-        return false;
-    }
-    if (bclk && (!pins_is_assignable(bclk) || !pins_is_assignable(ws) || !pins_is_assignable(dout) || bclk == ws ||
-                 bclk == dout || ws == dout || bclk == hook || ws == hook || dout == hook || pin_used(pins, bclk) ||
-                 pin_used(pins, ws) || pin_used(pins, dout))) {
-        note(err, err_n, "The ringer pins in this file cannot be used.");
-        return false;
-    }
-    return true;
+    return pins_layout_check(pins, hook, bclk, ws, dout, err, err_n) == NULL;
 }
 
 static const cfg_wifi_t *find_wifi(const cfg_wifi_t *list, int n, const char *ssid)

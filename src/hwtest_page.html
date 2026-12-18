@@ -46,7 +46,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 <main>
   <p><a href="/">Back to setup</a></p>
   <h1>Buttons and lights</h1>
-  <p class="sub">B1–B10 and L1–L10 are the dial, in the order saved on the phone, plus the hook. A press counts even if you let go before the next refresh. While this page is open the buttons and the hook do not place or answer a call. Closing it, or leaving it for a few seconds, puts the lights back.</p>
+  <p class="sub">Each row is a button and its light, on the pins saved on the setup page, plus the hook and the speaker. A press counts even if you let go before the next refresh. While this page is open the buttons and the hook do not place or answer a call. Closing it, or leaving it for a few seconds, puts the lights back.</p>
   <section class="card">
     <button type="button" id="all-on">All on</button>
     <button type="button" class="secondary" id="all-off">All off</button>
@@ -57,6 +57,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     <div class="name">Hook</div>
     <div class="meta" id="hook-meta">…</div>
     <div class="state" id="hook-state">…</div>
+    <div class="meta" id="spk-meta">…</div>
   </section>
   <section class="card" id="list"></section>
 </main>
@@ -96,6 +97,10 @@ function render(j) {
   hs.textContent = htxt + " · changes " + (hook.count || 0);
   if (counts.hook !== undefined && counts.hook !== hook.count) flash(document.getElementById("hook-card"));
   counts.hook = hook.count || 0;
+  const sp = j.speaker || {};
+  document.getElementById("spk-meta").textContent = sp.bclk
+    ? ("Speaker BCLK GPIO " + sp.bclk + ", LRC GPIO " + sp.ws + ", DIN GPIO " + sp.dout)
+    : "No speaker pins saved";
 
   const buttons = j.buttons || [];
   if (list.childElementCount !== buttons.length) {

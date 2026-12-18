@@ -309,7 +309,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <button type="button" class="secondary mini" id="b-pin-add">+ Add a button</button>
     <p class="hint hidden" id="pin-full">Every pin is in use. To add another button, set one of the lights to No light to free its pin.</p>
     <div class="alert hidden" id="pin-warn"></div>
-    <p class="hint">A light is optional. A button with no light still calls, it just can't show when the person is available or that it's bedtime. Changes work as soon as you press Save, no restart needed.</p>
+    <p class="hint">A light is optional. A button with no light still calls, it just can't show when the person is available or that it's bedtime. Each menu lists every pin the board allows, so a full layout can be rearranged. Save on this card also stores the hook and the speaker pins below, so a pin can move from a button to the speaker in one step. A pin used twice is refused. Pins that are not listed are refused too: they do not exist (22–25), or they are strapping pins (0, 3, 45, 46), the USB handset (19 and 20), flash (26–32), PSRAM (33–37), the serial console (43 and 44), or the status light (48). Changes apply as soon as you press Save. A layout already saved on this phone is left as it is.</p>
     <button type="button" id="b-pins">Save</button>
     <p class="hint" id="pins-msg"></p>
   </section>
@@ -343,13 +343,13 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint">Off unless ticked, and saved on the phone. While ticked, a call sends a steady 1 kHz tone at about −12 dBFS instead of the handset microphone, through the same encoder and RTP. A clean tone on the cell means the network path is fine. The next call uses it; no restart.</p>
     <button type="button" class="secondary" id="b-mic-rec">Record 5 s of the mic</button>
     <p class="hint">Lift the handset, then press this. A call also stores its first 5 seconds. Then download <a href="/mic_raw.wav">mic_raw.wav</a> (the USB mic) and <a href="/mic_8k.wav">mic_8k.wav</a> (the 8 kHz signal that is encoded). With the test tone ticked, the 8 kHz file is the tone and the raw file is still the mic.</p>
-    <label for="hw-bclk">Ringer BCLK</label>
+    <label for="hw-bclk">Speaker BCLK</label>
     <select id="hw-bclk"></select>
-    <label for="hw-ws">Ringer LRC</label>
+    <label for="hw-ws">Speaker LRC</label>
     <select id="hw-ws"></select>
-    <label for="hw-dout">Ringer DIN</label>
+    <label for="hw-dout">Speaker DIN</label>
     <select id="hw-dout"></select>
-    <p class="hint">Choose None to leave that part unwired.</p>
+    <p class="hint">These three pins are the MAX98357A speaker (the ringer). Choose None on all three to leave it unwired. The handset earpiece and microphone are the USB port, not a GPIO you can move. Save here also stores the button and light pins above. With nothing saved there is no hook and no speaker; the 10-button case button sets hook 21 and speaker 1, 2 and 47.</p>
     <button type="button" id="b-hw">Save</button>
     <button type="button" class="secondary" id="b-preset">Use the 10-button case wiring</button>
     <button type="button" class="secondary" id="b-ring-test">Test ringer</button>
@@ -1632,12 +1632,15 @@ function freePins(rows) {
   return st.pins.assignable.filter((g) => !used.has(g));
 }
 
-/* One select of pins: this row's own pin plus the free ones (and "No light"). */
-function pinSelect(cur, free, noneLabel) {
+/* Every allowed pin, so a full board can be rearranged. Save rejects a clash. */
+function pinSelect(cur, noneLabel) {
   const sel = el("select", {});
   if (noneLabel) sel.append(el("option", {value: "-1", textContent: noneLabel}));
   for (const g of st.pins.assignable) {
-    if (g === cur || free.includes(g)) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+    sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+  }
+  if (cur >= 0 && ![...sel.options].some((o) => o.value === String(cur))) {
+    sel.append(el("option", {value: String(cur), textContent: "GPIO " + cur}));
   }
   sel.value = String(cur);
   return sel;
@@ -1646,9 +1649,9 @@ function pinSelect(cur, free, noneLabel) {
 function drawPins() {
   const all = st.pins.assignable, free = freePins(pinRows);
   $("pin-rows").replaceChildren(...pinRows.map((r, i) => {
-    const bs = pinSelect(r.button, free, null);
+    const bs = pinSelect(r.button, null);
     bs.addEventListener("change", () => { r.button = Number(bs.value); pinChanged(); });
-    const ls = pinSelect(r.lamp, free, "No light");
+    const ls = pinSelect(r.lamp, "No light");
     ls.addEventListener("change", () => { r.lamp = Number(ls.value); pinChanged(); });
     const row = el("div", {className: "pinrow"}, el("b", {textContent: "Button " + (i + 1)}), "Button", bs, "Light", ls);
     if (i === pinRows.length - 1 && pinRows.length > 1) {
@@ -1697,12 +1700,15 @@ $("b-pin-add").addEventListener("click", () => {
 
 let hwSig = null, hwDirty = false;
 
-function hwSelect(id, cur, blocked) {
+function hwSelect(id, cur) {
   const sel = $(id);
   const keep = document.activeElement === sel;
   sel.replaceChildren(el("option", {value: "0", textContent: "None"}));
   for (const g of st.pins.assignable) {
-    if (!blocked.has(g) || g === cur) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+    sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+  }
+  if (cur && ![...sel.options].some((o) => o.value === String(cur))) {
+    sel.append(el("option", {value: String(cur), textContent: "GPIO " + cur}));
   }
   if ([...sel.options].some((o) => o.value === String(cur || 0))) sel.value = String(cur || 0);
   if (keep) sel.focus();
@@ -1875,14 +1881,11 @@ function renderHardware() {
   $("hw-preset").textContent = h.preset10 ? "The 10-button case wiring is on." : "";
   const sig = JSON.stringify(h);
   if (sig === hwSig || hwDirty) return;
-  const taken = new Set();
-  (st.pins.buttons || []).forEach((b) => { taken.add(b.button); if (b.lamp >= 0) taken.add(b.lamp); });
   const hook = h.hook || {}, r = h.ringer || {};
-  const block = (extra) => new Set([...taken, ...extra].filter((g) => g > 0));
-  hwSelect("hw-hook", hook.gpio || 0, block([r.bclk, r.ws, r.dout]));
-  hwSelect("hw-bclk", r.bclk || 0, block([hook.gpio, r.ws, r.dout]));
-  hwSelect("hw-ws", r.ws || 0, block([hook.gpio, r.bclk, r.dout]));
-  hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
+  hwSelect("hw-hook", hook.gpio || 0);
+  hwSelect("hw-bclk", r.bclk || 0);
+  hwSelect("hw-ws", r.ws || 0);
+  hwSelect("hw-dout", r.dout || 0);
   $("hw-nc").checked = !!hook.nc;
   $("hw-dial3v3").checked = !!h.dial_common_3v3;
   $("hw-mictone").checked = !!h.mic_test_tone;
@@ -1896,21 +1899,79 @@ function renderHardware() {
 function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
 ["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3", "hw-mictone", "hw-micdb", "hw-wifipwr"].forEach((id) => $(id).addEventListener("change", hwTouch));
 
+function layoutNow() {
+  const hookSel = $("hw-hook");
+  const ready = hookSel && hookSel.options.length > 0;
+  return {
+    buttons: pinRows || [],
+    hook: ready ? Number(hookSel.value) : 0,
+    bclk: ready ? Number($("hw-bclk").value) : 0,
+    ws: ready ? Number($("hw-ws").value) : 0,
+    dout: ready ? Number($("hw-dout").value) : 0,
+    ready
+  };
+}
+
+/* Same rules the phone enforces, so a clash is named before the request. */
+function layoutError(rows, hook, bclk, ws, dout) {
+  const used = new Map();
+  function take(g, what) {
+    if (!g || g < 0) return "";
+    const prev = used.get(g);
+    if (prev) return "GPIO " + g + " is already " + prev + ", so it cannot also be " + what + ".";
+    used.set(g, what);
+    return "";
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const b = take(row.button, "button " + (i + 1));
+    if (b) return b;
+    if (row.lamp >= 0) {
+      const l = take(row.lamp, "the light for button " + (i + 1));
+      if (l) return l;
+    }
+  }
+  const h = take(hook, "the hook switch");
+  if (h) return h;
+  const spk = [bclk, ws, dout];
+  if (spk.some((g) => g > 0) && spk.some((g) => !g)) {
+    return "The speaker needs all three pins (BCLK, LRC and DIN), or none.";
+  }
+  const names = ["the speaker BCLK", "the speaker LRC", "the speaker DIN"];
+  for (let i = 0; i < 3; i++) {
+    const e = take(spk[i], names[i]);
+    if (e) return e;
+  }
+  return "";
+}
+
+function layoutPayload(extra) {
+  const now = layoutNow();
+  const body = Object.assign({}, extra || {});
+  if (pinRows && pinRows.length) body.buttons = pinRows;
+  if (now.ready) {
+    body.hook = {gpio: now.hook, nc: $("hw-nc").checked};
+    body.ringer = {bclk: now.bclk, ws: now.ws, dout: now.dout};
+  }
+  return body;
+}
+
 $("b-hw").addEventListener("click", async () => {
+  const now = layoutNow();
+  const err = now.ready && pinRows ? layoutError(pinRows, now.hook, now.bclk, now.ws, now.dout) : "";
+  if (err) { $("hw-msg").textContent = err; return; }
   $("b-hw").disabled = true;
-  const body = {
-    hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
-    ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
+  const body = layoutPayload({
     dial_common_3v3: $("hw-dial3v3").checked,
     mic_test_tone: $("hw-mictone").checked,
     mic_boost_db: Number($("hw-micdb").value),
     wifi_power: $("hw-wifipwr").value,
-  };
+  });
   let r;
   try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }
   $("b-hw").disabled = false;
   $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
-  if (r.ok) { hwDirty = false; hwSig = null; kick(); }
+  if (r.ok) { hwDirty = false; hwSig = null; pinDirty = false; pinSig = null; kick(); }
 });
 
 $("b-mic-rec").addEventListener("click", async () => {
@@ -1957,12 +2018,15 @@ $("b-ring-test").addEventListener("click", async () => {
 
 $("b-pins").addEventListener("click", async () => {
   if (!pinRows || !pinRows.length) return;
+  const now = layoutNow();
+  const err = layoutError(pinRows, now.ready ? now.hook : 0, now.ready ? now.bclk : 0, now.ready ? now.ws : 0, now.ready ? now.dout : 0);
+  if (err) { $("pins-msg").textContent = err; return; }
   $("b-pins").disabled = true;
   let r;
-  try { r = await api("/api/pins", {buttons: pinRows}); } catch (e) { r = {ok: false, j: {}}; }
+  try { r = await api("/api/pins", layoutPayload()); } catch (e) { r = {ok: false, j: {}}; }
   $("b-pins").disabled = false;
   $("pins-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
-  if (r.ok) { pinDirty = false; pinSig = null; kick(); }
+  if (r.ok) { pinDirty = false; pinSig = null; hwDirty = false; hwSig = null; kick(); }
 });
 
 /* ---------- secret messages ---------- */

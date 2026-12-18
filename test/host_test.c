@@ -1,6 +1,6 @@
 /* Host checks for the pieces that do not need the phone.
  *   gcc -std=c11 -Wall -Wextra -Werror -I src -o /tmp/kidphone_host_test \
- *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c -lm \
+ *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c src/pin_choice.c -lm \
  *       && /tmp/kidphone_host_test
  */
 #include <stdio.h>
@@ -9,6 +9,7 @@
 
 #include "app_config.h"
 #include "call_allow.h"
+#include "pin_choice.h"
 #include "ringtone.h"
 #include "ring_sine_mp3.h"
 
@@ -150,6 +151,32 @@ static void test_identity(void)
     expect(call_voice_url_claimable("https://x.twil.io/voice", "https://x.twil.io/voice"), "already ours");
     expect(!call_voice_url_claimable("https://handler.twilio.com/twiml/EH123", "https://x.twil.io/voice"),
            "other app left alone");
+}
+
+static void test_pin_choice(void)
+{
+    char err[160];
+    static const int allow[] = APP_ASSIGNABLE_GPIOS;
+    for (int i = 0; i < APP_NUM_ASSIGNABLE; i++) {
+        expect(pin_choice_block(allow[i], err, sizeof(err)) == NULL, "assignable pin");
+    }
+    expect(pin_choice_block(0, err, sizeof(err)) && strstr(err, "strapping"), "gpio 0");
+    expect(pin_choice_block(3, err, sizeof(err)) && strstr(err, "strapping"), "gpio 3");
+    expect(pin_choice_block(45, err, sizeof(err)) && strstr(err, "strapping"), "gpio 45");
+    expect(pin_choice_block(46, err, sizeof(err)) && strstr(err, "strapping"), "gpio 46");
+    expect(pin_choice_block(19, err, sizeof(err)) && strstr(err, "USB"), "gpio 19");
+    expect(pin_choice_block(20, err, sizeof(err)) && strstr(err, "USB"), "gpio 20");
+    expect(pin_choice_block(26, err, sizeof(err)) && strstr(err, "flash"), "gpio 26");
+    expect(pin_choice_block(32, err, sizeof(err)) && strstr(err, "flash"), "gpio 32");
+    expect(pin_choice_block(33, err, sizeof(err)) && strstr(err, "PSRAM"), "gpio 33");
+    expect(pin_choice_block(37, err, sizeof(err)) && strstr(err, "PSRAM"), "gpio 37");
+    expect(pin_choice_block(43, err, sizeof(err)) && strstr(err, "serial"), "gpio 43");
+    expect(pin_choice_block(44, err, sizeof(err)) && strstr(err, "serial"), "gpio 44");
+    expect(pin_choice_block(48, err, sizeof(err)) && strstr(err, "status"), "gpio 48");
+    expect(pin_choice_block(22, err, sizeof(err)) && strstr(err, "does not exist"), "gpio 22");
+    expect(pin_choice_block(25, err, sizeof(err)) && strstr(err, "does not exist"), "gpio 25");
+    expect(pin_choice_block(-1, err, sizeof(err)) && strstr(err, "does not exist"), "gpio -1");
+    expect(pin_choice_block(99, err, sizeof(err)) && strstr(err, "does not exist"), "gpio 99");
 }
 
 static void test_hook(void)
@@ -484,6 +511,7 @@ int main(void)
     test_hook();
     test_policy();
     test_preset();
+    test_pin_choice();
     test_ringtones();
     if (g_fail) {
         fprintf(stderr, "%d failed\n", g_fail);

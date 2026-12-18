@@ -1090,14 +1090,97 @@ static esp_err_t h_bedtime(httpd_req_t *req)
     return send_msg(req, "200 OK", true, "Saved.");
 }
 
+static int json_int(const cJSON *j, const char *k, int lo, int hi);
+
+/* buttons: [{button, lamp}, ...] into p. A pin outside 0..63 is stored as -2
+ * so pins_validate names it instead of truncating it into a real GPIO. */
+static bool buttons_from_json(const cJSON *arr, cfg_pins_t *p, char *err, size_t err_len)
+{
+    memset(p, 0, sizeof(*p));
+    memset(p->button, -1, sizeof(p->button));
+    memset(p->lamp, -1, sizeof(p->lamp));
+    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) < 1 || cJSON_GetArraySize(arr) > CFG_MAX_CONTACTS) {
+        snprintf(err, err_len, "Send 1 to %d buttons, each with a pin.", CFG_MAX_CONTACTS);
+        return false;
+    }
+    const cJSON *it;
+    cJSON_ArrayForEach(it, arr) {
+        const cJSON *b = cJSON_GetObjectItem(it, "button");
+        const cJSON *l = cJSON_GetObjectItem(it, "lamp");
+        if (!cJSON_IsNumber(b) || (l && !cJSON_IsNull(l) && !cJSON_IsNumber(l))) {
+            snprintf(err, err_len, "Send 1 to %d buttons, each with a pin.", CFG_MAX_CONTACTS);
+            return false;
+        }
+        const int bv = b->valueint, lv = cJSON_IsNumber(l) ? l->valueint : -1;
+        p->button[p->count] = (int8_t)(bv >= 0 && bv < 64 ? bv : -2);
+        p->lamp[p->count] = (int8_t)(lv >= -1 && lv < 64 ? lv : -2);
+        p->count++;
+    }
+    return true;
+}
+
+/* Optional hook and ringer objects. Missing fields keep *hook / *bclk. */
+static bool layout_hw_from_json(const cJSON *j, uint8_t *hook, bool *nc, uint8_t *bclk, uint8_t *ws, uint8_t *dout,
+                                bool *wrote, char *err, size_t err_len)
+{
+    const cJSON *h = cJSON_GetObjectItem(j, "hook");
+    if (cJSON_IsObject(h)) {
+        const int g = json_int(h, "gpio", 0, 48);
+        if (g < 0) {
+            snprintf(err, err_len, "That hook pin cannot be used.");
+            return false;
+        }
+        *hook = (uint8_t)g;
+        if (cJSON_IsBool(cJSON_GetObjectItem(h, "nc"))) {
+            *nc = cJSON_IsTrue(cJSON_GetObjectItem(h, "nc"));
+        }
+        *wrote = true;
+    }
+    const cJSON *r = cJSON_GetObjectItem(j, "ringer");
+    if (cJSON_IsObject(r)) {
+        const int b = json_int(r, "bclk", 0, 48);
+        const int w = json_int(r, "ws", 0, 48);
+        const int d = json_int(r, "dout", 0, 48);
+        if (b < 0 || w < 0 || d < 0) {
+            snprintf(err, err_len, "The speaker pins are not numbers.");
+            return false;
+        }
+        *bclk = (uint8_t)b;
+        *ws = (uint8_t)w;
+        *dout = (uint8_t)d;
+        *wrote = true;
+    }
+    return true;
+}
+
+/* False after the error response is already sent. */
+static bool save_pins_or_conflict(httpd_req_t *req, const cfg_pins_t *p)
+{
+    int slot = -1;
+    const esp_err_t e = config_set_pins(p, &slot);
+    if (e == ESP_ERR_INVALID_STATE) {
+        char errbuf[180];
+        snprintf(errbuf, sizeof(errbuf),
+                 "Button %d still calls someone. Clear their number under Who the phone calls and press Save, "
+                 "then remove the button.", slot + 1);
+        send_msg(req, "409 Conflict", false, errbuf);
+        return false;
+    }
+    if (e != ESP_OK) {
+        send_msg(req, "500 Internal Server Error", false, "Could not save. Try again.");
+        return false;
+    }
+    return true;
+}
+
 /*
- * POST /api/pins {buttons: [{button, lamp}, ...]}: which GPIO is button i and
- * its light (lamp -1 or null = no light), 1..CFG_MAX_CONTACTS buttons in
- * order. Every pin must be in APP_ASSIGNABLE_GPIOS and used once (400
- * otherwise). Removing a button whose slot still has a number is refused
- * (409): clear the number and Save first, so Twilio's ALLOWED list never
- * holds a number no button can call. Device only, no token; the button task
- * applies the new pins within about 100 ms, no restart.
+ * POST /api/pins {buttons: [{button, lamp}, ...], hook?: {gpio, nc},
+ * ringer?: {bclk, ws, dout}}: which GPIO is button i and its light
+ * (lamp -1 or null = no light). When hook or ringer is present they are
+ * saved in the same step, so a pin can move from a button to the speaker.
+ * 400 names a pin that does not exist, is unsafe, or is used twice.
+ * Removing a button whose slot still has a number is refused (409).
+ * Applied live within about 100 ms, no restart. Device only, no token.
  */
 static esp_err_t h_pins(httpd_req_t *req)
 {
@@ -1112,72 +1195,34 @@ static esp_err_t h_pins(httpd_req_t *req)
         return send_msg(req, "400 Bad Request", false, "Missing, too large or bad request.");
     }
     cfg_pins_t p;
-    memset(&p, 0, sizeof(p));
-    memset(p.button, -1, sizeof(p.button));
-    memset(p.lamp, -1, sizeof(p.lamp));
-    const cJSON *arr = cJSON_GetObjectItem(j, "buttons");
-    bool bad = !cJSON_IsArray(arr) || cJSON_GetArraySize(arr) < 1 || cJSON_GetArraySize(arr) > CFG_MAX_CONTACTS;
-    const cJSON *it;
-    if (!bad) {
-        cJSON_ArrayForEach(it, arr) {
-            const cJSON *b = cJSON_GetObjectItem(it, "button");
-            const cJSON *l = cJSON_GetObjectItem(it, "lamp");
-            if (!cJSON_IsNumber(b) || (l && !cJSON_IsNull(l) && !cJSON_IsNumber(l))) {
-                bad = true;
-                break;
-            }
-            const int bv = b->valueint, lv = cJSON_IsNumber(l) ? l->valueint : -1;
-            /* Out of int8 range can never be assignable: -2 fails validation. */
-            p.button[p.count] = (int8_t)(bv >= 0 && bv < 64 ? bv : -2);
-            p.lamp[p.count] = (int8_t)(lv >= -1 && lv < 64 ? lv : -2);
-            p.count++;
-        }
-    }
-    cJSON_Delete(j);
-    if (bad) {
-        char e[80];
-        snprintf(e, sizeof(e), "Send 1 to %d buttons, each with a pin.", CFG_MAX_CONTACTS);
-        return send_msg(req, "400 Bad Request", false, e);
-    }
     char errbuf[200];
-    const char *why = pins_validate(&p, errbuf, sizeof(errbuf));
-    if (why) {
-        return send_msg(req, "400 Bad Request", false, why);
+    if (!buttons_from_json(cJSON_GetObjectItem(j, "buttons"), &p, errbuf, sizeof(errbuf))) {
+        cJSON_Delete(j);
+        return send_msg(req, "400 Bad Request", false, errbuf);
     }
     uint8_t hook = 0, bclk = 0, ws = 0, dout = 0;
-    bool nc = false;
+    bool nc = false, write_hw = false;
     config_get_hook(&hook, &nc);
     config_get_ringer(&bclk, &ws, &dout);
-    for (int i = 0; i < p.count; i++) {
-        const int pins_i[2] = {p.button[i], p.lamp[i]};
-        for (int k = 0; k < 2; k++) {
-            const int g = pins_i[k];
-            if (g <= 0) {
-                continue;
-            }
-            if (hook && g == hook) {
-                snprintf(errbuf, sizeof(errbuf), "GPIO %d is the hook switch. Pick another pin, or move the hook first.", g);
-                return send_msg(req, "400 Bad Request", false, errbuf);
-            }
-            if (bclk && (g == bclk || g == ws || g == dout)) {
-                snprintf(errbuf, sizeof(errbuf), "GPIO %d is the ringer. Pick another pin, or turn the ringer off first.", g);
-                return send_msg(req, "400 Bad Request", false, errbuf);
-            }
-        }
+    if (!layout_hw_from_json(j, &hook, &nc, &bclk, &ws, &dout, &write_hw, errbuf, sizeof(errbuf))) {
+        cJSON_Delete(j);
+        return send_msg(req, "400 Bad Request", false, errbuf);
     }
-    int slot = -1;
-    esp_err_t e = config_set_pins(&p, &slot);
-    if (e == ESP_ERR_INVALID_STATE) {
-        snprintf(errbuf, sizeof(errbuf),
-                 "Button %d still calls someone. Clear their number under Who the phone calls and press Save, "
-                 "then remove the button.", slot + 1);
-        return send_msg(req, "409 Conflict", false, errbuf);
+    cJSON_Delete(j);
+    if (pins_layout_check(&p, hook, bclk, ws, dout, errbuf, sizeof(errbuf))) {
+        return send_msg(req, "400 Bad Request", false, errbuf);
     }
-    if (e != ESP_OK) {
-        return send_msg(req, "500 Internal Server Error", false, "Could not save. Try again.");
+    if (!save_pins_or_conflict(req, &p)) {
+        return ESP_OK;
+    }
+    if (write_hw && config_set_hook_ringer(hook, nc, bclk, ws, dout) != ESP_OK) {
+        return send_msg(req, "500 Internal Server Error", false,
+                        "The buttons were saved, but the hook and speaker were not. Try again.");
     }
     ESP_LOGI(TAG, "pins saved from the web page: %u button%s", p.count, p.count == 1 ? "" : "s");
-    return send_msg(req, "200 OK", true, "Saved. The buttons and lights work on their new pins now.");
+    return send_msg(req, "200 OK", true,
+                    write_hw ? "Saved. The buttons, lights, hook, and speaker use these pins now."
+                             : "Saved. The buttons and lights work on their new pins now.");
 }
 
 /* POST /api/call {contact: i}: test call, same rules as button i, except
@@ -1430,7 +1475,7 @@ static esp_err_t h_hardware(httpd_req_t *req)
     if (cJSON_IsObject(h)) {
         touch = true;
         const int g = json_int(h, "gpio", 0, 48);
-        if (g < 0 || (g && !pins_is_assignable(g))) {
+        if (g < 0) {
             cJSON_Delete(j);
             return send_msg(req, "400 Bad Request", false, "That hook pin cannot be used. Choose one from the list, or 0 for none.");
         }
@@ -1446,15 +1491,6 @@ static esp_err_t h_hardware(httpd_req_t *req)
         if (b < 0 || w < 0 || d < 0) {
             cJSON_Delete(j);
             return send_msg(req, "400 Bad Request", false, "The ringer pins are not numbers.");
-        }
-        if ((b || w || d) && !(b && w && d)) {
-            cJSON_Delete(j);
-            return send_msg(req, "400 Bad Request", false, "The ringer needs all three pins (BCLK, LRC and DIN), or none.");
-        }
-        if (b && (!pins_is_assignable(b) || !pins_is_assignable(w) || !pins_is_assignable(d) || b == w || b == d ||
-                  w == d)) {
-            cJSON_Delete(j);
-            return send_msg(req, "400 Bad Request", false, "Those ringer pins cannot be used. Choose three different pins from the list.");
         }
         bclk = (uint8_t)b;
         ws = (uint8_t)w;
@@ -1484,6 +1520,19 @@ static esp_err_t h_hardware(httpd_req_t *req)
         pwr_seen = true;
         wifi_pwr = config_wifi_tx_power_from_name(wp->valuestring);
     }
+    cfg_pins_t pins;
+    config_get_pins(&pins);
+    bool write_pins = false;
+    const cJSON *buttons = cJSON_GetObjectItem(j, "buttons");
+    if (buttons) {
+        char errbuf[200];
+        if (!buttons_from_json(buttons, &pins, errbuf, sizeof(errbuf))) {
+            cJSON_Delete(j);
+            return send_msg(req, "400 Bad Request", false, errbuf);
+        }
+        touch = true;
+        write_pins = true;
+    }
     cJSON_Delete(j);
     if (!touch) {
         return send_msg(req, "400 Bad Request", false, "Nothing to save.");
@@ -1494,24 +1543,13 @@ static esp_err_t h_hardware(httpd_req_t *req)
     if (pwr_seen && wifi_pwr < 0) {
         return send_msg(req, "400 Bad Request", false, "Wi-Fi power is Full, Medium, or Low.");
     }
-    if (hook && bclk && (hook == bclk || hook == ws || hook == dout)) {
-        return send_msg(req, "400 Bad Request", false, "The hook switch and the ringer need different pins.");
+    char errbuf[200];
+    if (pins_layout_check(&pins, hook, bclk, ws, dout, errbuf, sizeof(errbuf))) {
+        return send_msg(req, "400 Bad Request", false, errbuf);
     }
-    cfg_pins_t pins;
-    config_get_pins(&pins);
-    const int hw[4] = {hook, bclk, ws, dout};
-    const char *what[4] = {"hook switch", "ringer BCLK", "ringer LRC", "ringer DIN"};
-    for (int i = 0; i < 4; i++) {
-        if (!hw[i]) {
-            continue;
-        }
-        for (int s = 0; s < pins.count; s++) {
-            if (pins.button[s] == hw[i] || pins.lamp[s] == hw[i]) {
-                char errbuf[120];
-                snprintf(errbuf, sizeof(errbuf), "GPIO %d is already a button or a light, so it cannot be the %s.", hw[i],
-                         what[i]);
-                return send_msg(req, "400 Bad Request", false, errbuf);
-            }
+    if (write_pins) {
+        if (!save_pins_or_conflict(req, &pins)) {
+            return ESP_OK;
         }
     }
     if (config_set_hook_ringer(hook, nc, bclk, ws, dout) != ESP_OK) {
@@ -1539,7 +1577,9 @@ static esp_err_t h_hardware(httpd_req_t *req)
     ESP_LOGI(TAG, "hook GPIO %u (%s), ringer BCLK %u LRC %u DIN %u, dial common %s, mic test tone %s, mic boost %d dB, wifi power %s",
              hook, hook ? (nc ? "NC" : "NO") : "off", bclk, ws, dout, dial_3v3 ? "3.3 V" : "GND",
              mic_tone ? "on" : "off", mic_boost, config_wifi_tx_power_name((uint8_t)wifi_pwr));
-    return send_msg(req, "200 OK", true, "Saved. The hook switch and ringer work on these pins now.");
+    return send_msg(req, "200 OK", true,
+                    write_pins ? "Saved. The buttons, lights, hook, and speaker use these pins now."
+                               : "Saved. The hook switch and speaker work on these pins now.");
 }
 
 /* A whole number in lo..hi, or -1. */
@@ -2555,6 +2595,12 @@ static cJSON *hwtest_status(void)
     cJSON_AddBoolToObject(hook, "nc", hook_nc);
     cJSON_AddBoolToObject(hook, "on_hook", hook_state() == 1);
     cJSON_AddNumberToObject(hook, "count", hwtest_hook_count());
+    uint8_t bclk = 0, ws = 0, dout = 0;
+    config_get_ringer(&bclk, &ws, &dout);
+    cJSON *spk = cJSON_AddObjectToObject(o, "speaker");
+    cJSON_AddNumberToObject(spk, "bclk", bclk);
+    cJSON_AddNumberToObject(spk, "ws", ws);
+    cJSON_AddNumberToObject(spk, "dout", dout);
     cJSON *arr = cJSON_AddArrayToObject(o, "buttons");
     int show = pins.count < 10 ? 10 : pins.count;
     if (show > CFG_MAX_CONTACTS) {

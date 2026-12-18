@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.17. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.18. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.17 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.18 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.17.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.18.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.18 lets every button, every light, the hook switch, and the speaker (MAX98357A BCLK, LRC, and DIN) be any allowed GPIO, saved on the phone and applied as soon as you press Save. The setup page lists every allowed pin in each menu, and Save on either the button card or the hook card stores the whole layout, so a pin can move from a button onto the speaker in one step. A pin that does not exist, a strapping pin, the USB handset, flash, PSRAM, the serial console, the status light, or a pin used twice is refused with a reason. The handset earpiece and microphone stay on USB (GPIO 19 and 20) and cannot move. With nothing saved, or after a factory reset, the phone is still four buttons on GPIO 4–7 and lights on 15–18, with no hook and no speaker. The 10-button case button is unchanged (hook 21, speaker 1, 2, and 47). The 3.3 V dial option still flips the original case button and light GPIOs, even if a function has moved off those pins. The button test page shows the saved pins, including the speaker. The VoIP adapter's codec and line pins are unchanged. `voice.js` is unchanged, so a phone already on program 7 does not need **Run setup again**.
 
 0.9.17, on the VoIP adapter only, speed-dials a button when the first DTMF digit after the handset is lifted is held for about a second (the tone still sounding). 0 is button 10. A short press still waits for # or about 5 seconds, and rotary dialing is unchanged. The kid-phone image is the same apart from this version number. `voice.js` is unchanged, so a phone already on program 7 does not need **Run setup again**.
 
@@ -969,11 +971,14 @@ secret. A secret button's light is on when a press would record a secret.
   buttons or fewer every button can have a light; past that the page warns
   how many buttons will have to go without (24 buttons = no lights at all).
   Each new button the page adds comes with a light while there are pins to
-  spare. The page only offers pins that are still free, and the phone
-  refuses a duplicate or a pin outside the list. A button can only be
+  spare. Each menu lists every allowed pin, including ones already in use, so
+  a full layout can be rearranged. Save on the button card or the hook card
+  stores buttons, lights, the hook, and the speaker together. The phone
+  refuses a pin used twice, a pin that does not exist, and an unsafe pin
+  (strapping, USB, flash, PSRAM, the serial console, or the status light),
+  and says which one. A button can only be
   removed (the last one in the list) once its person's number is cleared and
-  saved, so Twilio's list never holds a number no button can call. Pins
-  saved for the hook switch or the ringer are not offered as buttons.
+  saved, so Twilio's list never holds a number no button can call.
 
   Buttons need no resistor (internal pull-up, 30 ms software debounce).
   Lights are active high: GPIO to a 330 ohm resistor to the LED's long leg
@@ -1255,8 +1260,8 @@ phone only has the station interface, so it is only reachable on the home LAN.
 | `POST /api/secret` | `{smtp_host, smtp_port, smtp_security, smtp_user, smtp_pass, from_name, kid_name, max_seconds, hourly_cap, bedtime_ok}`: secret message email account and limits. `smtp_pass` missing or empty keeps the saved one (spaces are removed, as app passwords are shown in groups), `clear_password: true` erases it. 400 on a bad host, port, login (must be an email address) or out-of-range limit. Device only, no token |
 | `POST /api/secret/test` | `{}`: a text-only test email to the login's own address with the saved settings; 202, the outcome in `/api/status` `secret.test` (409 if not set up, no WiFi, or an email is already being sent) |
 | `POST /api/bedtime` | `{enabled, start, end, tz, tz_name}`: times as "HH:MM" or minutes of the day (home time), `tz` a POSIX TZ rule. 400 if a time is missing or out of range, if on with equal times, or if `tz` does not parse (required when on). Device only, no token |
-| `POST /api/pins` | `{buttons:[{button, lamp} x 1..24]}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. 400 if a pin is not in the assignable list, used twice, or already the hook or the ringer; 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
-| `POST /api/hardware` | `{preset:"case10"}` applies the 10-button case (buttons, lights, hook GPIO 21 NO, ringer 1/2/47). Or `{hook:{gpio, nc}, ringer:{bclk, ws, dout}}` with `0` meaning off (the ringer is all three or none). 400 on a pin clash or a pin outside the assignable list; 409 if the preset would drop a button that still has a number or a secret. `GET /api/status` has `hardware` {`hook`, `ringer`, `preset10`} and `twilio.registered` (`off`, `trying`, `ok`, `failed`) |
+| `POST /api/pins` | `{buttons:[{button, lamp} x 1..24], hook?:{gpio, nc}, ringer?:{bclk, ws, dout}}`: GPIO of each button and its light (`lamp` -1 or null = no light), in button order. Optional hook and speaker are saved in the same step. 400 names a pin that does not exist, is unsafe (strapping, USB, flash, PSRAM, console, status light), or is used twice, and a speaker that is not all three pins or none. 409 while setup runs, or if a button that would go away still has a number or a secret mode (clear and save it first). Applied live within about 100 ms. `GET /api/status` has `pins` {`max`, `assignable`, `buttons`}. Device only, no token |
+| `POST /api/hardware` | `{preset:"case10"}` applies the 10-button case (buttons, lights, hook GPIO 21 NO, ringer 1/2/47). Or `{hook:{gpio, nc}, ringer:{bclk, ws, dout}, buttons?:[...]}` with `0` meaning off (the speaker is all three or none). Optional `buttons` is the same list as `/api/pins` and is saved in the same step. 400 names a pin that does not exist, is unsafe, or is used twice. 409 if a button that would go away still has a number or a secret. `GET /api/status` has `hardware` {`hook`, `ringer`, `preset10`} and `twilio.registered` (`off`, `trying`, `ok`, `failed`) |
 | `POST /api/ringer/volume` | `{volume}` 0..100. Saved, and Preview and a real ring use it on the next block. Does not restart the speaker. With low-power on, values above 24 do not get louder |
 | `POST /api/ringer/low-power` | `{on: true\|false}`: saved. On holds speaker peaks near -10 dB, fades in for about 250 ms, and eases off the bass. Default on. Test ringer ignores the volume slider; with this on it is limited too |
 | `POST /api/ringer/test` | `{}`: play a 1 kHz tone for 2 seconds on the MAX98357A. Does not read a ringtone or the volume slider. 400 if the ringer pins are off or I2S did not start, unless the earpiece monitor is on; 409 during a call |

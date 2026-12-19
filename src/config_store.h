@@ -273,6 +273,16 @@ esp_err_t config_blocked_dismiss(const char *number);
 /* Kid: a contact number only. Grownup any: any parsed number. Grownup list:
  * a contact or an extra. */
 bool config_call_out_ok(const char *target);
+/* True when the number is a contact or on the extra approved list. */
+bool config_call_listed(const char *target);
+/* 1 Kid mode. 2 Advanced, approved numbers set on this page. 3 Advanced,
+ * approved numbers set on this page, and the phone can add a number.
+ * Missing key: kid stays 1, grownup with a saved outgoing list is 2,
+ * grownup with outgoing-any stays outgoing-any (reported as level 2 with
+ * out_any still set, so an old choice is not changed). */
+int config_approve_level(void);
+bool config_add_by_prompt(void);
+esp_err_t config_set_approve_level(int level);
 bool config_call_in_ok(const char *caller);
 /* M_<hex> value: "k", "gaa", "gal", "gla" or "gll". out is 4 bytes. */
 void config_call_policy_code(char out[4]);

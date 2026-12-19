@@ -18,6 +18,7 @@
 #include "mdns.h"
 
 #include "app_config.h"
+#include "approve_call.h"
 #include "audio_engine.h"
 #include "boot_diag.h"
 #include "call_allow.h"
@@ -443,6 +444,11 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(calling, "grownup", grownup);
     cJSON_AddBoolToObject(calling, "out_any", out_any);
     cJSON_AddBoolToObject(calling, "in_any", in_any);
+    cJSON_AddNumberToObject(calling, "approve", config_approve_level());
+    cJSON_AddBoolToObject(calling, "prompt", config_add_by_prompt());
+    if (approve_call_busy()) {
+        cJSON_AddStringToObject(calling, "asking", approve_call_number());
+    }
     cfg_extra_t extras[CFG_MAX_EXTRA];
     const int nextra = config_extra_list(extras, CFG_MAX_EXTRA);
     cJSON *xa = cJSON_AddArrayToObject(calling, "extra");
@@ -1341,6 +1347,10 @@ static esp_err_t h_calling(httpd_req_t *req)
     const bool grown = cJSON_IsTrue(cJSON_GetObjectItem(j, "grownup"));
     const bool out_any = cJSON_IsTrue(cJSON_GetObjectItem(j, "out_any"));
     const bool in_any = cJSON_IsTrue(cJSON_GetObjectItem(j, "in_any"));
+    const cJSON *levelv = cJSON_GetObjectItem(j, "approve");
+    const int approve = cJSON_IsNumber(levelv) ? levelv->valueint : 0;
+    const cJSON *digitv = cJSON_GetObjectItem(j, "digit");
+    const char choice = (cJSON_IsString(digitv) && digitv->valuestring[0]) ? digitv->valuestring[0] : 0;
     cJSON_Delete(j);
 
     if (strcmp(op, "dial") == 0) {
@@ -1359,17 +1369,51 @@ static esp_err_t h_calling(httpd_req_t *req)
         if (!config_call_out_ok(number)) {
             return send_msg(req, "409 Conflict", false, "That number is not allowed.");
         }
+        if (config_add_by_prompt() && !config_call_listed(number)) {
+            char canon[20];
+            if (call_target_parse(number, canon, sizeof(canon)) == CALL_TARGET_BAD || !approve_call_begin(canon)) {
+                return send_msg(req, "409 Conflict", false, "The phone could not ask about that number.");
+            }
+            app_hook_exempt_this_call();
+            return send_msg(req, "202 Accepted", true,
+                            "The handset is asking. Press 1 to add the number, or 2 to just call.");
+        }
         ESP_LOGI(TAG, "dial from the web page");
         app_hook_exempt_this_call();
         sip_call_target(number);
         return send_msg(req, "202 Accepted", true, "Calling.");
+    }
+    if (strcmp(op, "choice") == 0) {
+        if (!approve_call_pending() || (choice != '1' && choice != '2')) {
+            return send_msg(req, "409 Conflict", false, "The phone is not waiting for 1 or 2.");
+        }
+        approve_call_digit(choice);
+        return send_msg(req, "200 OK", true, choice == '1' ? "Adding the number, then calling." : "Calling without adding the number.");
     }
 
     esp_err_t err = ESP_OK;
     const char *bad = NULL;
     bool tell_twilio = true;
     if (strcmp(op, "policy") == 0) {
-        err = config_set_phone_mode(grown, out_any, in_any);
+        if (approve >= 1 && approve <= 3) {
+            err = config_set_approve_level(approve);
+            if (err == ESP_OK && approve != 1) {
+                bool g = false, oa = false, ia = false;
+                config_call_policy_get(&g, &oa, &ia);
+                err = config_set_phone_mode(true, false, in_any);
+                /* config_set_phone_mode clears the prompt flag. Put the level back. */
+                if (err == ESP_OK) {
+                    err = config_set_approve_level(approve);
+                }
+            } else if (err == ESP_OK) {
+                err = config_set_phone_mode(false, out_any, in_any);
+                if (err == ESP_OK) {
+                    err = config_set_approve_level(1);
+                }
+            }
+        } else {
+            err = config_set_phone_mode(grown, out_any, in_any);
+        }
     } else if (strcmp(op, "allow") == 0 || strcmp(op, "approve") == 0) {
         err = config_extra_add(name, number);
         if (err == ESP_OK && strcmp(op, "approve") == 0) {
@@ -1704,6 +1748,9 @@ static esp_err_t h_hangup(httpd_req_t *req)
 {
     if (!post_ok(req)) {
         return ESP_OK;
+    }
+    if (approve_call_busy()) {
+        approve_call_cancel();
     }
     sip_call_hangup();
     return send_msg(req, "200 OK", true, NULL);

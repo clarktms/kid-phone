@@ -26,8 +26,13 @@ set(APP_EMBED_TXT "setup_page.html" "log_page.html" "hwtest_page.html"
 set(APP_EMBED_BIN "${CMAKE_SOURCE_DIR}/twilio/no_answer.wav"
                   "${CMAKE_SOURCE_DIR}/twilio/no_answer_ca.wav"
                   "${CMAKE_SOURCE_DIR}/twilio/no_answer_es.wav")
+if(APP_HW_ADAPTER)
+  list(APPEND APP_EMBED_BIN
+       "prompts/approve.pcm" "prompts/approve_ca.pcm" "prompts/approve_es.pcm")
+endif()
 if(NOT APP_HW_ADAPTER)
   list(APPEND APP_EMBED_BIN
+       "prompts/approve.pcm" "prompts/approve_ca.pcm" "prompts/approve_es.pcm"
        "prompts/time_up.pcm" "prompts/unavailable.pcm" "prompts/no_answer.pcm"
        "prompts/no_wifi.pcm" "prompts/not_ready.pcm" "prompts/cant_call.pcm"
        "prompts/sleep_time.pcm" "prompts/secret_start.pcm" "prompts/secret_sent.pcm"
@@ -53,4 +58,8 @@ if(APP_HW_ADAPTER)
 endif()
 
 # Capture the panic frame into RTC memory before the IDF handler reboots.
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+                      "-Wl,--wrap=esp_panic_handler"
+                      "-Wl,--wrap=esp_task_wdt_reset"
+                      "-Wl,--wrap=esp_task_wdt_add"
+                      "-Wl,--wrap=esp_task_wdt_delete")

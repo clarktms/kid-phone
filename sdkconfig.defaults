@@ -5,6 +5,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+# Idle tasks feed the watchdog inside the driver. The idle hook records
+# those check-ins so a watchdog restart can name IDLE0 or IDLE1.
+CONFIG_FREERTOS_USE_IDLE_HOOK=y
 # A stuck task or a blown stack resets the chip instead of wandering off.
 # Brownout (the chip's own detector) is on at its usual threshold so a dip
 # during the speaker or Wi-Fi TX is reported as a brownout, not "unknown".

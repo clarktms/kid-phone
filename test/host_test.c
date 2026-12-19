@@ -1,6 +1,6 @@
 /* Host checks for the pieces that do not need the phone.
  *   gcc -std=c11 -Wall -Wextra -Werror -I src -o /tmp/kidphone_host_test \
- *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c src/pin_choice.c -lm \
+ *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c src/pin_choice.c src/boot_fmt.c -lm \
  *       && /tmp/kidphone_host_test
  */
 #include <stdio.h>
@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "app_config.h"
+#include "boot_fmt.h"
 #include "call_allow.h"
 #include "pin_choice.h"
 #include "ringtone.h"
@@ -313,6 +314,17 @@ static void test_policy(void)
     expect(strcmp(code, "gla") == 0, "grownup out list in any");
     call_policy_code(true, false, false, code);
     expect(strcmp(code, "gll") == 0, "grownup both lists");
+    expect(!call_approve_needs_prompt(1, false, "+15559990000"), "kid never prompts");
+    expect(!call_approve_needs_prompt(2, false, "+15559990000"), "page list never prompts");
+    expect(!call_approve_needs_prompt(3, true, "+15559990000"), "listed number skips the prompt");
+    expect(call_approve_needs_prompt(3, false, "+15559990000"), "level 3 prompts for a new number");
+    expect(!call_approve_needs_prompt(3, false, "555"), "bad number is not prompted");
+    expect(!call_approve_out_ok(2, true, false, "+15559990000", contacts, 2, extras, 1), "level 2 rejects unlisted");
+    expect(call_approve_out_ok(2, true, true, "+15559990000", contacts, 2, extras, 1), "saved outgoing-any still calls");
+    expect(call_approve_out_ok(3, true, false, "+15552220000", contacts, 2, extras, 1), "level 3 still calls a listed extra");
+    expect(call_approve_out_ok(3, true, false, "+15559990000", contacts, 2, extras, 1), "level 3 allows the prompt path");
+    expect(!call_approve_out_ok(3, true, false, "555", contacts, 2, extras, 1), "level 3 still rejects a bad number");
+    expect(!call_approve_out_ok(1, false, false, "+15552220000", contacts, 2, extras, 1), "kid still rejects extras");
 }
 
 static void test_ringtones(void)
@@ -512,6 +524,13 @@ int main(void)
     test_policy();
     test_preset();
     test_pin_choice();
+    expect(strcmp(boot_exc_name(28), "load prohibited") == 0, "exc 28");
+    expect(strcmp(boot_exc_name(0), "illegal instruction") == 0, "exc 0");
+    char detail[64] = "pc";
+    int used = boot_fmt_exc(detail, sizeof(detail), 2, 0);
+    expect(used == 2 && strcmp(detail, "pc") == 0, "exc 0 is omitted");
+    used = boot_fmt_exc(detail, sizeof(detail), 2, 29);
+    expect(strstr(detail, "exc 29") && strstr(detail, "store prohibited"), "exc appended");
     test_ringtones();
     if (g_fail) {
         fprintf(stderr, "%d failed\n", g_fail);

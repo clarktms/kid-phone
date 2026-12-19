@@ -38,6 +38,7 @@ static uint32_t s_gen;
 static bool s_grownup;
 static bool s_out_any;
 static bool s_in_any;
+static uint8_t s_approve; /* 0 = derive from the older mode keys */
 static cfg_extra_t s_extra[CFG_MAX_EXTRA];
 static cfg_blocked_t s_blocked[CFG_MAX_BLOCKED];
 static void policy_flush_task(void *arg);
@@ -276,6 +277,7 @@ static void load(void)
     s_grownup = false;
     s_out_any = false;
     s_in_any = false;
+    s_approve = 0;
     mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
     s_nwifi = 0;
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
@@ -450,6 +452,10 @@ static void load(void)
     mode = 0;
     if (nvs_get_u8(h, "inany", &mode) == ESP_OK) {
         s_in_any = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "approve", &mode) == ESP_OK && mode >= 1 && mode <= 3) {
+        s_approve = mode;
     }
     size_t nb = sizeof(s_extra);
     if (nvs_get_blob(h, "extras", s_extra, &nb) != ESP_OK || nb != sizeof(s_extra)) {
@@ -1755,6 +1761,7 @@ esp_err_t config_factory_reset(void)
     s_grownup = false;
     s_out_any = false;
     s_in_any = false;
+    s_approve = 0;
     memset(s_extra, 0, sizeof(s_extra));
     memset(s_blocked, 0, sizeof(s_blocked));
     mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
@@ -1851,13 +1858,14 @@ static void persist_policy(void)
     xSemaphoreTake(s_persist, portMAX_DELAY);
     cfg_extra_t extra[CFG_MAX_EXTRA];
     cfg_blocked_t blocked[CFG_MAX_BLOCKED];
-    uint8_t grown, out_any, in_any;
+    uint8_t grown, out_any, in_any, approve;
     lock();
     memcpy(extra, s_extra, sizeof(extra));
     memcpy(blocked, s_blocked, sizeof(blocked));
     grown = s_grownup ? 1 : 0;
     out_any = s_out_any ? 1 : 0;
     in_any = s_in_any ? 1 : 0;
+    approve = s_approve;
     atomic_store(&s_policy_dirty, false);
     unlock();
     nvs_handle_t h;
@@ -1865,6 +1873,7 @@ static void persist_policy(void)
         esp_err_t err = nvs_set_u8(h, "pmode", grown);
         err |= nvs_set_u8(h, "outany", out_any);
         err |= nvs_set_u8(h, "inany", in_any);
+        err |= nvs_set_u8(h, "approve", approve);
         err |= nvs_set_blob(h, "extras", extra, sizeof(extra));
         err |= nvs_set_blob(h, "blocked", blocked, sizeof(blocked));
         if (err == ESP_OK) {
@@ -1939,7 +1948,10 @@ void config_call_policy_get(bool *grownup, bool *out_any, bool *in_any)
 void config_call_policy_code(char out[4])
 {
     lock();
-    call_policy_code(s_grownup, s_out_any, s_in_any, out);
+    /* Level 3 still asks before an unlisted call, but Twilio has to allow
+     * that outgoing call. Incoming stays on the saved choice. */
+    const bool out_any = s_out_any || s_approve == 3;
+    call_policy_code(s_grownup, out_any, s_in_any, out);
     unlock();
 }
 
@@ -1949,6 +1961,7 @@ esp_err_t config_set_phone_mode(bool grownup, bool out_any, bool in_any)
     s_grownup = grownup;
     s_out_any = out_any;
     s_in_any = in_any;
+    s_approve = !grownup ? 1 : (out_any ? 0 : 2);
     s_gen++;
     unlock();
     persist_policy();
@@ -2132,9 +2145,59 @@ bool config_call_out_ok(const char *target)
     lock();
     const bool grown = s_grownup;
     const bool any = s_out_any;
+    const int level = s_approve ? s_approve : (grown ? 2 : 1);
     copy_lists_locked(contacts, &nc, extras, &ne);
     unlock();
-    return call_policy_out_ok(grown, any, target, contacts, nc, extras, ne);
+    return call_approve_out_ok(level, grown, any, target, contacts, nc, extras, ne);
+}
+
+bool config_call_listed(const char *target)
+{
+    char contacts[CFG_MAX_CONTACTS][20];
+    char extras[CFG_MAX_EXTRA][20];
+    int nc = 0, ne = 0;
+    lock();
+    copy_lists_locked(contacts, &nc, extras, &ne);
+    unlock();
+    return call_allow_match(target, contacts, nc) >= 0 || call_allow_match(target, extras, ne) >= 0;
+}
+
+int config_approve_level(void)
+{
+    lock();
+    int level = s_approve;
+    if (level < 1 || level > 3) {
+        level = s_grownup ? 2 : 1;
+    }
+    unlock();
+    return level;
+}
+
+bool config_add_by_prompt(void)
+{
+    return config_approve_level() == 3 && config_is_grownup();
+}
+
+esp_err_t config_set_approve_level(int level)
+{
+    if (level < 1 || level > 3) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    s_approve = (uint8_t)level;
+    if (level == 1) {
+        s_grownup = false;
+    } else {
+        s_grownup = true;
+        s_out_any = false;
+    }
+    s_gen++;
+    unlock();
+    persist_policy();
+    char code[4];
+    config_call_policy_code(code);
+    ESP_LOGI(TAG, "approval level %d, calls %s", level, code);
+    return ESP_OK;
 }
 
 bool config_call_in_ok(const char *caller)

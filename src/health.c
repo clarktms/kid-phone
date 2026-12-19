@@ -109,6 +109,7 @@ void health_init(void)
     char why[16];
     config_take_boot_why(why, sizeof(why));
     boot_diag_finish(why);
+    boot_diag_wdt_start();
     if (xTaskCreatePinnedToCore(health_task, "health", 4096, NULL, 2, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "health task did not start");
     }

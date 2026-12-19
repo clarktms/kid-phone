@@ -37,6 +37,7 @@ typedef enum {
     PROMPT_SLEEP_TIME,  /* "It's sleep time. You can call in the morning." */
     PROMPT_SECRET_START, /* "Tell your secret after the beep!" */
     PROMPT_SECRET_SENT,  /* "Shh! Your secret is on its way." */
+    PROMPT_APPROVE,     /* "This number isn't on your approved list. Press 1 to add it, or 2 to just call." */
     PROMPT_COUNT
 } prompt_id_t;
 
@@ -52,6 +53,9 @@ prompt_lang_t prompt_lang_from_code(const char *code);
 
 /* Start playing a prompt (PROMPT_NONE does nothing). */
 void prompt_play(prompt_id_t id);
+
+/* Drop a prompt that is still marked active, so a cancelled question stops. */
+void prompt_cancel(void);
 
 /* True from prompt_play() until the audio task has played (or dropped) it. */
 bool prompt_active(void);

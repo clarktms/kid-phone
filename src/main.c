@@ -60,6 +60,7 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "approve_call.h"
 #include "boot_diag.h"
 #include "hwtest.h"
 #include "log_buf.h"
@@ -685,6 +686,14 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         spk_ate[idx] = false;
         return;
     }
+    /* A press while the handset is asking about a new number hangs up:
+     * the number is not added and the call is not placed. */
+    if (edge == 1 && approve_call_busy()) {
+        ESP_LOGI(TAG, "BUTTON %d: cancel the approval prompt", idx);
+        approve_call_cancel();
+        *armed = false;
+        return;
+    }
     if (edge == -1) {
         if (spk_arm[idx]) {
             const bool hang = !spk_ate[idx] && sip_call_state() == CALL_IN_CALL;
@@ -898,6 +907,9 @@ static void hook_enforce(button_t *hook)
             } else if (!on && sip_call_state() == CALL_INCOMING) {
                 ESP_LOGI(TAG, "hook off: answer");
                 sip_call_answer();
+            } else if (on && approve_call_busy()) {
+                ESP_LOGI(TAG, "hook on during the approval prompt");
+                approve_call_cancel();
             }
         }
     }
@@ -1013,6 +1025,7 @@ static void button_task(void *arg)
             contact_button_poll(i, &btn[i], sec_mode[i], &armed[i]);
         }
         boot_button_poll(&boot);
+        approve_call_poll();
         vTaskDelay(pdMS_TO_TICKS(APP_BUTTON_POLL_MS));
     }
 }

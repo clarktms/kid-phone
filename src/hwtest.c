@@ -3,11 +3,11 @@
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 
+#include "boot_diag.h"
 #include "pins.h"
-
-static const char *TAG = "hwtest";
 
 /* The page polls a few times a second. This is how long the test keeps
  * owning the lights after the last poll, so closing the tab puts them back
@@ -65,9 +65,9 @@ bool hwtest_active(void)
     }
     portEXIT_CRITICAL(&s_mux);
     if (announce) {
-        ESP_LOGI(TAG, "button test on");
+        boot_diag_hw("button test on");
     } else if (ended) {
-        ESP_LOGI(TAG, "button test off, lights back to normal");
+        boot_diag_hw("button test off");
     }
     return on;
 }
@@ -97,20 +97,30 @@ void hwtest_note_press(int idx)
     }
     const int64_t now = now_ms();
     portENTER_CRITICAL(&s_mux);
-    if (live_locked(now)) {
+    const bool live = live_locked(now);
+    if (live) {
         s_press[idx]++;
     }
     portEXIT_CRITICAL(&s_mux);
+    if (live) {
+        char line[32];
+        snprintf(line, sizeof(line), "button %d pressed", idx + 1);
+        boot_diag_hw(line);
+    }
 }
 
 void hwtest_note_hook_edge(void)
 {
     const int64_t now = now_ms();
     portENTER_CRITICAL(&s_mux);
-    if (live_locked(now)) {
+    const bool live = live_locked(now);
+    if (live) {
         s_hook++;
     }
     portEXIT_CRITICAL(&s_mux);
+    if (live) {
+        boot_diag_hw("hook changed");
+    }
 }
 
 uint32_t hwtest_press_count(int idx)
@@ -147,6 +157,9 @@ void hwtest_set_lamp(int index, bool on)
         s_lamps &= ~(1u << index);
     }
     portEXIT_CRITICAL(&s_mux);
+    char line[32];
+    snprintf(line, sizeof(line), "light %d %s", index + 1, on ? "on" : "off");
+    boot_diag_hw(line);
 }
 
 void hwtest_set_all(bool on)
@@ -157,6 +170,7 @@ void hwtest_set_all(bool on)
     s_chase = false;
     s_lamps = on ? 0xffffffffu : 0;
     portEXIT_CRITICAL(&s_mux);
+    boot_diag_hw(on ? "all lights on" : "all lights off");
 }
 
 void hwtest_set_chase(bool on)
@@ -166,6 +180,7 @@ void hwtest_set_chase(bool on)
     begin_if_needed_locked(now);
     s_chase = on;
     portEXIT_CRITICAL(&s_mux);
+    boot_diag_hw(on ? "chase on" : "chase off");
 }
 
 bool hwtest_chase_on(void)

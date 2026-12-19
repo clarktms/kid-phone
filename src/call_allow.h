@@ -96,6 +96,15 @@ bool call_allow_merge(const char *shared, const char *drop, const char *keep, co
  * normal phone still rings when the network's caller id is missing. */
 bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const char (*contacts)[20], int ncontacts,
                         const char (*extras)[20], int nextras);
+
+/* 1 kid, 2 advanced list from the page, 3 advanced list plus a spoken add.
+ * listed is true when the number is a contact or an extra. A valid number
+ * that is not listed needs the prompt only at level 3. */
+bool call_approve_needs_prompt(int level, bool listed, const char *target);
+/* Level 3 lets an unlisted valid number through to the prompt. Other levels
+ * match call_policy_out_ok. */
+bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *target, const char (*contacts)[20],
+                         int ncontacts, const char (*extras)[20], int nextras);
 bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char (*contacts)[20], int ncontacts,
                        const char (*extras)[20], int nextras);
 

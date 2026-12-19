@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.18. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.19. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.18 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.19 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.18.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.19.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.19 keeps a longer log from before a reboot (6144 bytes in RTC memory) and, after a task-watchdog restart, names the task that stopped checking in. The crash line also shows the saved exception cause when there is one. Hardware-test button and light actions are logged, and the last one is kept across the reboot. The setup page is split into Status, Calls, Sound, Hardware, and Setup. Who can call has three choices: Kid mode; Advanced: approved numbers are set on this page; and Advanced: approved numbers are set on this page, and the phone can add a number. The third choice plays "This number isn't on your approved list. Press 1 to add it, or 2 to just call." before an unlisted outgoing call. 1 adds the number and updates Twilio, then calls. 2, or about 5 seconds after the sentence, calls without adding it. Hanging up during the sentence does neither. A phone already saved as Kid mode, or as Grownup with a list or with any outgoing number, keeps that choice. `voice.js` is unchanged.
 
 0.9.18 lets every button, every light, the hook switch, and the speaker (MAX98357A BCLK, LRC, and DIN) be any allowed GPIO, saved on the phone and applied as soon as you press Save. The setup page lists every allowed pin in each menu, and Save on either the button card or the hook card stores the whole layout, so a pin can move from a button onto the speaker in one step. A pin that does not exist, a strapping pin, the USB handset, flash, PSRAM, the serial console, the status light, or a pin used twice is refused with a reason. The handset earpiece and microphone stay on USB (GPIO 19 and 20) and cannot move. With nothing saved, or after a factory reset, the phone is still four buttons on GPIO 4–7 and lights on 15–18, with no hook and no speaker. The 10-button case button is unchanged (hook 21, speaker 1, 2, and 47). The 3.3 V dial option still flips the original case button and light GPIOs, even if a function has moved off those pins. The button test page shows the saved pins, including the speaker. The VoIP adapter's codec and line pins are unchanged. `voice.js` is unchanged, so a phone already on program 7 does not need **Run setup again**.
 

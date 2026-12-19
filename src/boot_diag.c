@@ -17,11 +17,18 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "boot_fmt.h"
+#include "esp_task_wdt.h"
+
 static const char *TAG = "boot";
 
-#define BOOT_LOG_N 4096
-#define BOOT_MAGIC_A 0xB007D1A6u
-#define BOOT_MAGIC_B 0xA61D70B0u
+/* RTC slow memory is 8 KB. 0.9.18 used 4284 bytes of it. 6144 leaves
+ * headroom for the watchdog table and the rest of the boot record. */
+#define BOOT_LOG_N 6144
+#define BOOT_MAGIC_A 0xB007D1A7u
+#define BOOT_MAGIC_B 0xA71D70B0u
+#define BOOT_WDT_N 12
+#define BOOT_WDT_STALE_TICKS (28u * 1000u) /* watchdog timeout is 30 s, tick is 1 ms */
 #define NVS_NS "kidphone"
 
 typedef struct {
@@ -39,6 +46,11 @@ typedef struct {
     uint32_t bt[8];
     uint32_t log_pos;
     uint32_t log_len;
+    char hw[48];
+    char missed[48];
+    uint8_t wdt_n;
+    char wdt_name[BOOT_WDT_N][16];
+    uint32_t wdt_tick[BOOT_WDT_N];
     char log[BOOT_LOG_N];
 } boot_rtc_t;
 
@@ -58,7 +70,9 @@ static uint8_t s_bt_n;
 static uint8_t s_had_panic;
 static char s_code[16];
 static char s_text[192];
-static char s_detail[180];
+static char s_detail[280];
+static char s_hw[48];
+static char s_missed[48];
 static char *s_prev_log;
 
 static void copy_cap(char *dst, size_t cap, const char *src)
@@ -210,6 +224,10 @@ void boot_diag_prepare(void)
         copy_cap(s_why, sizeof(s_why), s_rtc.why);
         copy_cap(s_task, sizeof(s_task), s_rtc.task);
         copy_cap(s_reason, sizeof(s_reason), s_rtc.reason);
+        s_rtc.hw[sizeof(s_rtc.hw) - 1] = '\0';
+        s_rtc.missed[sizeof(s_rtc.missed) - 1] = '\0';
+        copy_cap(s_hw, sizeof(s_hw), s_rtc.hw);
+        copy_cap(s_missed, sizeof(s_missed), s_rtc.missed);
         s_pc = s_rtc.pc;
         s_exc = s_rtc.exc;
         s_bt_n = s_rtc.bt_n;
@@ -234,6 +252,9 @@ void boot_diag_prepare(void)
     s_rtc.reason[0] = '\0';
     s_rtc.pc = 0;
     s_rtc.exc = 0;
+    s_rtc.hw[0] = '\0';
+    s_rtc.missed[0] = '\0';
+    s_rtc.wdt_n = 0;
     if (!s_rtc_ok) {
         s_rtc.log_pos = 0;
         s_rtc.log_len = 0;
@@ -318,6 +339,9 @@ void boot_diag_finish(const char *nvs_why)
                  (unsigned)s_count);
     } else if (strcmp(code, "panic") == 0 && s_task[0]) {
         snprintf(s_text, sizeof(s_text), "A software crash in task %s.%s Boot %u.", s_task, alive, (unsigned)s_count);
+    } else if (strcmp(code, "task_wdt") == 0 && s_missed[0]) {
+        snprintf(s_text, sizeof(s_text), "A task was stuck (%s), so the task watchdog restarted the phone.%s Boot %u.",
+                 s_missed, alive, (unsigned)s_count);
     } else {
         snprintf(s_text, sizeof(s_text), "%s.%s Boot %u.", words, alive, (unsigned)s_count);
     }
@@ -338,7 +362,17 @@ void boot_diag_finish(const char *nvs_why)
                 n += snprintf(s_detail + n, sizeof(s_detail) - (size_t)n, " 0x%08x", (unsigned)s_bt[i]);
             }
         }
-        (void)s_exc;
+        if (s_had_panic) {
+            n = boot_fmt_exc(s_detail, sizeof(s_detail), n, s_exc);
+        }
+        if (s_missed[0] && n > 0 && (size_t)n < sizeof(s_detail)) {
+            n += snprintf(s_detail + n, sizeof(s_detail) - (size_t)n, " missed %s", s_missed);
+        }
+        if (s_hw[0] && n > 0 && (size_t)n < sizeof(s_detail)) {
+            snprintf(s_detail + n, sizeof(s_detail) - (size_t)n, " hwtest %s", s_hw);
+        }
+    } else if (s_hw[0]) {
+        snprintf(s_detail, sizeof(s_detail), "hwtest %s", s_hw);
     }
 
     ESP_LOGW(TAG, "last reboot: %s [%s]", s_text, s_code);
@@ -472,6 +506,32 @@ static void IRAM_ATTR copy_iram(char *dst, size_t cap, const char *src)
     dst[i] = '\0';
 }
 
+static void IRAM_ATTR note_missed_locked(void)
+{
+    const uint32_t now = xTaskGetTickCount();
+    size_t used = 0;
+    s_rtc.missed[0] = '\0';
+    const uint8_t n = s_rtc.wdt_n > BOOT_WDT_N ? BOOT_WDT_N : s_rtc.wdt_n;
+    for (uint8_t i = 0; i < n; i++) {
+        s_rtc.wdt_name[i][sizeof(s_rtc.wdt_name[i]) - 1] = '\0';
+        if (!s_rtc.wdt_name[i][0]) {
+            continue;
+        }
+        if ((uint32_t)(now - s_rtc.wdt_tick[i]) < BOOT_WDT_STALE_TICKS) {
+            continue;
+        }
+        const char *name = s_rtc.wdt_name[i];
+        if (used && used + 2 < sizeof(s_rtc.missed)) {
+            s_rtc.missed[used++] = ',';
+            s_rtc.missed[used++] = ' ';
+        }
+        for (size_t k = 0; name[k] && used + 1 < sizeof(s_rtc.missed); k++) {
+            s_rtc.missed[used++] = name[k];
+        }
+        s_rtc.missed[used] = '\0';
+    }
+}
+
 void IRAM_ATTR boot_diag_on_panic(panic_info_t *info)
 {
     s_rtc.panic = 1;
@@ -511,6 +571,91 @@ void IRAM_ATTR boot_diag_on_panic(panic_info_t *info)
     } else {
         copy_iram(s_rtc.reason, sizeof(s_rtc.reason), "cache off");
     }
+    note_missed_locked();
+}
+
+static int wdt_slot(const char *name)
+{
+    if (!name || !name[0]) {
+        return -1;
+    }
+    const uint8_t n = s_rtc.wdt_n > BOOT_WDT_N ? BOOT_WDT_N : s_rtc.wdt_n;
+    for (uint8_t i = 0; i < n; i++) {
+        if (strncmp(s_rtc.wdt_name[i], name, sizeof(s_rtc.wdt_name[i])) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void boot_diag_wdt_feed(const char *name)
+{
+    if (!s_live || !name || !name[0]) {
+        return;
+    }
+    int slot = wdt_slot(name);
+    if (slot < 0) {
+        if (s_rtc.wdt_n >= BOOT_WDT_N) {
+            return;
+        }
+        slot = s_rtc.wdt_n++;
+        copy_cap(s_rtc.wdt_name[slot], sizeof(s_rtc.wdt_name[slot]), name);
+    }
+    s_rtc.wdt_tick[slot] = xTaskGetTickCount();
+}
+
+void boot_diag_wdt_drop(const char *name)
+{
+    const int slot = wdt_slot(name);
+    if (slot < 0) {
+        return;
+    }
+    s_rtc.wdt_name[slot][0] = '\0';
+}
+
+/* Idle tasks feed the task watchdog from inside the IDF driver, so a linker
+ * wrap never sees those check-ins. This hook runs in the idle task. */
+void vApplicationIdleHook(void)
+{
+    const char *name = pcTaskGetName(NULL);
+    boot_diag_wdt_feed(name ? name : "IDLE");
+}
+
+void boot_diag_wdt_start(void)
+{
+}
+
+void boot_diag_hw(const char *what)
+{
+    copy_cap(s_rtc.hw, sizeof(s_rtc.hw), what ? what : "");
+    if (what && what[0]) {
+        ESP_LOGI("hwtest", "%s", what);
+    }
+}
+
+esp_err_t __real_esp_task_wdt_reset(void);
+esp_err_t __real_esp_task_wdt_add(TaskHandle_t task);
+esp_err_t __real_esp_task_wdt_delete(TaskHandle_t task);
+
+esp_err_t __wrap_esp_task_wdt_reset(void)
+{
+    boot_diag_wdt_feed(pcTaskGetName(NULL));
+    return __real_esp_task_wdt_reset();
+}
+
+esp_err_t __wrap_esp_task_wdt_add(TaskHandle_t task)
+{
+    const esp_err_t err = __real_esp_task_wdt_add(task);
+    if (err == ESP_OK) {
+        boot_diag_wdt_feed(pcTaskGetName(task ? task : NULL));
+    }
+    return err;
+}
+
+esp_err_t __wrap_esp_task_wdt_delete(TaskHandle_t task)
+{
+    boot_diag_wdt_drop(pcTaskGetName(task ? task : NULL));
+    return __real_esp_task_wdt_delete(task);
 }
 
 void __real_esp_panic_handler(panic_info_t *info);

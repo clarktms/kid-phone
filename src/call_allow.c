@@ -396,6 +396,27 @@ bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const ch
     return grownup && extras && call_allow_match(canon, extras, nextras) >= 0;
 }
 
+bool call_approve_needs_prompt(int level, bool listed, const char *target)
+{
+    if (level != 3 || listed) {
+        return false;
+    }
+    char canon[20];
+    const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
+    return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
+}
+
+bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *target, const char (*contacts)[20],
+                         int ncontacts, const char (*extras)[20], int nextras)
+{
+    if (level == 3 && grownup) {
+        char canon[20];
+        const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
+        return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
+    }
+    return call_policy_out_ok(grownup, out_any, target, contacts, ncontacts, extras, nextras);
+}
+
 bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char (*contacts)[20], int ncontacts,
                        const char (*extras)[20], int nextras)
 {

@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 
 #include "adapter_audio.h"
+#include "approve_call.h"
 #include "config_store.h"
 #include "rtp.h"
 #include "schedule.h"
@@ -132,6 +133,13 @@ static void place(char *digits, int *n)
         note_fail(ADAPT_TONE_REORDER);
         return;
     }
+    if (config_add_by_prompt() && !config_call_listed(num)) {
+        ESP_LOGI(TAG, "dial ...%s needs approval", num + strlen(num) - 4);
+        if (!approve_call_begin(num)) {
+            note_fail(ADAPT_TONE_REORDER);
+        }
+        return;
+    }
     ESP_LOGI(TAG, "dial ...%s", num + strlen(num) - 4);
     sip_call_target(num);
 }
@@ -191,7 +199,10 @@ static void line_task(void *arg)
             onhook_ms += POLL_MS;
         }
         if (!stable && onhook_ms >= 1000) {
-            if (session && sip_call_state() != CALL_IDLE) {
+            if (approve_call_busy()) {
+                ESP_LOGI(TAG, "on-hook during the approval prompt");
+                approve_call_cancel();
+            } else if (session && sip_call_state() != CALL_IDLE) {
                 ESP_LOGI(TAG, "on-hook, hanging up");
                 sip_call_hangup();
             }
@@ -209,10 +220,16 @@ static void line_task(void *arg)
         if (stable && pulses && since_pulse >= 300) {
             const int n = pulses;
             pulses = 0;
+            char digit = 0;
             if (n == 10) {
-                push_digit(digits, &ndigits, &since_digit, '0');
+                digit = '0';
             } else if (n >= 1 && n <= 9) {
-                push_digit(digits, &ndigits, &since_digit, (char)('0' + n));
+                digit = (char)('0' + n);
+            }
+            if (digit && approve_call_pending()) {
+                approve_call_digit(digit);
+            } else if (digit) {
+                push_digit(digits, &ndigits, &since_digit, digit);
             }
         }
         if (pulses) {
@@ -232,6 +249,10 @@ static void line_task(void *arg)
             if (!arm) {
                 first_dtmf = 0;
             }
+            if (approve_call_pending()) {
+                approve_call_digit(ch);
+                continue;
+            }
             if (ch == '#') {
                 place(digits, &ndigits);
             } else {
@@ -249,7 +270,8 @@ static void line_task(void *arg)
         } else if (first_dtmf && adapter_audio_digit_down() != first_dtmf) {
             first_dtmf = 0;
         }
-        if (stable && ndigits && since_digit >= 5000 && sip_call_state() == CALL_IDLE) {
+        approve_call_poll();
+        if (stable && ndigits && since_digit >= 5000 && sip_call_state() == CALL_IDLE && !approve_call_busy()) {
             place(digits, &ndigits);
         }
         if (stable && ndigits) {
@@ -289,6 +311,8 @@ static void line_task(void *arg)
         } else if (st == CALL_CALLING || st == CALL_RINGING) {
             adapter_audio_set_tone(ADAPT_TONE_RINGBACK);
         } else if (!stable || st == CALL_INCOMING) {
+            adapter_audio_set_tone(ADAPT_TONE_SILENCE);
+        } else if (approve_call_busy() || adapter_audio_prompt_playing()) {
             adapter_audio_set_tone(ADAPT_TONE_SILENCE);
         } else if (s_fail_until > esp_timer_get_time() && ndigits == 0) {
             adapter_audio_set_tone(s_fail);

@@ -120,14 +120,26 @@ a.jump { color: var(--accent); font-size: 14px; font-weight: 600; white-space: n
 #c-secret details { margin: 12px 0 0; }
 #c-secret details > summary { font-size: 15px; }
 footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 24px; }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 0; z-index: 2;
+  background: var(--bg); padding: 8px 0 10px; margin: 0 0 8px; }
+nav.tabs button { margin: 0; padding: 8px 12px; background: var(--card); color: var(--ink); border-color: var(--line); }
+nav.tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.pane-off { display: none; }
 </style>
 </head>
 <body>
 <main>
   <h1>Kid Phone</h1>
   <p class="sub">Set up who the phone can call. Everything stays between this phone and your own Twilio account.</p>
+  <nav class="tabs" id="tabs" aria-label="Setup sections">
+    <button type="button" data-pane="status" class="on">Status</button>
+    <button type="button" data-pane="calls">Calls</button>
+    <button type="button" data-pane="sound">Sound</button>
+    <button type="button" data-pane="hardware">Hardware</button>
+    <button type="button" data-pane="setup">Setup</button>
+  </nav>
 
-  <section class="card">
+  <section class="card" id="c-status">
     <h2>Status</h2>
     <div class="row"><span>Last reboot</span><span id="s-boot">...</span></div>
     <p class="hint" id="s-boot-detail"></p>
@@ -151,7 +163,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons, and put that phone's name on a button here. Then press <b>Save</b> on each phone. That updates only this phone's list. Press <b>Run setup again</b> once, with the Auth Token, only if Twilio contacts says the limited key is missing or no longer works.</p>
   </section>
 
-  <section class="card">
+  <section class="card" id="c-family">
     <h2>Who the phone calls</h2>
     <p id="family-blurb">Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. In Kid mode, someone who is not on a button cannot call this phone.</p>
     <form id="family" autocomplete="off"></form>
@@ -165,13 +177,23 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
 
   <section class="card" id="c-calling">
     <h2>Who can call</h2>
-    <p>Kid mode is the phone as it is now: only the people on the buttons, plus bedtime and the hours on each person. Grownup mode is a normal phone. For incoming and outgoing separately, allow any number, or only numbers on the buttons and the list below.</p>
+    <p>Kid mode only calls the people on the buttons. The two Advanced choices use the approved list on this page. The third choice can also add a number from the handset. Incoming calls can still be any number, or only listed numbers.</p>
     <label><input type="radio" name="call-mode" id="mode-kid" value="kid"> Kid mode</label>
-    <label><input type="radio" name="call-mode" id="mode-grown" value="grown"> Grownup mode</label>
+    <label><input type="radio" name="call-mode" id="mode-list" value="list"> Advanced: approved numbers are set on this page</label>
+    <label><input type="radio" name="call-mode" id="mode-ask" value="ask"> Advanced: approved numbers are set on this page, and the phone can add a number</label>
+    <label class="hidden" id="mode-any-row"><input type="radio" name="call-mode" id="mode-grown" value="grown"> Grownup mode, any outgoing number (saved earlier)</label>
+    <p class="hint" id="ask-hint">On the third choice, a number that is not already approved is not called yet. The handset says "This number isn't on your approved list. Press 1 to add it, or 2 to just call." 1 adds it and calls. 2, or about 5 seconds after the sentence with no choice, calls without adding it. Hanging up during the sentence does neither. A number already on a button or on the list below is called with no question. Kid mode is unchanged.</p>
+    <div id="ask-now" class="note hidden">
+      <span id="ask-num"></span>
+      <button type="button" class="secondary mini" id="b-ask-1">1 Add and call</button>
+      <button type="button" class="secondary mini" id="b-ask-2">2 Just call</button>
+    </div>
     <div id="grown-opts" class="hidden">
-      <p class="hint">Outgoing</p>
-      <label><input type="radio" name="out-pol" id="out-any" value="any"> Any number</label>
-      <label><input type="radio" name="out-pol" id="out-list" value="list"> Only listed numbers</label>
+      <div id="out-legacy" class="hidden">
+        <p class="hint">Outgoing</p>
+        <label><input type="radio" name="out-pol" id="out-any" value="any"> Any number</label>
+        <label><input type="radio" name="out-pol" id="out-list" value="list"> Only listed numbers</label>
+      </div>
       <p class="hint">Incoming</p>
       <label><input type="radio" name="in-pol" id="in-any" value="any"> Any number</label>
       <label><input type="radio" name="in-pol" id="in-list" value="list"> Only listed numbers</label>
@@ -474,7 +496,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint" id="wifi-msg"></p>
   </section>
 
-  <section class="card">
+  <section class="card" id="c-adv">
     <details id="adv">
       <summary>Advanced</summary>
       <h3>Factory reset</h3>
@@ -1513,9 +1535,17 @@ function renderCalling() {
   const c = st.calling || {};
   if (callingBusy) return;
   const grown = !!c.grownup;
+  const level = c.approve || (grown ? 2 : 1);
+  const legacyAny = grown && !!c.out_any && level !== 3;
   $("mode-kid").checked = !grown;
-  $("mode-grown").checked = grown;
+  $("mode-list").checked = grown && !legacyAny && level !== 3;
+  $("mode-ask").checked = grown && level === 3;
+  $("mode-grown").checked = legacyAny;
+  show("mode-any-row", legacyAny);
   show("grown-opts", grown);
+  show("out-legacy", legacyAny);
+  show("ask-now", !!c.asking);
+  if (c.asking) $("ask-num").textContent = "The handset is asking about " + c.asking + ".";
   $("out-any").checked = !!c.out_any;
   $("out-list").checked = !c.out_any;
   $("in-any").checked = !!c.in_any;
@@ -1560,9 +1590,10 @@ async function callingOp(body) {
 async function saveCallPolicy() {
   await callingOp({
     op: "policy",
-    grownup: $("mode-grown").checked,
-    out_any: $("out-any").checked,
+    grownup: !$("mode-kid").checked,
+    out_any: $("mode-grown").checked && $("out-any").checked,
     in_any: $("in-any").checked,
+    approve: $("mode-kid").checked ? 1 : $("mode-ask").checked ? 3 : $("mode-grown").checked ? 0 : 2,
   });
 }
 
@@ -2275,9 +2306,11 @@ async function testCall(i) {
 }
 $("b-hang").addEventListener("click", async () => { await api("/api/hangup", {}); kick(); });
 
-["mode-kid", "mode-grown", "out-any", "out-list", "in-any", "in-list"].forEach((id) => {
+["mode-kid", "mode-list", "mode-ask", "mode-grown", "out-any", "out-list", "in-any", "in-list"].forEach((id) => {
   $(id).addEventListener("change", () => saveCallPolicy());
 });
+$("b-ask-1").addEventListener("click", () => callingOp({op: "choice", digit: "1"}));
+$("b-ask-2").addEventListener("click", () => callingOp({op: "choice", digit: "2"}));
 $("b-allow").addEventListener("click", () => {
   callingOp({op: "allow", name: $("allow-name").value.trim(), number: $("allow-num").value.trim()});
 });
@@ -2286,6 +2319,33 @@ $("b-dial").addEventListener("click", () => {
 });
 
 poll();
+
+const PANES = {
+  status: ["c-status", "c-progress", "c-ready", "c-update"],
+  calls: ["c-family", "c-calling", "c-calls", "c-emerg", "c-bed"],
+  sound: ["c-lang", "c-ring"],
+  hardware: ["c-pins", "c-hw"],
+  setup: ["c-secret", "c-tw", "c-backup", "c-wifi", "c-adv"],
+};
+function showPane(name) {
+  if (!PANES[name]) name = "status";
+  document.querySelectorAll("main > section.card").forEach((card) => {
+    const id = card.id;
+    const pane = Object.keys(PANES).find((k) => PANES[k].includes(id)) || "status";
+    card.classList.toggle("pane-off", pane !== name);
+  });
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.pane === name));
+  try { history.replaceState(null, "", "#" + name); } catch (e) {}
+}
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showPane(b.dataset.pane)));
+function paneForHash() {
+  const id = (location.hash || "").replace(/^#/, "");
+  if (PANES[id]) return id;
+  const hit = Object.keys(PANES).find((k) => PANES[k].includes(id));
+  return hit || "status";
+}
+window.addEventListener("hashchange", () => showPane(paneForHash()));
+showPane(paneForHash());
 </script>
 </body>
 </html>

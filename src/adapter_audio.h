@@ -32,3 +32,9 @@ char adapter_audio_digit_down(void);
 
 /* That same digit once it has sounded for DTMF_HOLD_MS, else 0. */
 char adapter_audio_held_digit(void);
+
+/* Play the approval prompt on the handset. The line stays at 8 kHz; the
+ * 16 kHz clip is averaged down while it plays. */
+void adapter_audio_play_approve(void);
+void adapter_audio_stop_prompt(void);
+bool adapter_audio_prompt_playing(void);

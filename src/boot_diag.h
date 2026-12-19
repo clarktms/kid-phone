@@ -5,7 +5,7 @@
  * and usually a brownout; lost on a full power removal) holds:
  *   the boot count, the uptime written once a minute, the reason string
  *   set just before our own esp_restart(), a panic task name and backtrace,
- *   and the last 4 KB of log lines.
+ *   and the last 6144 bytes of log lines.
  *
  * boot_diag_prepare() runs before the log tee so that snapshot is not
  * overwritten by this boot's first lines. NVS is written once per boot
@@ -22,6 +22,16 @@ void boot_diag_prepare(void);
 
 /* Append one already-formatted log line. Safe from the log tee. */
 void boot_diag_note(const char *s, size_t n);
+
+/* Remember the latest hardware-test action in RTC memory, and log it. */
+void boot_diag_hw(const char *what);
+
+/* Start recording watchdog check-ins. Call once the scheduler is running. */
+void boot_diag_wdt_start(void);
+
+/* A subscribed task, or an idle task, just checked in. */
+void boot_diag_wdt_feed(const char *name);
+void boot_diag_wdt_drop(const char *name);
 
 /* Remember why we are about to call esp_restart. A short token. */
 void boot_diag_set_why(const char *why);

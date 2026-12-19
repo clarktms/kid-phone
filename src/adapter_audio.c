@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "g711.h"
+#include "prompts.h"
 #include "rtp.h"
 #include "sip.h"
 
@@ -36,6 +37,10 @@ static i2s_chan_handle_t s_rx;
 static QueueHandle_t s_digits;
 static adapt_tone_t s_tone;
 static bool s_codec;
+static const uint8_t *s_prompt;
+static size_t s_prompt_n;
+static size_t s_prompt_at;
+static bool s_prompt_on;
 
 /* First hardware check: these gains and the 256*8 kHz clock table. The
  * NS4150B and the line level are not on the bench yet. */
@@ -315,6 +320,18 @@ static void audio_task(void *arg)
         if (media) {
             rtp_audio_rx_pull(ulaw, FRAME);
             g711_ulaw_decode_buf(ulaw, play, FRAME);
+        } else if (s_prompt_on && s_prompt) {
+            for (int i = 0; i < FRAME; i++) {
+                if (s_prompt_at + 1 < s_prompt_n) {
+                    const int16_t a = (int16_t)(s_prompt[s_prompt_at * 2] | (s_prompt[s_prompt_at * 2 + 1] << 8));
+                    const int16_t b = (int16_t)(s_prompt[(s_prompt_at + 1) * 2] | (s_prompt[(s_prompt_at + 1) * 2 + 1] << 8));
+                    play[i] = (int16_t)(((int)a + (int)b) / 2);
+                    s_prompt_at += 2;
+                } else {
+                    play[i] = 0;
+                    s_prompt_on = false;
+                }
+            }
         } else {
             for (int i = 0; i < FRAME; i++) {
                 play[i] = mix_tone(s_tone, sample++);
@@ -352,6 +369,27 @@ char adapter_audio_digit_down(void)
 char adapter_audio_held_digit(void)
 {
     return s_digit_held;
+}
+
+void adapter_audio_play_approve(void)
+{
+    size_t n = 0;
+    const uint8_t *clip = prompt_clip(PROMPT_APPROVE, &n);
+    s_prompt = clip;
+    s_prompt_n = n;
+    s_prompt_at = 0;
+    s_prompt_on = clip && n > 1;
+    ESP_LOGI(TAG, "approval prompt %u samples", (unsigned)n);
+}
+
+void adapter_audio_stop_prompt(void)
+{
+    s_prompt_on = false;
+}
+
+bool adapter_audio_prompt_playing(void)
+{
+    return s_prompt_on;
 }
 
 void adapter_audio_start(void)

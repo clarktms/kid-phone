@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "dial-board")(type "KiCad")(uri "${KIPRJMOD}/sym/dial-board.kicad_sym")(options "")(descr "Dial board symbols"))
+)

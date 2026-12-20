@@ -1,0 +1,73 @@
+{
+  "board": {
+    "design_settings": {
+      "defaults": { "board_outline_line_width": 0.05 },
+      "meta": { "version": 2 },
+      "rule_severities": {
+        "annular_width": "error",
+        "clearance": "error",
+        "copper_edge_clearance": "error",
+        "courtyards_overlap": "error",
+        "drill_out_of_range": "error",
+        "hole_clearance": "error",
+        "hole_to_hole": "error",
+        "silk_over_copper": "warning",
+        "silk_edge_clearance": "warning",
+        "starved_thermal": "warning",
+        "text_height": "warning",
+        "text_thickness": "warning",
+        "track_width": "error",
+        "tracks_crossing": "error",
+        "unconnected_items": "error",
+        "via_dangling": "warning"
+      },
+      "rules": {
+        "max_error": 0.005,
+        "min_clearance": 0.2,
+        "min_copper_edge_clearance": 0.5,
+        "min_hole_clearance": 0.2,
+        "min_hole_to_hole": 0.25,
+        "min_resolved_spokes": 2,
+        "min_silk_clearance": 0.0,
+        "min_text_height": 0.4,
+        "min_text_thickness": 0.08,
+        "min_through_hole_diameter": 0.3,
+        "min_track_width": 0.2,
+        "min_via_annular_width": 0.1,
+        "min_via_diameter": 0.5,
+        "solder_mask_to_copper_clearance": 0.0
+      }
+    }
+  },
+  "erc": {
+    "meta": { "version": 0 },
+    "rule_severities": {
+      "endpoint_off_grid": "ignore",
+      "pin_to_pin": "ignore"
+    }
+  },
+  "meta": { "filename": "dial-board.kicad_pro", "version": 1 },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.2,
+        "track_width": 0.25,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_gap": 0.25,
+        "diff_pair_width": 0.2,
+        "diff_pair_via_gap": 0.25,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "wire_width": 6.0,
+        "bus_width": 12.0,
+        "line_style": 0
+      }
+    ],
+    "meta": { "version": 3 },
+    "netclass_patterns": []
+  },
+  "sheets": [],
+  "text_variables": {}
+}

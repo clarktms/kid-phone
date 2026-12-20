@@ -107,6 +107,8 @@ a.jump { color: var(--accent); font-size: 14px; font-weight: 600; white-space: n
 #attempts ul { list-style: none; padding: 0; margin: 0; }
 #attempts li { padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 #attempts li:last-child { border-bottom: 0; }
+#preboot-log { background: #111; color: #d6f5e3; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: 8px; padding: 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #attempts li .bad { font-weight: 600; }
 .pinrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .pinrow:last-child { border-bottom: 0; }
@@ -118,15 +120,33 @@ a.jump { color: var(--accent); font-size: 14px; font-weight: 600; white-space: n
 #c-secret details { margin: 12px 0 0; }
 #c-secret details > summary { font-size: 15px; }
 footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 24px; }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 0; z-index: 2;
+  background: var(--bg); padding: 8px 0 10px; margin: 0 0 8px; }
+nav.tabs button { margin: 0; padding: 8px 12px; background: var(--card); color: var(--ink); border-color: var(--line); }
+nav.tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.pane-off { display: none; }
 </style>
 </head>
 <body>
 <main>
   <h1>Kid Phone</h1>
   <p class="sub">Set up who the phone can call. Everything stays between this phone and your own Twilio account.</p>
+  <nav class="tabs" id="tabs" aria-label="Setup sections">
+    <button type="button" data-pane="status" class="on">Status</button>
+    <button type="button" data-pane="calls">Calls</button>
+    <button type="button" data-pane="sound">Sound</button>
+    <button type="button" data-pane="hardware">Hardware</button>
+    <button type="button" data-pane="setup">Setup</button>
+  </nav>
 
-  <section class="card">
+  <section class="card" id="c-status">
     <h2>Status</h2>
+    <div class="row"><span>Last reboot</span><span id="s-boot">...</span></div>
+    <p class="hint" id="s-boot-detail"></p>
+    <details id="preboot">
+      <summary>Before the last reboot</summary>
+      <pre id="preboot-log">Loading…</pre>
+    </details>
     <div class="row"><span>WiFi</span><span><span id="s-wifi">...</span><a class="jump" href="#c-wifi" id="l-wifi">WiFi settings</a></span></div>
     <div class="row"><span>Phone service</span><span id="s-tw">...</span></div>
     <div class="row"><span>Handset</span><span id="s-hs">...</span></div>
@@ -135,17 +155,17 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row"><span>This phone</span><span id="s-me">...</span></div>
     <div class="row"><span>Incoming calls</span><span id="s-reg">...</span></div>
     <div class="row"><span>Firmware</span><span id="s-fw">...</span></div>
-    <div class="row"><span>Last restart</span><span id="s-boot">...</span></div>
-    <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
+    <div class="row"><span>Tools</span><span><a class="jump" href="/log">Log</a><a class="jump" href="/hwtest">Button and light test</a></span></div>
+    <div class="row hidden" id="r-key"><span>Twilio contacts</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
     <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below and paste the Auth Token. WiFi, the people on the buttons, the pins, the hook, the ringer and bedtime stay. Update every kid phone to this version first: a phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</div>
-    <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons. Put that phone's name on a button here. Then press <b>Run setup again</b> on both, once, with the Auth Token.</p>
+    <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons, and put that phone's name on a button here. Then press <b>Save</b> on each phone. That updates only this phone's list. Press <b>Run setup again</b> once, with the Auth Token, only if Twilio contacts says the limited key is missing or no longer works.</p>
   </section>
 
-  <section class="card">
+  <section class="card" id="c-family">
     <h2>Who the phone calls</h2>
-    <p>Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. Someone who is not on a button cannot call this phone.</p>
+    <p id="family-blurb">Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. In Kid mode, someone who is not on a button cannot call this phone.</p>
     <form id="family" autocomplete="off"></form>
     <button type="button" id="b-save" class="hidden">Save</button>
     <p class="hint" id="save-msg"></p>
@@ -153,6 +173,49 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
       <b id="save-err-t"></b><span id="save-err-h"></span>
       <div><button type="button" class="secondary mini" id="b-save-retry">Try again</button><button type="button" class="secondary mini" id="b-save-token">Use the Auth Token instead</button></div>
     </div>
+  </section>
+
+  <section class="card" id="c-calling">
+    <h2>Who can call</h2>
+    <p>Kid mode only calls the people on the buttons. The two Advanced choices use the approved list on this page. The third choice can also add a number from the handset. Incoming calls can still be any number, or only listed numbers.</p>
+    <label><input type="radio" name="call-mode" id="mode-kid" value="kid"> Kid mode</label>
+    <label><input type="radio" name="call-mode" id="mode-list" value="list"> Advanced: approved numbers are set on this page</label>
+    <label><input type="radio" name="call-mode" id="mode-ask" value="ask"> Advanced: approved numbers are set on this page, and the phone can add a number</label>
+    <label class="hidden" id="mode-any-row"><input type="radio" name="call-mode" id="mode-grown" value="grown"> Grownup mode, any outgoing number (saved earlier)</label>
+    <p class="hint" id="ask-hint">On the third choice, a number that is not already approved is not called yet. The handset says "This number isn't on your approved list. Press 1 to add it, or 2 to just call." 1 adds it and calls. 2, or about 5 seconds after the sentence with no choice, calls without adding it. Hanging up during the sentence does neither. A number already on a button or on the list below is called with no question. Kid mode is unchanged.</p>
+    <div id="ask-now" class="note hidden">
+      <span id="ask-num"></span>
+      <button type="button" class="secondary mini" id="b-ask-1">1 Add and call</button>
+      <button type="button" class="secondary mini" id="b-ask-2">2 Just call</button>
+    </div>
+    <div id="grown-opts" class="hidden">
+      <div id="out-legacy" class="hidden">
+        <p class="hint">Outgoing</p>
+        <label><input type="radio" name="out-pol" id="out-any" value="any"> Any number</label>
+        <label><input type="radio" name="out-pol" id="out-list" value="list"> Only listed numbers</label>
+      </div>
+      <p class="hint">Incoming</p>
+      <label><input type="radio" name="in-pol" id="in-any" value="any"> Any number</label>
+      <label><input type="radio" name="in-pol" id="in-list" value="list"> Only listed numbers</label>
+      <p class="hint">A number that is not allowed does not ring this phone. It is declined, and listed under blocked calls. There is no voicemail.</p>
+      <div id="dial-box">
+        <label for="dial-num">Call a number</label>
+        <input id="dial-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
+        <button type="button" class="secondary mini" id="b-dial">Call</button>
+      </div>
+    </div>
+    <h3>Also allowed</h3>
+    <p class="hint">These count as listed, in Grownup mode, for whichever direction is set to only listed numbers. The buttons always count.</p>
+    <div id="extra-list"></div>
+    <label for="allow-name">Name (optional)</label>
+    <input id="allow-name" type="text" autocomplete="off" maxlength="23" style="max-width: 220px">
+    <label for="allow-num">Number</label>
+    <input id="allow-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
+    <button type="button" class="secondary mini" id="b-allow">Add</button>
+    <h3>Blocked incoming calls</h3>
+    <p class="hint">Each number this phone declined, with how many times and when it last called. Approve adds it to the allowed list. Remove forgets the row.</p>
+    <div id="blocked-list"></div>
+    <p class="hint" id="calling-msg"></p>
   </section>
 
   <section class="card" id="c-calls">
@@ -268,7 +331,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <button type="button" class="secondary mini" id="b-pin-add">+ Add a button</button>
     <p class="hint hidden" id="pin-full">Every pin is in use. To add another button, set one of the lights to No light to free its pin.</p>
     <div class="alert hidden" id="pin-warn"></div>
-    <p class="hint">A light is optional. A button with no light still calls, it just can't show when the person is available or that it's bedtime. Changes work as soon as you press Save, no restart needed.</p>
+    <p class="hint">A light is optional. A button with no light still calls, it just can't show when the person is available or that it's bedtime. Each menu lists every pin the board allows, so a full layout can be rearranged. Save on this card also stores the hook and the speaker pins below, so a pin can move from a button to the speaker in one step. A pin used twice is refused. Pins that are not listed are refused too: they do not exist (22–25), or they are strapping pins (0, 3, 45, 46), the USB handset (19 and 20), flash (26–32), PSRAM (33–37), the serial console (43 and 44), or the status light (48). Changes apply as soon as you press Save. A layout already saved on this phone is left as it is.</p>
     <button type="button" id="b-pins">Save</button>
     <p class="hint" id="pins-msg"></p>
   </section>
@@ -280,13 +343,35 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label for="hw-hook">Hook switch pin</label>
     <select id="hw-hook"></select>
     <label class="toggle"><input type="checkbox" id="hw-nc"> The resting handset opens the switch (COM and NC)</label>
-    <label for="hw-bclk">Ringer BCLK</label>
+    <label class="toggle"><input type="checkbox" id="hw-dial3v3"> Dial common wired to 3.3 V (LEDs reversed)</label>
+    <p class="hint">Off unless ticked, and saved on the phone. Tick this only after the XH6 dial-common wire is moved from GND to 3.3 V, because the ten LEDs were soldered backwards. Those lights then turn on when their pin is low, and those buttons read pressed when their pin is high. The hook stays on GPIO 21 to GND. The dial board's ground pour is then live at 3.3 V and must not touch ground.</p>
+    <label for="hw-micdb">Mic boost</label>
+    <select id="hw-micdb">
+      <option value="0">0 dB</option>
+      <option value="3">+3 dB</option>
+      <option value="6">+6 dB</option>
+      <option value="9">+9 dB</option>
+      <option value="12">+12 dB</option>
+    </select>
+    <p class="hint">Fixed gain on a call, after a 300 Hz high-pass and a +6 dB presence shelf, and before a soft limiter. A new phone uses +9 dB. A value already saved on this phone stays as it is. It does not move on its own. The limiter eases peaks that would pass about −3 dBFS. Quieter speech is left alone, and the one-second log counts the eased samples as <b>limited</b>. The test tone skips the filters, the boost, and the limiter. The next call uses a saved change; no restart.</p>
+    <label for="hw-wifipwr">Wi-Fi power</label>
+    <select id="hw-wifipwr">
+      <option value="full">Full</option>
+      <option value="medium">Medium (about 11 dBm)</option>
+      <option value="low" selected>Low (about 5 dBm)</option>
+    </select>
+    <p class="hint">A new phone uses Low (about 5 dBm). A choice already saved on this phone stays as it is. Full is the radio's own maximum. Medium and Low lower the transmitter, which can stop Wi-Fi bursts from ticking in the handset mic. It takes effect as soon as you press Save; no restart.</p>
+    <label class="toggle"><input type="checkbox" id="hw-mictone"> Send test tone instead of mic</label>
+    <p class="hint">Off unless ticked, and saved on the phone. While ticked, a call sends a steady 1 kHz tone at about −12 dBFS instead of the handset microphone, through the same encoder and RTP. A clean tone on the cell means the network path is fine. The next call uses it; no restart.</p>
+    <button type="button" class="secondary" id="b-mic-rec">Record 5 s of the mic</button>
+    <p class="hint">Lift the handset, then press this. A call also stores its first 5 seconds. Then download <a href="/mic_raw.wav">mic_raw.wav</a> (the USB mic) and <a href="/mic_8k.wav">mic_8k.wav</a> (the 8 kHz signal that is encoded). With the test tone ticked, the 8 kHz file is the tone and the raw file is still the mic.</p>
+    <label for="hw-bclk">Speaker BCLK</label>
     <select id="hw-bclk"></select>
-    <label for="hw-ws">Ringer LRC</label>
+    <label for="hw-ws">Speaker LRC</label>
     <select id="hw-ws"></select>
-    <label for="hw-dout">Ringer DIN</label>
+    <label for="hw-dout">Speaker DIN</label>
     <select id="hw-dout"></select>
-    <p class="hint">Choose None to leave that part unwired.</p>
+    <p class="hint">These three pins are the MAX98357A speaker (the ringer). Choose None on all three to leave it unwired. The handset earpiece and microphone are the USB port, not a GPIO you can move. Save here also stores the button and light pins above. With nothing saved there is no hook and no speaker; the 10-button case button sets hook 21 and speaker 1, 2 and 47.</p>
     <button type="button" id="b-hw">Save</button>
     <button type="button" class="secondary" id="b-preset">Use the 10-button case wiring</button>
     <button type="button" class="secondary" id="b-ring-test">Test ringer</button>
@@ -375,7 +460,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <h2>Save and restore settings</h2>
     <p>Download a file of this phone's settings: Wi-Fi, Twilio, who each button calls, each button's ringtone choice, bedtime, volume and the rest. <b>Uploaded ringtone audio is not in the file.</b> After a restore onto a phone that does not already have those sounds, upload them again. The choices are restored either way.</p>
     <label><input type="checkbox" id="bk-pw"> Include passwords</label>
-    <p class="hint" id="bk-warn">Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.</p>
+    <p class="hint" id="bk-warn">Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token and the limited Twilio key are never in the file.</p>
     <button type="button" id="b-bk">Download settings</button>
     <label for="bk-file">Restore from a file</label>
     <input id="bk-file" type="file" accept="application/json,.json">
@@ -411,7 +496,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint" id="wifi-msg"></p>
   </section>
 
-  <section class="card">
+  <section class="card" id="c-adv">
     <details id="adv">
       <summary>Advanced</summary>
       <h3>Factory reset</h3>
@@ -931,8 +1016,17 @@ function render() {
   setText("s-reg", t.provisioned ? (regText[t.registered] || "...") : "Set up the phone first",
     t.registered === "ok" ? "good" : t.registered === "failed" ? "bad" : "");
   show("r-key", t.provisioned);
-  setText("s-key", t.numbers_key ? "Just press Save (no Auth Token needed)" :
-    "Needs your Auth Token each time (press Run setup again once to fix)", t.numbers_key ? "good" : "bad");
+  if (t.sync === "syncing") {
+    setText("s-key", "Syncing", "");
+  } else if (t.sync === "failed") {
+    let why = t.sync_error || "Twilio was not updated.";
+    if (t.sync_needs_setup) why += " Press Run setup again.";
+    setText("s-key", "Failed: " + why, "bad");
+  } else if (t.sync === "synced") {
+    setText("s-key", "Synced", "good");
+  } else {
+    setText("s-key", "Not set up", "");
+  }
   show("old-login", t.provisioned && !t.login_current);
   show("old-program", t.provisioned && t.login_current && t.program_current === false);
   if (!policyShown && $("tw-dedicated")) {
@@ -946,6 +1040,13 @@ function render() {
   const ver = $("fw-ver");
   if (ver) ver.textContent = st.firmware || "";
   setText("s-boot", (st.boot && st.boot.text) || "...");
+  $("s-boot-detail").textContent = (st.boot && st.boot.detail) || "";
+  if (!window.__prevBoot) {
+    window.__prevBoot = true;
+    fetch("/api/log/prev", {cache: "no-store"}).then((r) => r.json()).then((j) => {
+      $("preboot-log").textContent = (j && j.text) ? j.text : "(nothing kept from before this boot)";
+    }).catch(() => { $("preboot-log").textContent = "Could not load it."; });
+  }
   if (!fwBusy) $("b-fw").disabled = (st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
   const set = st.settings || {};
   const mm = $("maxmin");
@@ -959,6 +1060,7 @@ function render() {
   const eml = set.emergency_last;
   $("emlast").textContent = eml ? "Last used: button " + (eml.slot + 1) + ((cs[eml.slot] || {}).name ? " (" + cs[eml.slot].name + ")" : "") +
     ", " + agoText(eml.ago_s) + "." : "";
+  renderCalling();
   renderBedtime();
   renderPins();
   renderHardware();
@@ -1421,6 +1523,80 @@ function loadBed(b) {
   bedDirty = false;
 }
 
+let callingSig = "";
+let callingBusy = false;
+
+function whenLast(unix) {
+  if (!unix) return "time not known";
+  try { return new Date(unix * 1000).toLocaleString(); } catch (e) { return "time not known"; }
+}
+
+function renderCalling() {
+  const c = st.calling || {};
+  if (callingBusy) return;
+  const grown = !!c.grownup;
+  const level = c.approve || (grown ? 2 : 1);
+  const legacyAny = grown && !!c.out_any && level !== 3;
+  $("mode-kid").checked = !grown;
+  $("mode-list").checked = grown && !legacyAny && level !== 3;
+  $("mode-ask").checked = grown && level === 3;
+  $("mode-grown").checked = legacyAny;
+  show("mode-any-row", legacyAny);
+  show("grown-opts", grown);
+  show("out-legacy", legacyAny);
+  show("ask-now", !!c.asking);
+  if (c.asking) $("ask-num").textContent = "The handset is asking about " + c.asking + ".";
+  $("out-any").checked = !!c.out_any;
+  $("out-list").checked = !c.out_any;
+  $("in-any").checked = !!c.in_any;
+  $("in-list").checked = !c.in_any;
+  const sig = JSON.stringify({e: c.extra || [], b: c.blocked || []});
+  if (sig === callingSig) return;
+  callingSig = sig;
+  const elist = $("extra-list");
+  elist.replaceChildren();
+  (c.extra || []).forEach((e) => {
+    const b = el("button", {type: "button", className: "secondary mini"}, "Remove");
+    b.addEventListener("click", () => callingOp({op: "remove", number: e.number}));
+    elist.append(el("div", {className: "row"}, el("span", {}, (e.name ? e.name + " · " : "") + e.number), b));
+  });
+  if (!(c.extra || []).length) elist.append(el("p", {className: "hint"}, "None yet. The buttons are still allowed."));
+  const bl = $("blocked-list");
+  bl.replaceChildren();
+  (c.blocked || []).forEach((e) => {
+    const name = el("input", {type: "text", placeholder: "Name", maxLength: 23, style: "max-width: 140px"});
+    const ok = el("button", {type: "button", className: "secondary mini"}, "Approve");
+    ok.addEventListener("click", () => callingOp({op: "approve", number: e.number, name: name.value}));
+    const no = el("button", {type: "button", className: "secondary mini"}, "Remove");
+    no.addEventListener("click", () => callingOp({op: "dismiss", number: e.number}));
+    bl.append(el("div", {className: "row"},
+      el("span", {}, e.number + " · " + (e.count || 1) + " · " + whenLast(e.last)), name, ok, no));
+  });
+  if (!(c.blocked || []).length) bl.append(el("p", {className: "hint"}, "None."));
+}
+
+async function callingOp(body) {
+  callingBusy = true;
+  $("calling-msg").textContent = "Saving…";
+  let r;
+  try { r = await api("/api/calling", body); }
+  catch (e) { r = {ok: false, j: {error: "The phone did not answer."}}; }
+  $("calling-msg").textContent = (r.j && (r.j.message || r.j.error)) || (r.ok ? "Saved." : "Could not save that.");
+  callingSig = "";
+  callingBusy = false;
+  try { await poll(); } catch (e) {}
+}
+
+async function saveCallPolicy() {
+  await callingOp({
+    op: "policy",
+    grownup: !$("mode-kid").checked,
+    out_any: $("mode-grown").checked && $("out-any").checked,
+    in_any: $("in-any").checked,
+    approve: $("mode-kid").checked ? 1 : $("mode-ask").checked ? 3 : $("mode-grown").checked ? 0 : 2,
+  });
+}
+
 function renderBedtime() {
   const b = st.bedtime;
   if (!b) return;
@@ -1487,12 +1663,15 @@ function freePins(rows) {
   return st.pins.assignable.filter((g) => !used.has(g));
 }
 
-/* One select of pins: this row's own pin plus the free ones (and "No light"). */
-function pinSelect(cur, free, noneLabel) {
+/* Every allowed pin, so a full board can be rearranged. Save rejects a clash. */
+function pinSelect(cur, noneLabel) {
   const sel = el("select", {});
   if (noneLabel) sel.append(el("option", {value: "-1", textContent: noneLabel}));
   for (const g of st.pins.assignable) {
-    if (g === cur || free.includes(g)) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+    sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+  }
+  if (cur >= 0 && ![...sel.options].some((o) => o.value === String(cur))) {
+    sel.append(el("option", {value: String(cur), textContent: "GPIO " + cur}));
   }
   sel.value = String(cur);
   return sel;
@@ -1501,9 +1680,9 @@ function pinSelect(cur, free, noneLabel) {
 function drawPins() {
   const all = st.pins.assignable, free = freePins(pinRows);
   $("pin-rows").replaceChildren(...pinRows.map((r, i) => {
-    const bs = pinSelect(r.button, free, null);
+    const bs = pinSelect(r.button, null);
     bs.addEventListener("change", () => { r.button = Number(bs.value); pinChanged(); });
-    const ls = pinSelect(r.lamp, free, "No light");
+    const ls = pinSelect(r.lamp, "No light");
     ls.addEventListener("change", () => { r.lamp = Number(ls.value); pinChanged(); });
     const row = el("div", {className: "pinrow"}, el("b", {textContent: "Button " + (i + 1)}), "Button", bs, "Light", ls);
     if (i === pinRows.length - 1 && pinRows.length > 1) {
@@ -1552,12 +1731,15 @@ $("b-pin-add").addEventListener("click", () => {
 
 let hwSig = null, hwDirty = false;
 
-function hwSelect(id, cur, blocked) {
+function hwSelect(id, cur) {
   const sel = $(id);
   const keep = document.activeElement === sel;
   sel.replaceChildren(el("option", {value: "0", textContent: "None"}));
   for (const g of st.pins.assignable) {
-    if (!blocked.has(g) || g === cur) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+    sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+  }
+  if (cur && ![...sel.options].some((o) => o.value === String(cur))) {
+    sel.append(el("option", {value: String(cur), textContent: "GPIO " + cur}));
   }
   if ([...sel.options].some((o) => o.value === String(cur || 0))) sel.value = String(cur || 0);
   if (keep) sel.focus();
@@ -1730,32 +1912,105 @@ function renderHardware() {
   $("hw-preset").textContent = h.preset10 ? "The 10-button case wiring is on." : "";
   const sig = JSON.stringify(h);
   if (sig === hwSig || hwDirty) return;
-  const taken = new Set();
-  (st.pins.buttons || []).forEach((b) => { taken.add(b.button); if (b.lamp >= 0) taken.add(b.lamp); });
   const hook = h.hook || {}, r = h.ringer || {};
-  const block = (extra) => new Set([...taken, ...extra].filter((g) => g > 0));
-  hwSelect("hw-hook", hook.gpio || 0, block([r.bclk, r.ws, r.dout]));
-  hwSelect("hw-bclk", r.bclk || 0, block([hook.gpio, r.ws, r.dout]));
-  hwSelect("hw-ws", r.ws || 0, block([hook.gpio, r.bclk, r.dout]));
-  hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
+  hwSelect("hw-hook", hook.gpio || 0);
+  hwSelect("hw-bclk", r.bclk || 0);
+  hwSelect("hw-ws", r.ws || 0);
+  hwSelect("hw-dout", r.dout || 0);
   $("hw-nc").checked = !!hook.nc;
+  $("hw-dial3v3").checked = !!h.dial_common_3v3;
+  $("hw-mictone").checked = !!h.mic_test_tone;
+  const db = [0, 3, 6, 9, 12].indexOf(Number(h.mic_boost_db)) >= 0 ? String(h.mic_boost_db) : "9";
+  $("hw-micdb").value = db;
+  const pwr = h.wifi_power === "full" || h.wifi_power === "medium" ? h.wifi_power : "low";
+  $("hw-wifipwr").value = pwr;
   hwSig = sig;
 }
 
 function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
-["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc"].forEach((id) => $(id).addEventListener("change", hwTouch));
+["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc", "hw-dial3v3", "hw-mictone", "hw-micdb", "hw-wifipwr"].forEach((id) => $(id).addEventListener("change", hwTouch));
+
+function layoutNow() {
+  const hookSel = $("hw-hook");
+  const ready = hookSel && hookSel.options.length > 0;
+  return {
+    buttons: pinRows || [],
+    hook: ready ? Number(hookSel.value) : 0,
+    bclk: ready ? Number($("hw-bclk").value) : 0,
+    ws: ready ? Number($("hw-ws").value) : 0,
+    dout: ready ? Number($("hw-dout").value) : 0,
+    ready
+  };
+}
+
+/* Same rules the phone enforces, so a clash is named before the request. */
+function layoutError(rows, hook, bclk, ws, dout) {
+  const used = new Map();
+  function take(g, what) {
+    if (!g || g < 0) return "";
+    const prev = used.get(g);
+    if (prev) return "GPIO " + g + " is already " + prev + ", so it cannot also be " + what + ".";
+    used.set(g, what);
+    return "";
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const b = take(row.button, "button " + (i + 1));
+    if (b) return b;
+    if (row.lamp >= 0) {
+      const l = take(row.lamp, "the light for button " + (i + 1));
+      if (l) return l;
+    }
+  }
+  const h = take(hook, "the hook switch");
+  if (h) return h;
+  const spk = [bclk, ws, dout];
+  if (spk.some((g) => g > 0) && spk.some((g) => !g)) {
+    return "The speaker needs all three pins (BCLK, LRC and DIN), or none.";
+  }
+  const names = ["the speaker BCLK", "the speaker LRC", "the speaker DIN"];
+  for (let i = 0; i < 3; i++) {
+    const e = take(spk[i], names[i]);
+    if (e) return e;
+  }
+  return "";
+}
+
+function layoutPayload(extra) {
+  const now = layoutNow();
+  const body = Object.assign({}, extra || {});
+  if (pinRows && pinRows.length) body.buttons = pinRows;
+  if (now.ready) {
+    body.hook = {gpio: now.hook, nc: $("hw-nc").checked};
+    body.ringer = {bclk: now.bclk, ws: now.ws, dout: now.dout};
+  }
+  return body;
+}
 
 $("b-hw").addEventListener("click", async () => {
+  const now = layoutNow();
+  const err = now.ready && pinRows ? layoutError(pinRows, now.hook, now.bclk, now.ws, now.dout) : "";
+  if (err) { $("hw-msg").textContent = err; return; }
   $("b-hw").disabled = true;
-  const body = {
-    hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
-    ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
-  };
+  const body = layoutPayload({
+    dial_common_3v3: $("hw-dial3v3").checked,
+    mic_test_tone: $("hw-mictone").checked,
+    mic_boost_db: Number($("hw-micdb").value),
+    wifi_power: $("hw-wifipwr").value,
+  });
   let r;
   try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }
   $("b-hw").disabled = false;
   $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
-  if (r.ok) { hwDirty = false; hwSig = null; kick(); }
+  if (r.ok) { hwDirty = false; hwSig = null; pinDirty = false; pinSig = null; kick(); }
+});
+
+$("b-mic-rec").addEventListener("click", async () => {
+  $("b-mic-rec").disabled = true;
+  let r;
+  try { r = await api("/api/mic/record", {}); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-mic-rec").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Recording.") : (r.j.error || "Could not record. Try again.");
 });
 
 $("b-preset").addEventListener("click", async () => {
@@ -1794,12 +2049,15 @@ $("b-ring-test").addEventListener("click", async () => {
 
 $("b-pins").addEventListener("click", async () => {
   if (!pinRows || !pinRows.length) return;
+  const now = layoutNow();
+  const err = layoutError(pinRows, now.ready ? now.hook : 0, now.ready ? now.bclk : 0, now.ready ? now.ws : 0, now.ready ? now.dout : 0);
+  if (err) { $("pins-msg").textContent = err; return; }
   $("b-pins").disabled = true;
   let r;
-  try { r = await api("/api/pins", {buttons: pinRows}); } catch (e) { r = {ok: false, j: {}}; }
+  try { r = await api("/api/pins", layoutPayload()); } catch (e) { r = {ok: false, j: {}}; }
   $("b-pins").disabled = false;
   $("pins-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
-  if (r.ok) { pinDirty = false; pinSig = null; kick(); }
+  if (r.ok) { pinDirty = false; pinSig = null; hwDirty = false; hwSig = null; kick(); }
 });
 
 /* ---------- secret messages ---------- */
@@ -1946,8 +2204,8 @@ $("b-rerun").addEventListener("click", () => openTwilio("full",
 
 $("bk-pw").addEventListener("change", () => {
   $("bk-warn").textContent = $("bk-pw").checked
-    ? "This file will contain the Wi-Fi password, the SIP password and the mail password. Keep it private. The Twilio Auth Token is never on the phone, so it is never in the file."
-    : "Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.";
+    ? "This file will contain the Wi-Fi password, the SIP password and the mail password. Keep it private. The Twilio Auth Token and the limited Twilio key are never in the file."
+    : "Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token and the limited Twilio key are never in the file.";
 });
 $("b-bk").addEventListener("click", async () => {
   const pw = $("bk-pw").checked;
@@ -2048,7 +2306,46 @@ async function testCall(i) {
 }
 $("b-hang").addEventListener("click", async () => { await api("/api/hangup", {}); kick(); });
 
+["mode-kid", "mode-list", "mode-ask", "mode-grown", "out-any", "out-list", "in-any", "in-list"].forEach((id) => {
+  $(id).addEventListener("change", () => saveCallPolicy());
+});
+$("b-ask-1").addEventListener("click", () => callingOp({op: "choice", digit: "1"}));
+$("b-ask-2").addEventListener("click", () => callingOp({op: "choice", digit: "2"}));
+$("b-allow").addEventListener("click", () => {
+  callingOp({op: "allow", name: $("allow-name").value.trim(), number: $("allow-num").value.trim()});
+});
+$("b-dial").addEventListener("click", () => {
+  callingOp({op: "dial", number: $("dial-num").value.trim()});
+});
+
 poll();
+
+const PANES = {
+  status: ["c-status", "c-progress", "c-ready", "c-update"],
+  calls: ["c-family", "c-calling", "c-calls", "c-emerg", "c-bed"],
+  sound: ["c-lang", "c-ring"],
+  hardware: ["c-pins", "c-hw"],
+  setup: ["c-secret", "c-tw", "c-backup", "c-wifi", "c-adv"],
+};
+function showPane(name) {
+  if (!PANES[name]) name = "status";
+  document.querySelectorAll("main > section.card").forEach((card) => {
+    const id = card.id;
+    const pane = Object.keys(PANES).find((k) => PANES[k].includes(id)) || "status";
+    card.classList.toggle("pane-off", pane !== name);
+  });
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.pane === name));
+  try { history.replaceState(null, "", "#" + name); } catch (e) {}
+}
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showPane(b.dataset.pane)));
+function paneForHash() {
+  const id = (location.hash || "").replace(/^#/, "");
+  if (PANES[id]) return id;
+  const hit = Object.keys(PANES).find((k) => PANES[k].includes(id));
+  return hit || "status";
+}
+window.addEventListener("hashchange", () => showPane(paneForHash()));
+showPane(paneForHash());
 </script>
 </body>
 </html>

@@ -2,10 +2,12 @@
 
 #include <inttypes.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -14,6 +16,7 @@
 
 #include "app_config.h"
 #include "app_task.h"
+#include "config_store.h"
 #include "g711.h"
 #include "modes.h"
 #include "prompts.h"
@@ -161,8 +164,10 @@ typedef struct {
     app_mode_t last_mode;
 
     /* stats, reset every period */
-    uint32_t frames_in, frames_out, underruns, overruns, tx_fail;
+    uint32_t frames_in, frames_out, underruns, overruns, tx_fail, clips, limited;
     int peak;
+    int64_t sum_sq;
+    uint32_t n_sq;
     int64_t next_stats_us;
 } engine_t;
 
@@ -170,6 +175,7 @@ static engine_t E;
 
 static EXT_RAM_BSS_ATTR uint8_t s_raw_in[RAW_BUF_BYTES];
 static size_t s_raw_carry;                 /* bytes of a partial frame left in s_raw_in */
+static esp_err_t s_mic_read_err;           /* last uac read result, for the 1 s call log */
 static EXT_RAM_BSS_ATTR uint8_t s_raw_out[MAX_BLOCK * 2 * 4];
 static EXT_RAM_BSS_ATTR int16_t s_mono_in[RAW_BUF_BYTES / 2];
 static EXT_RAM_BSS_ATTR int16_t s_blk_mic[MAX_BLOCK];
@@ -178,11 +184,116 @@ static EXT_RAM_BSS_ATTR int16_t s_blk_tel[TEL_BLOCK];
 static EXT_RAM_BSS_ATTR uint8_t s_blk_ulaw[TEL_BLOCK];
 static EXT_RAM_BSS_ATTR int16_t s_blk_prompt[MAX_BLOCK];
 
+/* 4th-order Butterworth high-pass at 300 Hz, 8 kHz. Two cascaded biquads
+ * (Q = 1/(2 sin((2k+1)π/8))), direct form 1 transposed, passband gain 1.
+ * 100 Hz is about -38 dB, 300 Hz is -3 dB, 1 kHz is unity. */
+static const float HP_B[2][3] = {
+    {0.905308604f, -1.81061721f, 0.905308604f},
+    {0.811223924f, -1.62244785f, 0.811223924f},
+};
+static const float HP_A[2][2] = {
+    {-1.78525305f, 0.835981369f},
+    {-1.59971964f, 0.645175993f},
+};
+/* High-shelf, 2 kHz, +6 dB, slope 1. Across 2.5–3.4 kHz this is +5.0 to
+ * +6.0 dB. A 2.7 kHz peaking filter (Q 0.8, +6 dB) is only +1.8 dB at
+ * 3.4 kHz, so the shelf is the flatter of the two. 700 Hz is +0.04 dB. */
+static const float PR_B[3] = {1.41253754f, -0.284718931f, 0.252511173f};
+static const float PR_A[2] = {0.201565567f, 0.178764221f};
+static int32_t mic_gain_q10(uint8_t db);
+
+static float s_hp_z[2][2];
+static float s_pr_z[2];
+/* Feedforward peak envelope. Attack 1 ms, release 100 ms, at 8 kHz. */
+static float s_lim_env;
+static const float LIM_ATT = 0.117503097f;
+static const float LIM_REL = 0.001249219f;
+static const float LIM_KNEE_LIN = 18426.8f; /* -5 dBFS: below this, gain is 1 */
+static const float LIM_SOFT = 27570.0f;     /* -1.5 dBFS tanh safety */
+
+static float df1t(float x, const float b0, const float b1, const float b2, const float a1, const float a2, float z[2])
+{
+    const float y = b0 * x + z[0];
+    z[0] = b1 * x - a1 * y + z[1];
+    z[1] = b2 * x - a2 * y;
+    return y;
+}
+
+/* Infinite-ratio soft knee, 4 dB wide, centered on -3 dBFS. Unity at and
+ * below -5 dBFS, output held at -3 dBFS once the level is above -1 dBFS. */
+static float limiter_gain(float env)
+{
+    if (env <= LIM_KNEE_LIN) {
+        return 1.0f;
+    }
+    const float level_db = 20.0f * log10f(env * (1.0f / 32768.0f));
+    const float over = level_db - (-3.0f);
+    if (over > 2.0f) {
+        return 23170.4f / env; /* -3 dBFS */
+    }
+    const float x = over + 2.0f;
+    const float out_db = level_db - (x * x) * (1.0f / 8.0f);
+    return (32768.0f * powf(10.0f, out_db * 0.05f)) / env;
+}
+
+/* Linear below -1.5 dBFS. Above that, bend toward full scale so the 1 ms
+ * attack cannot hard-clip. Quiet speech never reaches it. */
+static float soft_ceiling(float y)
+{
+    const float ax = fabsf(y);
+    if (ax <= LIM_SOFT) {
+        return y;
+    }
+    const float room = 32767.0f - LIM_SOFT;
+    const float shaped = LIM_SOFT + room * tanhf((ax - LIM_SOFT) / room);
+    return copysignf(shaped, y);
+}
+
+static void mic_tx_reset(void)
+{
+    s_hp_z[0][0] = s_hp_z[0][1] = s_hp_z[1][0] = s_hp_z[1][1] = 0.0f;
+    s_pr_z[0] = s_pr_z[1] = 0.0f;
+    s_lim_env = 0.0f;
+}
+
+/* High-pass, then the presence shelf. encode also applies the fixed boost
+ * and the limiter, which is the sample mu-law will see. The shelf and the
+ * high-pass are not on the test tone. */
+static void apply_mic_tx(int16_t *s, size_t n, bool encode)
+{
+    const float boost = encode ? (float)mic_gain_q10(config_mic_boost_db()) * (1.0f / 1024.0f) : 1.0f;
+    for (size_t i = 0; i < n; i++) {
+        float x = (float)s[i];
+        for (int k = 0; k < 2; k++) {
+            x = df1t(x, HP_B[k][0], HP_B[k][1], HP_B[k][2], HP_A[k][0], HP_A[k][1], s_hp_z[k]);
+        }
+        x = df1t(x, PR_B[0], PR_B[1], PR_B[2], PR_A[0], PR_A[1], s_pr_z);
+        if (encode) {
+            x *= boost;
+            const float ax = fabsf(x);
+            s_lim_env += (ax > s_lim_env ? LIM_ATT : LIM_REL) * (ax - s_lim_env);
+            const float g = limiter_gain(s_lim_env);
+            const float y = soft_ceiling(x * g);
+            if (g < 0.999f || y != x * g) {
+                E.limited++;
+            }
+            x = y;
+        }
+        if (x > 32767.0f) {
+            x = 32767.0f;
+        } else if (x < -32768.0f) {
+            x = -32768.0f;
+        }
+        s[i] = (int16_t)lrintf(x);
+    }
+}
+
 static void reset_paths(void)
 {
     mic_ring_clear();
     s_raw_carry = 0;
     E.primed = false;
+    mic_tx_reset();
     if (E.tel_ok) {
         resampler_reset(&E.dec);
         resampler_reset(&E.itp);
@@ -220,9 +331,15 @@ static void reconfigure(const ua_state_t *st)
     reset_paths();
 
     if (E.have_mic || E.have_spk) {
-        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s, wideband %s",
+        float dc = 0.0f;
+        if (E.tel_ok && E.dec.coef) {
+            for (int i = 0; i < E.dec.taps; i++) {
+                dc += E.dec.coef[i];
+            }
+        }
+        ESP_LOGI(TAG, "engine: mic %s, earpiece %s, telephone path %s (%d-tap polyphase at %.0f Hz, DC gain %.3f; call mic high-pass 300 Hz, presence +6 dB), wideband %s",
                  E.have_mic ? "yes" : "NO", E.have_spk ? "yes" : "NO",
-                 E.tel_ok ? "ready" : "unavailable",
+                 E.tel_ok ? "ready" : "unavailable", E.tel_ok ? E.dec.taps : 0, (double)APP_TEL_CUTOFF_HZ, (double)dc,
                  (E.have_mic && E.have_spk && E.mic.rate == E.spk.rate) ? "direct copy"
                  : (E.tel_ok ? "rates differ, falls back to 8 kHz path" : "unavailable"));
     }
@@ -235,6 +352,179 @@ static bool mode_keeps_mic(app_mode_t mode)
 {
     return mode == MODE_A_WIDEBAND_LOOPBACK || mode == MODE_B_TELEPHONE_LOOPBACK || mode == MODE_CALL ||
            mode == MODE_SECRET;
+}
+
+/* Five seconds of the mic, in PSRAM, for the setup page. The audio task
+ * writes only while CAP_REC. The HTTP task reads only while CAP_READY and
+ * holds s_cap_readers so a new recording waits. */
+#define CAP_SEC 5
+enum { CAP_IDLE = 0, CAP_REC = 1, CAP_READY = 2 };
+
+static int16_t *s_cap_raw;
+static int16_t *s_cap_8k;
+static size_t s_cap_raw_max;
+static size_t s_cap_8k_max;
+static size_t s_cap_raw_n;
+static size_t s_cap_8k_n;
+static uint32_t s_cap_rate;
+static bool s_cap_want_8k;
+static _Atomic int s_cap_state;
+static _Atomic int s_cap_readers;
+static float s_tone_ph;
+
+static void cap_maybe_done(void)
+{
+    if (atomic_load(&s_cap_state) != CAP_REC) {
+        return;
+    }
+    const bool raw_done = s_cap_raw_n >= s_cap_raw_max;
+    const bool k8_done = !s_cap_want_8k || s_cap_8k_n >= s_cap_8k_max;
+    if (raw_done && k8_done) {
+        atomic_store(&s_cap_state, CAP_READY);
+        ESP_LOGI(TAG, "mic capture ready: %" PRIu32 " samples at %" PRIu32 " Hz, %" PRIu32 " at 8 kHz",
+                 (uint32_t)s_cap_raw_n, s_cap_rate, (uint32_t)s_cap_8k_n);
+    }
+}
+
+static void cap_push(int16_t *dst, size_t *n, size_t max, const int16_t *src, size_t count)
+{
+    if (!dst || atomic_load(&s_cap_state) != CAP_REC || *n >= max) {
+        cap_maybe_done();
+        return;
+    }
+    size_t room = max - *n;
+    if (count > room) {
+        count = room;
+    }
+    memcpy(dst + *n, src, count * sizeof(int16_t));
+    *n += count;
+    cap_maybe_done();
+}
+
+static bool cap_alloc(uint32_t rate)
+{
+    const size_t raw_max = (size_t)rate * CAP_SEC;
+    const size_t k8_max = (size_t)TEL_RATE * CAP_SEC;
+    if (s_cap_raw && s_cap_8k && s_cap_raw_max == raw_max && s_cap_8k_max == k8_max) {
+        return true;
+    }
+    int16_t *raw = heap_caps_malloc(raw_max * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *k8 = heap_caps_malloc(k8_max * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!raw || !k8) {
+        heap_caps_free(raw);
+        heap_caps_free(k8);
+        ESP_LOGE(TAG, "mic capture: PSRAM alloc failed");
+        return false;
+    }
+    heap_caps_free(s_cap_raw);
+    heap_caps_free(s_cap_8k);
+    s_cap_raw = raw;
+    s_cap_8k = k8;
+    s_cap_raw_max = raw_max;
+    s_cap_8k_max = k8_max;
+    return true;
+}
+
+bool audio_mic_capture_begin(void)
+{
+    if (atomic_load(&s_cap_readers) != 0) {
+        return false;
+    }
+    const uint32_t rate = (E.have_mic && E.mic.rate) ? E.mic.rate : 48000;
+    if (!cap_alloc(rate)) {
+        return false;
+    }
+    const app_mode_t mode = app_mode_get();
+    s_cap_rate = rate;
+    s_cap_raw_n = 0;
+    s_cap_8k_n = 0;
+    /* 8 kHz is the call (or loopback) signal, or a decimation of the idle
+     * mic. Wideband loopback and secret recording have no 8 kHz path. */
+    s_cap_want_8k = E.tel_ok && (mode == MODE_CALL || mode == MODE_B_TELEPHONE_LOOPBACK || !mode_keeps_mic(mode));
+    atomic_store(&s_cap_state, CAP_REC);
+    ESP_LOGI(TAG, "mic capture: 5 s, raw %" PRIu32 " Hz, 8 kHz %s", rate, s_cap_want_8k ? "on" : "off");
+    return true;
+}
+
+bool audio_mic_wav_acquire(bool raw, const int16_t **pcm, size_t *n, uint32_t *rate)
+{
+    if (atomic_load(&s_cap_state) != CAP_READY) {
+        return false;
+    }
+    atomic_fetch_add(&s_cap_readers, 1);
+    if (atomic_load(&s_cap_state) != CAP_READY) {
+        atomic_fetch_sub(&s_cap_readers, 1);
+        return false;
+    }
+    if (raw) {
+        *pcm = s_cap_raw;
+        *n = s_cap_raw_n;
+        *rate = s_cap_rate;
+    } else {
+        *pcm = s_cap_8k;
+        *n = s_cap_8k_n;
+        *rate = TEL_RATE;
+    }
+    if (*pcm == NULL || *n == 0) {
+        atomic_fetch_sub(&s_cap_readers, 1);
+        return false;
+    }
+    return true;
+}
+
+void audio_mic_wav_release(void)
+{
+    atomic_fetch_sub(&s_cap_readers, 1);
+}
+
+static void cap_on_raw(const int16_t *s, size_t n)
+{
+    if (atomic_load(&s_cap_state) != CAP_REC) {
+        return;
+    }
+    cap_push(s_cap_raw, &s_cap_raw_n, s_cap_raw_max, s, n);
+    /* Dial tone and the other idle modes do not run the call decimator,
+     * so the 8 kHz file is built here. A call decimates in call_path. */
+    if (!s_cap_want_8k || mode_keeps_mic(app_mode_get()) || !E.tel_ok) {
+        return;
+    }
+    const int ratio = E.dec.ratio > 0 ? E.dec.ratio : 1;
+    int16_t tel[256];
+    size_t off = 0;
+    while (off < n && atomic_load(&s_cap_state) == CAP_REC) {
+        size_t chunk = n - off;
+        const size_t max_in = (size_t)256 * (size_t)ratio;
+        if (chunk > max_in) {
+            chunk = max_in;
+        }
+        const size_t n8 = resampler_decim_process(&E.dec, s + off, chunk, tel);
+        apply_mic_tx(tel, n8, false);
+        cap_push(s_cap_8k, &s_cap_8k_n, s_cap_8k_max, tel, n8);
+        off += chunk;
+    }
+}
+
+static void cap_on_8k(const int16_t *s, size_t n)
+{
+    if (!s_cap_want_8k || !mode_keeps_mic(app_mode_get())) {
+        return;
+    }
+    cap_push(s_cap_8k, &s_cap_8k_n, s_cap_8k_max, s, n);
+}
+
+/* 1 kHz at about -12 dBFS, phase kept across 10 ms blocks. */
+static void fill_test_tone(int16_t *s, size_t n)
+{
+    const float twopi = 6.28318530718f;
+    const float step = twopi * 1000.0f / (float)TEL_RATE;
+    const float amp = 8231.0f;
+    for (size_t i = 0; i < n; i++) {
+        s[i] = (int16_t)lrintf(amp * sinf(s_tone_ph));
+        s_tone_ph += step;
+        if (s_tone_ph >= twopi) {
+            s_tone_ph -= twopi;
+        }
+    }
 }
 
 /* Pull everything the driver has for the mic. keep stores it in the jitter ring. */
@@ -250,8 +540,10 @@ static void drain_mic(bool keep)
         size_t want = (sizeof(s_raw_in) - s_raw_carry) / fsz * fsz;
         esp_err_t err = uac_host_device_read(E.mic.handle, s_raw_in + s_raw_carry, want, &got, 0);
         if (err != ESP_OK || got == 0) {
+            s_mic_read_err = err != ESP_OK ? err : ESP_ERR_TIMEOUT;
             return;
         }
+        s_mic_read_err = ESP_OK;
         size_t total = s_raw_carry + got;
         size_t frames = total / fsz;
         unpack_mono(s_raw_in, frames, &E.mic, s_mono_in);
@@ -264,10 +556,22 @@ static void drain_mic(bool keep)
             if (a > E.peak) {
                 E.peak = a;
             }
+            E.sum_sq += (int64_t)s_mono_in[i] * (int64_t)s_mono_in[i];
+            E.n_sq++;
         }
         E.frames_in += frames;
+        cap_on_raw(s_mono_in, frames);
         if (keep) {
-            size_t dropped = mic_ring_push(s_mono_in, frames, cap);
+            /* A USB dump of old samples would otherwise sit in the ring and
+             * go out late. Keep only the newest cap samples of this read. */
+            const int16_t *src = s_mono_in;
+            size_t n = frames;
+            if (n > cap) {
+                src += n - cap;
+                n = cap;
+                E.overruns++;
+            }
+            size_t dropped = mic_ring_push(src, n, cap);
             if (dropped) {
                 E.overruns++;
             }
@@ -303,10 +607,14 @@ static bool take_mic(int16_t *dst, size_t n)
     return true;
 }
 
-/* mic block -> 8 kHz -> (optional mu-law round trip) -> spk rate. */
+/* mic block -> 8 kHz -> (optional mu-law round trip) -> spk rate.
+ * Unity gain. The 0.9.8 per-sample AGC is gone: it pumped 13 dB in a
+ * second and held the soft knee at full scale. */
 static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool use_ulaw)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
+    E.clips += resampler_take_clips(&E.dec);
+    cap_on_8k(s_blk_tel, n8);
     if (use_ulaw) {
         g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
         g711_ulaw_decode_buf(s_blk_ulaw, s_blk_tel, n8);
@@ -314,21 +622,109 @@ static void telephone_path(const int16_t *mic, size_t mic_n, int16_t *out, bool 
     resampler_interp_process(&E.itp, s_blk_tel, n8, out);
 }
 
+/* Fixed boost, Q10. 0 dB is 1024. +9 dB is the default when nothing is saved. */
+static int32_t mic_gain_q10(uint8_t db)
+{
+    switch (db) {
+    case 0:
+        return 1024;
+    case 3:
+        return 1446;
+    case 9:
+        return 2886;
+    case 12:
+        return 4077;
+    default:
+        return 2886;
+    }
+}
+
 /*
  * Call: the mode B pipeline split in two halves around the network.
- *   mic -> decimate to 8 kHz -> mu-law -> RTP sender (stream buffer)
+ *   mic -> decimate to 8 kHz -> 300 Hz high-pass -> presence shelf
+ *       -> fixed boost -> soft limiter -> mu-law -> RTP
  *   jitter buffer -> mu-law decode -> interpolate to the earpiece rate
  * The jitter buffer returns silence until early media or the answer arrives.
+ * The boost is a constant. The test tone replaces the mic: no high-pass,
+ * no presence shelf, no boost, no limiter.
  */
+/* Speakerphone echo duck. Far-end RMS at or above about -28 dBFS ducks the
+ * mic by 20 dB on the next block. After the far end drops, the duck holds
+ * and then releases across 180 ms. Handset mode leaves the mic alone. */
+static int32_t s_duck_q15 = 32768;
+static int s_duck_hold;
+
+static void duck_observe(const int16_t *s, size_t n)
+{
+    int64_t ss = 0;
+    for (size_t i = 0; i < n; i++) {
+        ss += (int32_t)s[i] * (int32_t)s[i];
+    }
+    const int64_t hot = (int64_t)1305 * 1305 * (int64_t)n;
+    if (ss >= hot) {
+        s_duck_q15 = 3277; /* 0.1, about -20 dB */
+        s_duck_hold = 18;  /* 180 ms at 10 ms blocks */
+        return;
+    }
+    if (s_duck_hold > 0) {
+        s_duck_hold--;
+        if (s_duck_hold < 4 && s_duck_q15 < 32768) {
+            s_duck_q15 += (32768 - 3277) / 4;
+            if (s_duck_q15 > 32768) {
+                s_duck_q15 = 32768;
+            }
+        }
+        return;
+    }
+    s_duck_q15 = 32768;
+}
+
+static void duck_apply(int16_t *s, size_t n)
+{
+    if (s_duck_q15 >= 32768) {
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        s[i] = (int16_t)(((int32_t)s[i] * s_duck_q15) >> 15);
+    }
+}
+
 static void call_path(const int16_t *mic, size_t mic_n, int16_t *out)
 {
     size_t n8 = resampler_decim_process(&E.dec, mic, mic_n, s_blk_tel);
+    E.clips += resampler_take_clips(&E.dec);
+    /* Same encode and RTP path, with the mic replaced by a steady tone.
+     * The 8 kHz capture below records whatever is about to be encoded. */
+    /* The test tone stays at -12 dBFS so a clean-or-not check is not also
+     * a level check. The boost is only the microphone. The filter, boost,
+     * and limiter are unchanged; speakerphone ducking is a later multiply. */
+    const bool tone = config_mic_test_tone();
+    if (tone) {
+        fill_test_tone(s_blk_tel, n8);
+    } else {
+        apply_mic_tx(s_blk_tel, n8, true);
+    }
+    const bool speaker = speaker_on();
+    if (!speaker) {
+        s_duck_q15 = 32768;
+        s_duck_hold = 0;
+    } else if (!tone) {
+        duck_apply(s_blk_tel, n8);
+    }
+    cap_on_8k(s_blk_tel, n8);
     g711_ulaw_encode_buf(s_blk_tel, s_blk_ulaw, n8);
     rtp_audio_tx_push(s_blk_ulaw, n8);
 
     rtp_audio_rx_pull(s_blk_ulaw, TEL_BLOCK);
     g711_ulaw_decode_buf(s_blk_ulaw, s_blk_tel, TEL_BLOCK);
-    resampler_interp_process(&E.itp, s_blk_tel, TEL_BLOCK, out);
+    if (speaker) {
+        duck_observe(s_blk_tel, TEL_BLOCK);
+        speaker_rx_push(s_blk_tel, TEL_BLOCK);
+    }
+    const size_t nout = resampler_interp_process(&E.itp, s_blk_tel, TEL_BLOCK, out);
+    if (speaker && nout) {
+        memset(out, 0, nout * sizeof(int16_t));
+    }
 }
 
 static void dial_tone(int16_t *out, size_t n, uint32_t rate)
@@ -649,7 +1045,7 @@ static void mix_earpiece(int16_t *out, size_t n, uint32_t rate)
     }
 }
 
-static void print_stats(app_mode_t mode)
+static void print_stats(app_mode_t mode, int window_ms)
 {
     char mic[40] = "none";
     char spk[40] = "none";
@@ -660,15 +1056,32 @@ static void print_stats(app_mode_t mode)
         snprintf(spk, sizeof(spk), "%" PRIu32 "Hz/%uch/%ub", E.spk.rate, E.spk.channels, E.spk.bits);
     }
     float dbfs = E.peak > 0 ? 20.0f * log10f(E.peak / 32768.0f) : -99.0f;
+    float rms = 0.0f;
+    if (E.n_sq > 0 && E.sum_sq > 0) {
+        rms = sqrtf((float)(E.sum_sq / (int64_t)E.n_sq));
+    }
+    float rms_db = rms > 0.0f ? 20.0f * log10f(rms / 32768.0f) : -99.0f;
     const unsigned int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     const unsigned int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-    ESP_LOGI(TAG, "stats 5s: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
+    /* During a call this is once a second, so a dead mic shows up as
+     * "in 0" and the read error (timeout = the driver ring is empty).
+     * peak/rms are the USB samples. gain is the fixed boost. limited is
+     * how many samples the soft limiter pulled down. */
+    ESP_LOGI(TAG, "stats %dms: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
-             " | mic peak %d (%.1f dBFS) | jitter buf %u | internal free %u largest %u",
-             app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
-             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, (unsigned)s_mr_count, int_free, int_largest);
-    E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = 0;
+             " | mic peak %d (%.1f dBFS) rms %.1f dBFS clips %" PRIu32
+             " | gain %.1f dB limited %" PRIu32 "%s%s%s | jitter buf %u | internal free %u largest %u",
+             window_ms, app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
+             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, rms_db, E.clips,
+             (double)config_mic_boost_db(), E.limited,
+             config_mic_test_tone() ? " test-tone" : "",
+             E.frames_in == 0 && E.have_mic ? " read " : "",
+             E.frames_in == 0 && E.have_mic ? esp_err_to_name(s_mic_read_err) : "",
+             (unsigned)s_mr_count, int_free, int_largest);
+    E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = E.clips = E.limited = 0;
     E.peak = 0;
+    E.sum_sq = 0;
+    E.n_sq = 0;
 }
 
 static void audio_task(void *arg)
@@ -699,7 +1112,18 @@ static void audio_task(void *arg)
             if (mode != E.last_mode) {
                 ESP_LOGI(TAG, "audio mode %s -> %s", app_mode_label(E.last_mode), app_mode_label(mode));
                 reset_paths();
+                /* The USB driver may be holding audio from before the call.
+                 * Drop it so the first RTP packets are not a backlog. */
+                if (mode == MODE_CALL && E.have_mic) {
+                    drain_mic(false);
+                    ESP_LOGI(TAG, "mic ring flushed at call start");
+                    if (!audio_mic_capture_begin()) {
+                        ESP_LOGW(TAG, "mic capture not started");
+                    }
+                }
                 E.last_mode = mode;
+                const int period = mode == MODE_CALL ? 1000 : APP_STATS_PERIOD_MS;
+                E.next_stats_us = esp_timer_get_time() + (int64_t)period * 1000;
             }
 
             if (prompt_active() && mode != MODE_PROMPT) {
@@ -742,10 +1166,19 @@ static void audio_task(void *arg)
         }
 
         int64_t now = esp_timer_get_time();
+        const int stats_ms = mode == MODE_CALL ? 1000 : APP_STATS_PERIOD_MS;
         if (now >= E.next_stats_us) {
-            E.next_stats_us = now + APP_STATS_PERIOD_MS * 1000LL;
+            E.next_stats_us = now + (int64_t)stats_ms * 1000;
             if (E.have_mic || E.have_spk) {
-                print_stats(mode);
+                const uint32_t mic_frames = E.frames_in;
+                print_stats(mode, stats_ms);
+                if (mode == MODE_CALL && E.have_mic) {
+                    if (mic_frames > 0) {
+                        usb_audio_mic_heard();
+                    } else {
+                        usb_audio_mic_kick();
+                    }
+                }
             } else {
                 ESP_LOGI(TAG, "stats 5s: mode %s | no handset connected | internal free %u largest %u",
                          app_mode_label(mode), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

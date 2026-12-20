@@ -16,6 +16,7 @@
 
 #include "app_config.h"
 #include "call_allow.h"
+#include "stun.h"
 
 static const char *TAG = "rtp";
 
@@ -29,6 +30,17 @@ _Static_assert(APP_JB_PRIME_FRAMES >= 1 && APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRA
 
 static int s_sock = -1;
 static StreamBufferHandle_t s_tx_sb;
+
+/* Public mapping of this socket, learned by a STUN binding request. The
+ * receiver task writes it; the SIP task reads it for the SDP c=/m= lines. */
+static portMUX_TYPE s_nat_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct sockaddr_in s_stun_srv;
+static bool s_stun_srv_set;
+static uint8_t s_stun_txid[12];
+static bool s_stun_txid_set;
+static char s_nat_ip[16];
+static uint16_t s_nat_port;
+static bool s_nat_set;
 
 /* Session state, written by the SIP task, read by the RTP tasks. */
 static _Atomic bool s_active;      /* accept rx, drain tx */
@@ -216,8 +228,71 @@ uint16_t rtp_local_port(void)
     return APP_RTP_LOCAL_PORT;
 }
 
+void rtp_nat_set_server(const struct sockaddr_in *server)
+{
+    if (!server || server->sin_port == 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_nat_mux);
+    s_stun_srv = *server;
+    s_stun_srv_set = true;
+    taskEXIT_CRITICAL(&s_nat_mux);
+}
+
+void rtp_nat_probe(void)
+{
+    if (s_sock < 0 || atomic_load(&s_tx_enabled)) {
+        return;
+    }
+    struct sockaddr_in to;
+    taskENTER_CRITICAL(&s_nat_mux);
+    bool have = s_stun_srv_set;
+    if (have) {
+        to = s_stun_srv;
+    }
+    taskEXIT_CRITICAL(&s_nat_mux);
+    if (!have) {
+        return;
+    }
+    uint8_t pkt[20];
+    uint8_t txid[12];
+    size_t n = stun_binding_request(pkt, sizeof(pkt), txid);
+    if (n == 0) {
+        return;
+    }
+    taskENTER_CRITICAL(&s_nat_mux);
+    memcpy(s_stun_txid, txid, sizeof(s_stun_txid));
+    s_stun_txid_set = true;
+    taskEXIT_CRITICAL(&s_nat_mux);
+    sendto(s_sock, pkt, n, 0, (struct sockaddr *)&to, sizeof(to));
+}
+
+bool rtp_nat_endpoint(char *ip, size_t ip_len, uint16_t *port)
+{
+    if (!ip || !port || ip_len == 0) {
+        return false;
+    }
+    bool ok = false;
+    taskENTER_CRITICAL(&s_nat_mux);
+    if (s_nat_set && s_nat_ip[0]) {
+        strlcpy(ip, s_nat_ip, ip_len);
+        *port = s_nat_port;
+        ok = s_nat_port != 0;
+    }
+    taskEXIT_CRITICAL(&s_nat_mux);
+    return ok;
+}
+
 void rtp_session_begin(void)
 {
+    /* The previous call's STUN mapping may have expired. The SIP task probes
+     * again before it builds SDP. */
+    taskENTER_CRITICAL(&s_nat_mux);
+    s_nat_set = false;
+    s_nat_ip[0] = '\0';
+    s_nat_port = 0;
+    s_stun_txid_set = false;
+    taskEXIT_CRITICAL(&s_nat_mux);
     atomic_store(&s_tx_enabled, false);
     atomic_store(&s_rx_seen, false);
     taskENTER_CRITICAL(&s_remote_mux);
@@ -315,10 +390,36 @@ static void send_frame(const uint8_t *payload)
     pkt[10] = (s_tx_ssrc >> 8) & 0xff;
     pkt[11] = s_tx_ssrc & 0xff;
     memcpy(pkt + 12, payload, RTP_FRAME_BYTES);
-    if (sendto(s_sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&to, sizeof(to)) == (int)sizeof(pkt)) {
+    /* ENOMEM/ENOBUFS here is the Wi-Fi TX pool or a pbuf, and it comes in
+     * bursts. Retry a couple of times; log errno once when a burst starts. */
+    static uint32_t err_burst;
+    static int err_no;
+    int last_err = 0;
+    bool sent = false;
+    for (int attempt = 0; attempt < 3 && !sent; attempt++) {
+        if (sendto(s_sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&to, sizeof(to)) == (int)sizeof(pkt)) {
+            sent = true;
+            break;
+        }
+        last_err = errno;
+        if (last_err != ENOMEM && last_err != ENOBUFS && last_err != EAGAIN && last_err != EWOULDBLOCK) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    if (sent) {
         atomic_fetch_add(&s_tx_pkts, 1);
+        if (err_burst) {
+            ESP_LOGW(TAG, "RTP sendto recovered after %" PRIu32 " errors (errno %d)", err_burst, err_no);
+            err_burst = 0;
+        }
     } else {
         atomic_fetch_add(&s_tx_err, 1);
+        if (err_burst == 0) {
+            ESP_LOGW(TAG, "RTP sendto failed: errno %d", last_err);
+        }
+        err_burst++;
+        err_no = last_err;
     }
     s_tx_first = false;
     s_tx_seq++;
@@ -372,6 +473,33 @@ static void rx_task(void *arg)
         struct sockaddr_in from;
         socklen_t fl = sizeof(from);
         int n = recvfrom(s_sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
+        if (n > 0 && stun_is_message(buf, (size_t)n)) {
+            uint8_t txid[12];
+            bool check = false;
+            taskENTER_CRITICAL(&s_nat_mux);
+            if (s_stun_txid_set) {
+                memcpy(txid, s_stun_txid, sizeof(txid));
+                check = true;
+            }
+            taskEXIT_CRITICAL(&s_nat_mux);
+            char ip[16];
+            uint16_t port = 0;
+            if (check && stun_xor_mapped(buf, (size_t)n, txid, ip, sizeof(ip), &port) && stun_addr_is_public(ip)) {
+                bool changed = false;
+                taskENTER_CRITICAL(&s_nat_mux);
+                changed = !s_nat_set || strcmp(ip, s_nat_ip) != 0 || port != s_nat_port;
+                if (changed) {
+                    strlcpy(s_nat_ip, ip, sizeof(s_nat_ip));
+                    s_nat_port = port;
+                    s_nat_set = true;
+                }
+                taskEXIT_CRITICAL(&s_nat_mux);
+                if (changed) {
+                    ESP_LOGI(TAG, "NAT: RTP socket public %s:%u (local port %u)", ip, port, APP_RTP_LOCAL_PORT);
+                }
+            }
+            continue;
+        }
         bool active = atomic_load(&s_active);
 
         if (n > 0 && active) {
@@ -478,6 +606,8 @@ bool rtp_start(void)
     /* Receive timeout so the receiver can print stats with no traffic. */
     struct timeval tv = {.tv_sec = 0, .tv_usec = 100000};
     setsockopt(s_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    int snd = 8 * 1024;
+    setsockopt(s_sock, SOL_SOCKET, SO_SNDBUF, &snd, sizeof(snd));
 
     xTaskCreatePinnedToCore(tx_task, "rtp_tx", 4096, NULL, 7, NULL, 0);
     xTaskCreatePinnedToCore(rx_task, "rtp_rx", 4096, NULL, 7, NULL, 0);

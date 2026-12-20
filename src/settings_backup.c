@@ -165,12 +165,8 @@ char *settings_backup_json(bool with_passwords)
     cJSON_AddNumberToObject(t, "call_program", c->call_program);
     cJSON_AddBoolToObject(t, "dedicated", c->tw_dedicated);
     cJSON_AddBoolToObject(t, "stir_allow_c", c->stir_allow_c);
-    cJSON_AddStringToObject(t, "key_sid", c->key_sid);
-    if (with_passwords) {
-        cJSON_AddStringToObject(t, "key_secret", c->key_secret);
-    }
-    cJSON_AddStringToObject(t, "svc_sid", c->svc_sid);
-    cJSON_AddStringToObject(t, "env_sid", c->env_sid);
+    /* The limited Twilio key (sid, secret, service, environment) stays in
+     * NVS. A backup must not carry it, with or without passwords. */
     cJSON *cs = cJSON_AddArrayToObject(root, "contacts");
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         cJSON_AddItemToArray(cs, contact_json(&c->contacts[i], i + 1));
@@ -186,6 +182,10 @@ char *settings_backup_json(bool with_passwords)
     cJSON *hook = cJSON_AddObjectToObject(root, "hook");
     cJSON_AddNumberToObject(hook, "gpio", c->hook_gpio);
     cJSON_AddBoolToObject(hook, "nc", c->hook_nc);
+    cJSON_AddBoolToObject(root, "dial_common_3v3", c->dial_common_3v3);
+    cJSON_AddBoolToObject(root, "mic_test_tone", c->mic_test_tone);
+    cJSON_AddNumberToObject(root, "mic_boost_db", c->mic_boost_db);
+    cJSON_AddStringToObject(root, "wifi_power", config_wifi_tx_power_name(c->wifi_tx_power));
     cJSON *rg = cJSON_AddObjectToObject(root, "ringer");
     cJSON_AddNumberToObject(rg, "bclk", c->ring_bclk);
     cJSON_AddNumberToObject(rg, "ws", c->ring_ws);
@@ -321,39 +321,9 @@ static bool parse_contacts(const cJSON *arr, cfg_contact_t *out, char *err, size
     return true;
 }
 
-static bool pin_used(const cfg_pins_t *p, int gpio)
-{
-    if (gpio <= 0) {
-        return false;
-    }
-    for (int i = 0; i < p->count && i < CFG_MAX_CONTACTS; i++) {
-        if (p->button[i] == gpio || p->lamp[i] == gpio) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool hardware_ok(const cfg_pins_t *pins, int hook, int bclk, int ws, int dout, char *err, size_t err_n)
 {
-    if (pins_validate(pins, err, err_n)) {
-        return false;
-    }
-    if (hook && (!pins_is_assignable(hook) || pin_used(pins, hook))) {
-        note(err, err_n, "The hook pin in this file cannot be used.");
-        return false;
-    }
-    if ((bclk || ws || dout) && !(bclk && ws && dout)) {
-        note(err, err_n, "The ringer needs all three pins, or none.");
-        return false;
-    }
-    if (bclk && (!pins_is_assignable(bclk) || !pins_is_assignable(ws) || !pins_is_assignable(dout) || bclk == ws ||
-                 bclk == dout || ws == dout || bclk == hook || ws == hook || dout == hook || pin_used(pins, bclk) ||
-                 pin_used(pins, ws) || pin_used(pins, dout))) {
-        note(err, err_n, "The ringer pins in this file cannot be used.");
-        return false;
-    }
-    return true;
+    return pins_layout_check(pins, hook, bclk, ws, dout, err, err_n) == NULL;
 }
 
 static const cfg_wifi_t *find_wifi(const cfg_wifi_t *list, int n, const char *ssid)
@@ -400,10 +370,14 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     const int nsaved = config_wifi_get(saved, CFG_MAX_WIFI);
     app_cfg_t *next = cur; /* overlay in place, then write the sections that arrived */
     bool do_wifi = false, do_contacts = false, do_pins = false, do_hook = false, do_ring = false;
+    bool do_dial = false;
+    bool do_tone = false;
+    bool do_boost = false;
+    bool do_tx = false;
     bool do_low = false;
     bool do_bed = false, do_secret = false, do_lang = false, do_min = false, do_em = false;
-    bool do_account = false, do_key = false, do_policy = false, do_prog = false;
-    bool sip_pass_set = false, key_secret_set = false, smtp_pass_set = false;
+    bool do_account = false, do_policy = false, do_prog = false;
+    bool sip_pass_set = false, smtp_pass_set = false;
     int nnew = 0;
     bool ok = true;
 
@@ -502,6 +476,52 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
             next->hook_gpio = (uint8_t)gpio;
             next->hook_nc = nc;
             do_hook = true;
+        }
+    }
+    if (ok && field(root, "dial_common_3v3")) {
+        bool dial = next->dial_common_3v3;
+        bool have = false;
+        if (!take_bool(root, "dial_common_3v3", &dial, &have, err, err_n, "Dial common on 3.3 V")) {
+            ok = false;
+        } else if (have) {
+            next->dial_common_3v3 = dial;
+            do_dial = true;
+        }
+    }
+    if (ok && field(root, "mic_test_tone")) {
+        bool tone = next->mic_test_tone;
+        bool have = false;
+        if (!take_bool(root, "mic_test_tone", &tone, &have, err, err_n, "Send test tone instead of mic")) {
+            ok = false;
+        } else if (have) {
+            next->mic_test_tone = tone;
+            do_tone = true;
+        }
+    }
+    if (ok && field(root, "mic_boost_db")) {
+        int db = next->mic_boost_db;
+        bool have = false;
+        if (!take_int(root, "mic_boost_db", &db, &have, 0, 12, err, err_n, "Mic boost")) {
+            ok = false;
+        } else if (have && db != 0 && db != 3 && db != 6 && db != 9 && db != 12) {
+            note(err, err_n, "Mic boost is 0, +3, +6, +9, or +12 dB.");
+            ok = false;
+        } else if (have) {
+            next->mic_boost_db = (uint8_t)db;
+            do_boost = true;
+        }
+    }
+    if (ok && field(root, "wifi_power")) {
+        char name[16];
+        bool have = false;
+        if (!take_str(root, "wifi_power", name, sizeof(name), &have, err, err_n, "Wi-Fi power")) {
+            ok = false;
+        } else if (have && config_wifi_tx_power_from_name(name) < 0) {
+            note(err, err_n, "Wi-Fi power is Full, Medium, or Low.");
+            ok = false;
+        } else if (have) {
+            next->wifi_tx_power = (uint8_t)config_wifi_tx_power_from_name(name);
+            do_tx = true;
         }
     }
     if (ok && field(root, "ringer")) {
@@ -639,10 +659,10 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     if (ok && field(root, "twilio")) {
         const cJSON *t = field(root, "twilio");
         char prev_user[33];
-        char prev_key[40];
         memcpy(prev_user, next->sip_user, sizeof(prev_user));
-        memcpy(prev_key, next->key_sid, sizeof(prev_key));
         int prog = next->call_program;
+        /* key_sid, key_secret, svc_sid and env_sid in an older file are
+         * ignored. This phone keeps the key already in NVS. */
         if (!cJSON_IsObject(t) ||
             !take_str(t, "account_sid", next->account_sid, sizeof(next->account_sid), NULL, err, err_n, "The Account SID") ||
             !take_str(t, "sip_domain", next->sip_domain, sizeof(next->sip_domain), NULL, err, err_n, "The SIP domain") ||
@@ -652,10 +672,6 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
             !take_int(t, "call_program", &prog, NULL, 0, 255, err, err_n, "The call program") ||
             !take_bool(t, "dedicated", &next->tw_dedicated, NULL, err, err_n, "The dedicated-account choice") ||
             !take_bool(t, "stir_allow_c", &next->stir_allow_c, NULL, err, err_n, "The caller-ID choice") ||
-            !take_str(t, "key_sid", next->key_sid, sizeof(next->key_sid), NULL, err, err_n, "The numbers key") ||
-            !take_str(t, "key_secret", next->key_secret, sizeof(next->key_secret), &key_secret_set, err, err_n, "The numbers key") ||
-            !take_str(t, "svc_sid", next->svc_sid, sizeof(next->svc_sid), NULL, err, err_n, "The service") ||
-            !take_str(t, "env_sid", next->env_sid, sizeof(next->env_sid), NULL, err, err_n, "The environment") ||
             !take_bool(t, "provisioned", &next->provisioned, NULL, err, err_n, "Whether the phone is set up")) {
             ok = false;
         } else if (strcmp(prev_user, next->sip_user) != 0 && !sip_pass_set) {
@@ -664,13 +680,9 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
         } else if (next->provisioned && !next->sip_pass[0]) {
             note(err, err_n, "This backup says the phone is set up, and it has no SIP password. Export again with Include passwords.");
             ok = false;
-        } else if (strcmp(prev_key, next->key_sid) != 0 && next->key_sid[0] && !key_secret_set) {
-            note(err, err_n, "This backup changes the numbers key and has no key secret. Export again with Include passwords.");
-            ok = false;
         } else {
             next->call_program = (uint8_t)prog;
             do_account = true;
-            do_key = true;
             do_policy = true;
             do_prog = true;
         }
@@ -710,6 +722,24 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
         note(err, err_n, "The hook and ringer could not be saved. Try again.");
         ok = false;
     }
+    if (ok && do_dial && config_set_dial_common_3v3(next->dial_common_3v3) != ESP_OK) {
+        note(err, err_n, "The dial common option could not be saved. Try again.");
+        ok = false;
+    }
+    if (ok && do_tone && config_set_mic_test_tone(next->mic_test_tone) != ESP_OK) {
+        note(err, err_n, "The mic test tone could not be saved. Try again.");
+        ok = false;
+    }
+    if (ok && do_boost && config_set_mic_boost_db(next->mic_boost_db) != ESP_OK) {
+        note(err, err_n, "The mic boost could not be saved. Try again.");
+        ok = false;
+    }
+    if (ok && do_tx && config_set_wifi_tx_power(next->wifi_tx_power) != ESP_OK) {
+        note(err, err_n, "The Wi-Fi power could not be saved. Try again.");
+        ok = false;
+    } else if (ok && do_tx) {
+        wifi_apply_tx_power();
+    }
     if (ok && do_ring && config_set_ring(next->ring_tone, next->ring_vol) != ESP_OK) {
         note(err, err_n, "The ringtone could not be saved. Try again.");
         ok = false;
@@ -736,10 +766,6 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
     }
     if (ok && do_em && config_set_emergency_taps(next->emerg_taps) != ESP_OK) {
         note(err, err_n, "The emergency presses could not be saved. Try again.");
-        ok = false;
-    }
-    if (ok && do_key && config_set_twilio_key(next->key_sid, next->key_secret, next->svc_sid, next->env_sid) != ESP_OK) {
-        note(err, err_n, "The numbers key could not be saved. Try again.");
         ok = false;
     }
     if (ok && do_policy && config_set_call_policy(next->tw_dedicated, next->stir_allow_c) != ESP_OK) {

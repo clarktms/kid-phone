@@ -42,6 +42,16 @@
  *   POST /api/wifi/remove  {ssid, confirm}: forget one; the network the phone
  *                          is on needs confirm: true, the last one is refused
  *
+ *   GET  /log              recent firmware log (same lines as the serial port)
+ *   GET  /api/log?since=   {"seq", "gap", "text"} bytes after since
+ *   POST /api/log/clear    {} drops the retained log
+ *   GET  /hwtest           button and light test page
+ *   GET  /api/hwtest       live button, hook and light state; keeps the test
+ *                          going. Presses are counted and do not place calls
+ *   POST /api/hwtest       {"op":"led","index":n,"on":bool} or {"op":"all","on"}
+ *                          or {"op":"chase","on"} or {"op":"leave"}. Leave, or
+ *                          a few seconds with no GET, puts the lights back
+ *
  * No secret is ever returned (the Twilio token, SIP password, key secret or
  * the email app password). POST bodies must be application/json, which a
  * cross-site page cannot send without a CORS preflight this server never

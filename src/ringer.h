@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Start the ringer task. Call once from app_main. */
@@ -43,3 +44,11 @@ bool ringer_earpiece(void);
 /* One 16 kHz mono sample from that feed. False when the feed is empty.
  * The audio task calls this. */
 bool ringer_monitor_pop(int16_t *sample);
+
+/* Loudspeaker for a connected call. Off at the start of every call, and
+ * again when the call ends. The USB mic stays the mic. Needs a ringer. */
+bool speaker_on(void);
+/* Flip it. False if the call is not connected or there is no amplifier. */
+bool speaker_toggle(void);
+/* 8 kHz mono from the call's decoded far end. The ringer task plays it. */
+void speaker_rx_push(const int16_t *pcm, size_t n);

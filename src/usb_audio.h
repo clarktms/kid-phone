@@ -41,3 +41,10 @@ ua_state_t *usb_audio_state(void);
 
 /* True while the handset's earpiece or mic stream is running. */
 bool usb_audio_handset_connected(void);
+
+/* The mic delivered samples. Clears the silent-stream restart limit. */
+void usb_audio_mic_heard(void);
+
+/* No mic samples for a second of a call: resubmit the isoc IN transfers
+ * and send the sampling-frequency request again. A few tries, then stop. */
+void usb_audio_mic_kick(void);

@@ -19,8 +19,10 @@ static inline int16_t clamp16(float v)
     return (int16_t)lrintf(v);
 }
 
-/* Blackman-windowed sinc low-pass, unity DC gain, then scaled by gain. */
-static void design_lowpass(float *h, int taps, float fs, float fc, float gain)
+/* Windowed sinc, unity DC gain, then scaled by gain.
+ * hamming: shorter transition (about 3.3/N cycles) for the decimator.
+ * blackman: the interpolator, about 5.5/N cycles. */
+static void design_lowpass(float *h, int taps, float fs, float fc, float gain, bool hamming)
 {
     const float wc = fc / fs; /* normalized, cycles per sample */
     const int m = taps - 1;
@@ -28,7 +30,8 @@ static void design_lowpass(float *h, int taps, float fs, float fc, float gain)
     for (int i = 0; i < taps; i++) {
         double x = i - m / 2.0;
         double s = (x == 0.0) ? 2.0 * wc : sin(2.0 * M_PI * wc * x) / (M_PI * x);
-        double w = 0.42 - 0.5 * cos(2.0 * M_PI * i / m) + 0.08 * cos(4.0 * M_PI * i / m);
+        double w = hamming ? (0.54 - 0.46 * cos(2.0 * M_PI * i / m))
+                           : (0.42 - 0.5 * cos(2.0 * M_PI * i / m) + 0.08 * cos(4.0 * M_PI * i / m));
         h[i] = (float)(s * w);
         sum += h[i];
     }
@@ -37,7 +40,8 @@ static void design_lowpass(float *h, int taps, float fs, float fc, float gain)
     }
 }
 
-static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz, float gain)
+static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz, float gain, int taps, bool hamming,
+                       bool multiple_of_ratio)
 {
     memset(r, 0, sizeof(*r));
     if (ratio < 1 || fs_high <= 0.0f || cutoff_hz <= 0.0f || cutoff_hz >= fs_high / 2.0f) {
@@ -47,26 +51,52 @@ static bool common_init(resampler_t *r, int ratio, float fs_high, float cutoff_h
     if (ratio == 1) {
         return true; /* passthrough, no buffers */
     }
-    r->taps = 32 * ratio + 1;
+    if (multiple_of_ratio) {
+        if (taps < ratio) {
+            taps = ratio;
+        }
+        taps -= taps % ratio;
+        if (taps < ratio) {
+            taps = ratio;
+        }
+    } else {
+        if (taps < 3) {
+            taps = 3;
+        }
+        if ((taps & 1) == 0) {
+            taps++;
+        }
+    }
+    r->taps = taps;
     r->coef = calloc(r->taps, sizeof(float));
     r->hist = calloc(2 * r->taps, sizeof(float));
     if (!r->coef || !r->hist) {
         resampler_deinit(r);
         return false;
     }
-    design_lowpass(r->coef, r->taps, fs_high, cutoff_hz, gain);
+    design_lowpass(r->coef, r->taps, fs_high, cutoff_hz, gain, hamming);
     return true;
 }
 
 bool resampler_decim_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz)
 {
-    return common_init(r, ratio, fs_high, cutoff_hz, 1.0f);
+    /* 21 taps on each of the N phases (126 taps at 48 kHz -> 8 kHz). A
+     * 441-tap Blackman rang for several milliseconds and made speech sound
+     * hollow. Hamming at this length is a few percent of one core, and the
+     * history below carries the phase across blocks. */
+    int n = ratio < 1 ? 1 : ratio;
+    int taps = 21 * n;
+    if (taps > 126) {
+        taps = 126;
+    }
+    return common_init(r, ratio, fs_high, cutoff_hz, 1.0f, taps, true, true);
 }
 
 bool resampler_interp_init(resampler_t *r, int ratio, float fs_high, float cutoff_hz)
 {
     /* Zero-stuffing divides the signal energy by N, so the filter gains N. */
-    return common_init(r, ratio, fs_high, cutoff_hz, (float)ratio);
+    int taps = ratio <= 1 ? 1 : 32 * ratio + 1;
+    return common_init(r, ratio, fs_high, cutoff_hz, (float)ratio, taps, false, false);
 }
 
 void resampler_deinit(resampler_t *r)
@@ -84,6 +114,14 @@ void resampler_reset(resampler_t *r)
     }
     r->pos = 0;
     r->phase = 0;
+    r->clips = 0;
+}
+
+uint32_t resampler_take_clips(resampler_t *r)
+{
+    uint32_t n = r->clips;
+    r->clips = 0;
+    return n;
 }
 
 /* Push one sample into the mirrored history. */
@@ -117,12 +155,26 @@ size_t resampler_decim_process(resampler_t *r, const int16_t *in, size_t n_in, i
         memcpy(out, in, n_in * sizeof(int16_t));
         return n_in;
     }
+    /* Polyphase: one inner product per N input samples, from the same
+     * coefficients. r->phase and r->hist survive across calls, so a block
+     * boundary does not restart the filter. */
+    const int per = r->taps / r->ratio;
     size_t n_out = 0;
     for (size_t i = 0; i < n_in; i++) {
         push(r, (float)in[i]);
         if (++r->phase == r->ratio) {
             r->phase = 0;
-            out[n_out++] = clamp16(dot(r));
+            float y = 0.0f;
+            const float *x = &r->hist[r->pos];
+            for (int m = 0; m < per; m++) {
+                for (int p = 0; p < r->ratio; p++) {
+                    y += x[m * r->ratio + p] * r->coef[m * r->ratio + p];
+                }
+            }
+            if (y > 32767.0f || y < -32768.0f) {
+                r->clips++;
+            }
+            out[n_out++] = clamp16(y);
         }
     }
     return n_out;

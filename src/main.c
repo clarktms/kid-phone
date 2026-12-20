@@ -10,7 +10,10 @@
  *   idle, press i             call contact i (a spoken prompt, then a short
  *                             busy tone, if it is bedtime, the slot is empty
  *                             or the contact is outside their available hours)
- *   in a call, press any      hang up (CANCEL while ringing, BYE when answered)
+ *   in a call, press any      hang up (CANCEL while ringing, BYE when answered).
+ *                             Once the call is connected, the hang-up waits
+ *                             for the release. Holding any button 2 s toggles
+ *                             the loudspeaker and does not hang up.
  *   incoming, no hook switch  press any button to answer
  * A hook switch (NVS hook_gpio, switch to GND, internal pull-up) changes that:
  *   on hook                   buttons do nothing; the earpiece is silent
@@ -28,7 +31,9 @@
  *                             starts a secret for that contact
  *   dedicated                 idle: a press starts a secret (no number)
  *   while recording           a press of the same button stops it
- * In a call every button still hangs up on the press edge.
+ * In a call every button still hangs up. Before the call is connected that
+ * is the press itself. Once connected, a short press hangs up on the release
+ * and a 2 s hold toggles the loudspeaker instead.
  * Emergency override (off unless the parent sets a count, config_emergency_taps):
  *   the same button pressed that many times, each press within
  *   APP_EMERGENCY_GAP_MS of the last, calls that person even at bedtime or
@@ -55,6 +60,10 @@
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "approve_call.h"
+#include "boot_diag.h"
+#include "hwtest.h"
+#include "log_buf.h"
 #include "health.h"
 #include "hook.h"
 #include "audio_engine.h"
@@ -488,15 +497,18 @@ static void on_press_idle(int idx)
         return;
     }
     /* Bedtime first: whatever else is wrong, the child only needs to hear
-     * that it is sleep time. Off until the clock has synced. */
-    cfg_bedtime_t bed;
-    bedtime_state_t bst;
-    config_get_bedtime(&bed);
-    schedule_bedtime_eval(&bed, &bst);
-    if (bst.active) {
-        ESP_LOGI(TAG, "BUTTON %d: bedtime, busy tone", idx);
-        refuse(idx, PROMPT_SLEEP_TIME, APP_SHORT_BUSY_MS);
-        return;
+     * that it is sleep time. Off until the clock has synced. Grownup mode
+     * is a normal phone and does not use bedtime or contact hours. */
+    if (!config_is_grownup()) {
+        cfg_bedtime_t bed;
+        bedtime_state_t bst;
+        config_get_bedtime(&bed);
+        schedule_bedtime_eval(&bed, &bst);
+        if (bst.active) {
+            ESP_LOGI(TAG, "BUTTON %d: bedtime, busy tone", idx);
+            refuse(idx, PROMPT_SLEEP_TIME, APP_SHORT_BUSY_MS);
+            return;
+        }
     }
     if (!wifi_is_connected()) {
         ESP_LOGW(TAG, "BUTTON %d: no WiFi yet, cannot call", idx);
@@ -514,15 +526,17 @@ static void on_press_idle(int idx)
         refuse(idx, PROMPT_NOT_READY, APP_SHORT_BUSY_MS);
         return;
     }
-    sched_state_t st;
-    schedule_eval(&c.sched, &st);
-    if (!st.available) {
-        ESP_LOGI(TAG, "BUTTON %d: %s is outside their available hours, busy tone", idx, c.name);
-        refuse(idx, PROMPT_UNAVAILABLE, APP_SHORT_BUSY_MS);
-        return;
-    }
-    if (st.scheduled && !schedule_time_synced()) {
-        ESP_LOGW(TAG, "BUTTON %d: clock not synced, calling without checking the schedule", idx);
+    if (!config_is_grownup()) {
+        sched_state_t st;
+        schedule_eval(&c.sched, &st);
+        if (!st.available) {
+            ESP_LOGI(TAG, "BUTTON %d: %s is outside their available hours, busy tone", idx, c.name);
+            refuse(idx, PROMPT_UNAVAILABLE, APP_SHORT_BUSY_MS);
+            return;
+        }
+        if (st.scheduled && !schedule_time_synced()) {
+            ESP_LOGW(TAG, "BUTTON %d: clock not synced, calling without checking the schedule", idx);
+        }
     }
     ESP_LOGI(TAG, "BUTTON %d: call %s", idx, c.name);
     atomic_store(&s_test_mode, -1); /* back to the normal idle sound after the call */
@@ -596,9 +610,10 @@ void app_factory_reset(const char *source)
     health_restart("factory");
 }
 
-/* Debounced active-low input, polled every APP_BUTTON_POLL_MS. Returns +1 on
- * the press edge, -1 on the release edge, 0 otherwise. The level must be
- * stable for APP_BUTTON_DEBOUNCE_MS before it counts. */
+/* Debounced input, polled every APP_BUTTON_POLL_MS. pins_button_sense()
+ * returns 0 for pressed, including a dial button with the 3.3 V common.
+ * Returns +1 on the press edge, -1 on the release edge, 0 otherwise. The
+ * level must be stable for APP_BUTTON_DEBOUNCE_MS before it counts. */
 typedef struct {
     int gpio;
     int stable;   /* debounced level, 1 = released */
@@ -609,7 +624,7 @@ typedef struct {
 
 static int button_debounce(button_t *b)
 {
-    int raw = gpio_get_level(b->gpio);
+    int raw = pins_button_sense(b->gpio);
     if (raw == b->last_raw) {
         if (b->same_ms < APP_BUTTON_DEBOUNCE_MS) {
             b->same_ms += APP_BUTTON_POLL_MS;
@@ -635,29 +650,60 @@ static int button_debounce(button_t *b)
 /*
  * Contact buttons. Secret mode off (the default, and every phone before
  * 0.6.0): one action per press, on the press edge. Idle: call that contact
- * (subject to the prompt / cooldown / schedule rules). In a call: hang up.
- * Holding does nothing more, and a held button never repeats: the next
- * action needs a release and a new press.
+ * (subject to the prompt / cooldown / schedule rules). Before a call is
+ * connected: hang up. Once connected, a short press hangs up on the release.
+ * Holding any contact button for APP_SPEAKER_HOLD_MS toggles the loudspeaker
+ * and the release does not also hang up. A held button never repeats: the
+ * next action needs a release and a new press.
  *
  * Secret mode dedicated: idle, a press starts a secret. Long press: idle,
  * the press only arms the button; released before APP_SECRET_HOLD_MS it
  * calls, held that long it starts a secret (and the release then does
- * nothing). In every mode a press during a call hangs up, and a press while
- * a secret is going goes to secret_press() (stops the recording on its own
- * button, ignored on the others). Outside a secret every press edge is
- * counted in a run first (run_press), which may swallow it.
+ * nothing). A press while a secret is going goes to secret_press() (stops
+ * the recording on its own button, ignored on the others). Outside a secret
+ * every press edge is counted in a run first (run_press), which may swallow it.
  */
 static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
 {
+    /* A connected-call press. Armed on the way down. Eaten if it was held
+     * long enough to toggle the speaker; otherwise the release hangs up. */
+    static bool spk_arm[CFG_MAX_CONTACTS];
+    static bool spk_ate[CFG_MAX_CONTACTS];
     const int edge = button_debounce(b);
+    /* The button-test page is open: count the click, do not call. */
+    if (hwtest_active()) {
+        if (edge == 1) {
+            hwtest_note_press(idx);
+        }
+        return;
+    }
     /* Handset down: the buttons do nothing, including emergency and secrets.
      * Debounce still runs so a button held under the handset is not a press
      * the moment it is lifted. */
     if (atomic_load(&s_hook_on) == 1) {
         *armed = false;
+        spk_arm[idx] = false;
+        spk_ate[idx] = false;
+        return;
+    }
+    /* A press while the handset is asking about a new number hangs up:
+     * the number is not added and the call is not placed. */
+    if (edge == 1 && approve_call_busy()) {
+        ESP_LOGI(TAG, "BUTTON %d: cancel the approval prompt", idx);
+        approve_call_cancel();
+        *armed = false;
         return;
     }
     if (edge == -1) {
+        if (spk_arm[idx]) {
+            const bool hang = !spk_ate[idx] && sip_call_state() == CALL_IN_CALL;
+            spk_arm[idx] = false;
+            spk_ate[idx] = false;
+            if (hang) {
+                ESP_LOGI(TAG, "BUTTON %d: hang up (state %s)", idx, sip_call_state_name(sip_call_state()));
+                sip_call_hangup();
+            }
+        }
         if (*armed) {
             *armed = false;
             if (sip_call_state() == CALL_IDLE && !secret_active()) {
@@ -667,6 +713,13 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         return;
     }
     if (edge != 1) {
+        if (spk_arm[idx] && !spk_ate[idx] && b->stable == 0 && b->held_ms >= APP_SPEAKER_HOLD_MS &&
+            sip_call_state() == CALL_IN_CALL) {
+            spk_ate[idx] = true;
+            if (speaker_toggle()) {
+                contact_leds_confirm(speaker_on() ? 2 : 1);
+            }
+        }
         if (*armed && b->stable == 0 && b->held_ms >= APP_SECRET_HOLD_MS) {
             *armed = false;
             s_run.slot = -1; /* a hold is not a quick press: the run is over */
@@ -681,6 +734,12 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         s_run.slot = -1;
     } else if (run_press(idx)) {
         return; /* part of a run that started a call, or is spent */
+    }
+    if (sip_call_state() == CALL_IN_CALL) {
+        /* Hang up on the release, unless the hold toggles the speaker. */
+        spk_arm[idx] = true;
+        spk_ate[idx] = false;
+        return;
     }
     if (sip_call_state() == CALL_INCOMING) {
         /* No hook, or already off-hook: a button answers. It must not hang
@@ -750,7 +809,7 @@ static void load_buttons(button_t *btn, int *count, uint32_t changed, bool live)
         if (i >= p.count) {
             btn[i] = (button_t){.gpio = -1, .stable = 1, .last_raw = 1};
         } else if ((changed >> i) & 1) {
-            const int level = live ? (gpio_get_level(p.button[i]) ? 1 : 0) : 1;
+            const int level = live ? pins_button_sense(p.button[i]) : 1;
             btn[i] = (button_t){.gpio = p.button[i], .stable = level, .last_raw = level};
         }
     }
@@ -843,11 +902,19 @@ static void hook_enforce(button_t *hook)
             const bool on = hook_level_on_hook(hook->stable, s_hook_nc);
             atomic_store(&s_hook_on, on ? 1 : 0);
             ESP_LOGI(TAG, "hook %s", on ? "on" : "off");
-            if (!on && sip_call_state() == CALL_INCOMING) {
+            if (hwtest_active()) {
+                hwtest_note_hook_edge();
+            } else if (!on && sip_call_state() == CALL_INCOMING) {
                 ESP_LOGI(TAG, "hook off: answer");
                 sip_call_answer();
+            } else if (on && approve_call_busy()) {
+                ESP_LOGI(TAG, "hook on during the approval prompt");
+                approve_call_cancel();
             }
         }
+    }
+    if (hwtest_active()) {
+        return;
     }
     const int on = atomic_load(&s_hook_on);
     const call_state_t cs = sip_call_state();
@@ -892,6 +959,7 @@ static void button_task(void *arg)
         sec_mode[i] = config_slot_secret(i, NULL, 0);
     }
     uint32_t pins_gen = config_generation();
+    bool dial_3v3 = config_dial_common_3v3();
     int gen_poll = 0;
     button_t hook = {.gpio = -1, .stable = 1, .last_raw = 1};
     hook_configure(&hook);
@@ -920,11 +988,17 @@ static void button_task(void *arg)
                 cfg_pins_t want, live;
                 config_get_pins(&want);
                 pins_applied(&live);
+                const bool dial_now = config_dial_common_3v3();
                 /* Drop the amplifier before a pin it uses can become a button. */
                 ringer_release();
-                if (memcmp(&want, &live, sizeof(want)) != 0) {
+                if (memcmp(&want, &live, sizeof(want)) != 0 || dial_now != dial_3v3) {
                     ESP_LOGI(TAG, "pins changed on the setup page: applying");
-                    const uint32_t changed = pins_apply(&want, hardware_keep());
+                    uint32_t changed = pins_apply(&want, hardware_keep());
+                    if (dial_now != dial_3v3) {
+                        /* Pull direction changed: re-read every button. */
+                        changed = UINT32_MAX;
+                    }
+                    dial_3v3 = dial_now;
                     load_buttons(btn, &nbtn, changed, true);
                     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
                         if ((changed >> i) & 1) {
@@ -951,15 +1025,19 @@ static void button_task(void *arg)
             contact_button_poll(i, &btn[i], sec_mode[i], &armed[i]);
         }
         boot_button_poll(&boot);
+        approve_call_poll();
         vTaskDelay(pdMS_TO_TICKS(APP_BUTTON_POLL_MS));
     }
 }
 
 void app_main(void)
 {
+    boot_diag_prepare();
+    log_buf_install();
     ESP_LOGI(TAG, "kid_phone: button i calls contact i");
-    ESP_LOGI(TAG, "Buttons (to GND): press = call / hang up, holding does nothing (secret message buttons: "
-                  "hold %d ms or press a dedicated one = record, press again = stop)", APP_SECRET_HOLD_MS);
+    ESP_LOGI(TAG, "Buttons (to GND): press = call / hang up, hold %d ms during a call = speaker "
+                  "(secret message buttons: hold %d ms or press a dedicated one = record, press again = stop)",
+             APP_SPEAKER_HOLD_MS, APP_SECRET_HOLD_MS);
     ESP_LOGI(TAG, "BOOT (GPIO %d): short press while idle = cycle test modes A-D, hold %d ms = factory reset",
              APP_BOOT_GPIO, APP_FACTORY_RESET_MS);
 

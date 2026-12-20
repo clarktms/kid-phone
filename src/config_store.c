@@ -1,15 +1,19 @@
 #include "config_store.h"
 
+#include <stdatomic.h>
 #include <string.h>
+#include <time.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "call_allow.h"
 #include "ringtone.h"
 #include "pins.h"
 #include "prompts.h"
@@ -24,7 +28,20 @@ static const char *NS = "kidphone";
 
 static app_cfg_t s_cfg;
 static SemaphoreHandle_t s_lock;
+static SemaphoreHandle_t s_persist;
+static TaskHandle_t s_flush;
+static _Atomic bool s_policy_dirty;
 static uint32_t s_gen;
+
+/* Call policy. RAM is what the SIP task reads. NVS is written from the HTTP
+ * task or from s_flush, never from the SIP task (its stack is in PSRAM). */
+static bool s_grownup;
+static bool s_out_any;
+static bool s_in_any;
+static uint8_t s_approve; /* 0 = derive from the older mode keys */
+static cfg_extra_t s_extra[CFG_MAX_EXTRA];
+static cfg_blocked_t s_blocked[CFG_MAX_BLOCKED];
+static void policy_flush_task(void *arg);
 
 /* Saved WiFi networks, oldest first, packed from index 0. */
 static cfg_wifi_t s_wifi[CFG_MAX_WIFI];
@@ -255,6 +272,12 @@ static void load_secret(nvs_handle_t h, cfg_secret_t *s)
 static void load(void)
 {
     memset(&s_cfg, 0, sizeof(s_cfg));
+    memset(s_extra, 0, sizeof(s_extra));
+    memset(s_blocked, 0, sizeof(s_blocked));
+    s_grownup = false;
+    s_out_any = false;
+    s_in_any = false;
+    s_approve = 0;
     mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
     s_nwifi = 0;
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
@@ -263,6 +286,8 @@ static void load(void)
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
+    s_cfg.mic_boost_db = 9;
+    s_cfg.wifi_tx_power = 2;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }
@@ -368,6 +393,27 @@ static void load(void)
     uint8_t hn = 0;
     nvs_get_u8(h, "hook_nc", &hn);
     s_cfg.hook_nc = s_cfg.hook_gpio && hn == 1;
+    /* Missing = dial common still on GND. */
+    uint8_t d3 = 0;
+    nvs_get_u8(h, "dial_3v3", &d3);
+    s_cfg.dial_common_3v3 = d3 == 1;
+    uint8_t mt = 0;
+    nvs_get_u8(h, "mic_tone", &mt);
+    s_cfg.mic_test_tone = mt == 1;
+    /* A saved choice, including 0 and the old +6 default, wins. +9 is only
+     * for a phone that has never stored mic_db. */
+    uint8_t mb = 9;
+    if (nvs_get_u8(h, "mic_db", &mb) != ESP_OK || (mb != 0 && mb != 3 && mb != 6 && mb != 9 && mb != 12)) {
+        mb = 9;
+    }
+    s_cfg.mic_boost_db = mb;
+    /* A saved choice, including Full, wins. Low is only for a phone that
+     * has never stored wifi_pwr. */
+    uint8_t wp = 2;
+    if (nvs_get_u8(h, "wifi_pwr", &wp) != ESP_OK || wp > 2) {
+        wp = 2;
+    }
+    s_cfg.wifi_tx_power = wp;
     uint8_t rb = 0, rw = 0, rd = 0;
     nvs_get_u8(h, "ring_bclk", &rb);
     nvs_get_u8(h, "ring_ws", &rw);
@@ -395,6 +441,30 @@ static void load(void)
     /* Only trust the flag if the SIP account and a contact are really there. */
     s_cfg.provisioned = p == 1 && s_cfg.sip_domain[0] && s_cfg.sip_user[0] && s_cfg.sip_pass[0] &&
                         config_any_contact(s_cfg.contacts);
+    uint8_t mode = 0;
+    if (nvs_get_u8(h, "pmode", &mode) == ESP_OK) {
+        s_grownup = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "outany", &mode) == ESP_OK) {
+        s_out_any = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "inany", &mode) == ESP_OK) {
+        s_in_any = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "approve", &mode) == ESP_OK && mode >= 1 && mode <= 3) {
+        s_approve = mode;
+    }
+    size_t nb = sizeof(s_extra);
+    if (nvs_get_blob(h, "extras", s_extra, &nb) != ESP_OK || nb != sizeof(s_extra)) {
+        memset(s_extra, 0, sizeof(s_extra));
+    }
+    nb = sizeof(s_blocked);
+    if (nvs_get_blob(h, "blocked", s_blocked, &nb) != ESP_OK || nb != sizeof(s_blocked)) {
+        memset(s_blocked, 0, sizeof(s_blocked));
+    }
     nvs_close(h);
 }
 
@@ -741,6 +811,15 @@ void config_store_init(void)
     } else {
         ESP_LOGI(TAG, "bedtime: off");
     }
+    s_persist = xSemaphoreCreateMutex();
+    assert(s_persist);
+    if (xTaskCreate(policy_flush_task, "cfgflush", 3072, NULL, 2, &s_flush) != pdPASS) {
+        ESP_LOGE(TAG, "call-policy flush task failed");
+        s_flush = NULL;
+    }
+    char code[4];
+    config_call_policy_code(code);
+    ESP_LOGI(TAG, "calls: %s", s_grownup ? code : "kid");
 }
 
 void config_get(app_cfg_t *out)
@@ -1337,6 +1416,202 @@ esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, 
     return ESP_OK;
 }
 
+bool config_dial_common_3v3(void)
+{
+    lock();
+    const bool on = s_cfg.dial_common_3v3;
+    unlock();
+    return on;
+}
+
+esp_err_t config_set_dial_common_3v3(bool on)
+{
+    lock();
+    const bool cur = s_cfg.dial_common_3v3;
+    unlock();
+    if (cur == on) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = on ? nvs_set_u8(h, "dial_3v3", 1) : erase_key(h, "dial_3v3");
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.dial_common_3v3 = on;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving dial common failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+bool config_mic_test_tone(void)
+{
+    lock();
+    const bool on = s_cfg.mic_test_tone;
+    unlock();
+    return on;
+}
+
+esp_err_t config_set_mic_test_tone(bool on)
+{
+    lock();
+    const bool cur = s_cfg.mic_test_tone;
+    unlock();
+    if (cur == on) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = on ? nvs_set_u8(h, "mic_tone", 1) : erase_key(h, "mic_tone");
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.mic_test_tone = on;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the mic test tone failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+static bool mic_boost_ok(uint8_t db)
+{
+    return db == 0 || db == 3 || db == 6 || db == 9 || db == 12;
+}
+
+uint8_t config_mic_boost_db(void)
+{
+    lock();
+    const uint8_t db = s_cfg.mic_boost_db;
+    unlock();
+    return mic_boost_ok(db) ? db : 9;
+}
+
+esp_err_t config_set_mic_boost_db(uint8_t db)
+{
+    if (!mic_boost_ok(db)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const uint8_t cur = s_cfg.mic_boost_db;
+    unlock();
+    if (cur == db) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u8(h, "mic_db", db);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.mic_boost_db = db;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the mic boost failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+const char *config_wifi_tx_power_name(uint8_t mode)
+{
+    switch (mode) {
+    case 1:
+        return "medium";
+    case 2:
+        return "low";
+    default:
+        return "full";
+    }
+}
+
+int config_wifi_tx_power_from_name(const char *name)
+{
+    if (!name) {
+        return -1;
+    }
+    if (strcmp(name, "full") == 0) {
+        return 0;
+    }
+    if (strcmp(name, "medium") == 0) {
+        return 1;
+    }
+    if (strcmp(name, "low") == 0) {
+        return 2;
+    }
+    return -1;
+}
+
+uint8_t config_wifi_tx_power(void)
+{
+    lock();
+    const uint8_t mode = s_cfg.wifi_tx_power;
+    unlock();
+    return mode <= 2 ? mode : 2;
+}
+
+esp_err_t config_set_wifi_tx_power(uint8_t mode)
+{
+    if (mode > 2) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const uint8_t cur = s_cfg.wifi_tx_power;
+    unlock();
+    if (cur == mode) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_u8(h, "wifi_pwr", mode);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.wifi_tx_power = mode;
+        s_gen++;
+    }
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the Wi-Fi power failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 esp_err_t config_set_ring(uint8_t tone, uint8_t volume)
 {
     if (!ring_tone_valid(tone) || volume > RING_VOL_MAX) {
@@ -1483,6 +1758,12 @@ esp_err_t config_factory_reset(void)
         nvs_close(h);
     }
     lock();
+    s_grownup = false;
+    s_out_any = false;
+    s_in_any = false;
+    s_approve = 0;
+    memset(s_extra, 0, sizeof(s_extra));
+    memset(s_blocked, 0, sizeof(s_blocked));
     mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
     mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
     s_nwifi = 0;
@@ -1492,6 +1773,8 @@ esp_err_t config_factory_reset(void)
     s_cfg.ring_tone = RING_TONE_CLASSIC;
     s_cfg.ring_vol = RING_VOL_DEFAULT;
     s_cfg.ring_low = true;
+    s_cfg.mic_boost_db = 9;
+    s_cfg.wifi_tx_power = 2;
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
     }
@@ -1535,4 +1818,397 @@ void config_take_boot_why(char *out, size_t len)
     erase_key(h, "boot_why");
     nvs_commit(h);
     nvs_close(h);
+}
+
+/* ---------------------------------------------------------------------------
+ * Call policy (kid / grownup, extra allow list, rejected incoming calls)
+ * ------------------------------------------------------------------------- */
+
+static bool canon_number(const char *in, char *out, size_t n)
+{
+    const call_target_kind_t kind = call_target_parse(in ? in : "", out, n);
+    return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
+}
+
+static int find_extra_locked(const char *number)
+{
+    for (int i = 0; i < CFG_MAX_EXTRA; i++) {
+        if (s_extra[i].number[0] && strcmp(s_extra[i].number, number) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int find_blocked_locked(const char *number)
+{
+    for (int i = 0; i < CFG_MAX_BLOCKED; i++) {
+        if (s_blocked[i].number[0] && strcmp(s_blocked[i].number, number) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void persist_policy(void)
+{
+    if (!s_persist) {
+        return;
+    }
+    xSemaphoreTake(s_persist, portMAX_DELAY);
+    cfg_extra_t extra[CFG_MAX_EXTRA];
+    cfg_blocked_t blocked[CFG_MAX_BLOCKED];
+    uint8_t grown, out_any, in_any, approve;
+    lock();
+    memcpy(extra, s_extra, sizeof(extra));
+    memcpy(blocked, s_blocked, sizeof(blocked));
+    grown = s_grownup ? 1 : 0;
+    out_any = s_out_any ? 1 : 0;
+    in_any = s_in_any ? 1 : 0;
+    approve = s_approve;
+    atomic_store(&s_policy_dirty, false);
+    unlock();
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        esp_err_t err = nvs_set_u8(h, "pmode", grown);
+        err |= nvs_set_u8(h, "outany", out_any);
+        err |= nvs_set_u8(h, "inany", in_any);
+        err |= nvs_set_u8(h, "approve", approve);
+        err |= nvs_set_blob(h, "extras", extra, sizeof(extra));
+        err |= nvs_set_blob(h, "blocked", blocked, sizeof(blocked));
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "call policy was not saved: %s", esp_err_to_name(err));
+        }
+    }
+    xSemaphoreGive(s_persist);
+}
+
+static void mark_policy_dirty(void)
+{
+    atomic_store(&s_policy_dirty, true);
+    if (s_flush) {
+        xTaskNotifyGive(s_flush);
+    }
+}
+
+static void policy_flush_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        do {
+            persist_policy();
+        } while (atomic_load(&s_policy_dirty));
+    }
+}
+
+bool config_is_grownup(void)
+{
+    lock();
+    const bool r = s_grownup;
+    unlock();
+    return r;
+}
+
+bool config_out_any(void)
+{
+    lock();
+    const bool r = s_grownup && s_out_any;
+    unlock();
+    return r;
+}
+
+bool config_in_any(void)
+{
+    lock();
+    const bool r = s_grownup && s_in_any;
+    unlock();
+    return r;
+}
+
+void config_call_policy_get(bool *grownup, bool *out_any, bool *in_any)
+{
+    lock();
+    if (grownup) {
+        *grownup = s_grownup;
+    }
+    if (out_any) {
+        *out_any = s_out_any;
+    }
+    if (in_any) {
+        *in_any = s_in_any;
+    }
+    unlock();
+}
+
+void config_call_policy_code(char out[4])
+{
+    lock();
+    /* Level 3 still asks before an unlisted call, but Twilio has to allow
+     * that outgoing call. Incoming stays on the saved choice. */
+    const bool out_any = s_out_any || s_approve == 3;
+    call_policy_code(s_grownup, out_any, s_in_any, out);
+    unlock();
+}
+
+esp_err_t config_set_phone_mode(bool grownup, bool out_any, bool in_any)
+{
+    lock();
+    s_grownup = grownup;
+    s_out_any = out_any;
+    s_in_any = in_any;
+    s_approve = !grownup ? 1 : (out_any ? 0 : 2);
+    s_gen++;
+    unlock();
+    persist_policy();
+    char code[4];
+    config_call_policy_code(code);
+    ESP_LOGI(TAG, "calls set to %s", code);
+    return ESP_OK;
+}
+
+int config_extra_list(cfg_extra_t *out, int max)
+{
+    if (!out || max <= 0) {
+        return 0;
+    }
+    lock();
+    int n = 0;
+    for (int i = 0; i < CFG_MAX_EXTRA && n < max; i++) {
+        if (s_extra[i].number[0]) {
+            out[n++] = s_extra[i];
+        }
+    }
+    unlock();
+    return n;
+}
+
+esp_err_t config_extra_add(const char *name, const char *number)
+{
+    char canon[20];
+    if (!canon_number(number, canon, sizeof(canon))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    char label[24];
+    memset(label, 0, sizeof(label));
+    const char *src = name && name[0] ? name : "Caller";
+    size_t i = 0;
+    while (src[i] && i + 1 < sizeof(label)) {
+        label[i] = src[i];
+        i++;
+    }
+    label[i] = '\0';
+    lock();
+    int slot = find_extra_locked(canon);
+    if (slot < 0) {
+        for (int e = 0; e < CFG_MAX_EXTRA; e++) {
+            if (!s_extra[e].number[0]) {
+                slot = e;
+                break;
+            }
+        }
+    }
+    if (slot < 0) {
+        unlock();
+        return ESP_ERR_NO_MEM;
+    }
+    memset(&s_extra[slot], 0, sizeof(s_extra[slot]));
+    memcpy(s_extra[slot].name, label, sizeof(label));
+    strlcpy(s_extra[slot].number, canon, sizeof(s_extra[slot].number));
+    s_gen++;
+    unlock();
+    persist_policy();
+    return ESP_OK;
+}
+
+esp_err_t config_extra_remove(const char *number)
+{
+    char canon[20];
+    if (!canon_number(number, canon, sizeof(canon))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const int slot = find_extra_locked(canon);
+    if (slot >= 0) {
+        memset(&s_extra[slot], 0, sizeof(s_extra[slot]));
+        s_gen++;
+    }
+    unlock();
+    if (slot >= 0) {
+        persist_policy();
+    }
+    return slot >= 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+int config_blocked_list(cfg_blocked_t *out, int max)
+{
+    if (!out || max <= 0) {
+        return 0;
+    }
+    lock();
+    int n = 0;
+    for (int i = 0; i < CFG_MAX_BLOCKED && n < max; i++) {
+        if (s_blocked[i].number[0]) {
+            out[n++] = s_blocked[i];
+        }
+    }
+    unlock();
+    return n;
+}
+
+void config_blocked_note(const char *number)
+{
+    char canon[20];
+    if (!canon_number(number, canon, sizeof(canon))) {
+        return;
+    }
+    uint32_t now = 0;
+    const time_t t = time(NULL);
+    if (t > 1700000000) {
+        now = (uint32_t)t;
+    }
+    lock();
+    int slot = find_blocked_locked(canon);
+    if (slot < 0) {
+        for (int i = 0; i < CFG_MAX_BLOCKED; i++) {
+            if (!s_blocked[i].number[0]) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0) {
+        slot = 0;
+        for (int i = 1; i < CFG_MAX_BLOCKED; i++) {
+            if (s_blocked[i].last_unix < s_blocked[slot].last_unix) {
+                slot = i;
+            }
+        }
+        memset(&s_blocked[slot], 0, sizeof(s_blocked[slot]));
+    }
+    if (!s_blocked[slot].number[0]) {
+        strlcpy(s_blocked[slot].number, canon, sizeof(s_blocked[slot].number));
+    }
+    if (s_blocked[slot].count < 65535) {
+        s_blocked[slot].count++;
+    }
+    s_blocked[slot].last_unix = now;
+    unlock();
+    mark_policy_dirty();
+}
+
+esp_err_t config_blocked_dismiss(const char *number)
+{
+    char canon[20];
+    if (!canon_number(number, canon, sizeof(canon))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const int slot = find_blocked_locked(canon);
+    if (slot >= 0) {
+        memset(&s_blocked[slot], 0, sizeof(s_blocked[slot]));
+    }
+    unlock();
+    if (slot >= 0) {
+        persist_policy();
+    }
+    return slot >= 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+static void copy_lists_locked(char (*contacts)[20], int *nc, char (*extras)[20], int *ne)
+{
+    *nc = 0;
+    for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
+        if (s_cfg.contacts[i].number[0]) {
+            memcpy(contacts[*nc], s_cfg.contacts[i].number, 20);
+            (*nc)++;
+        }
+    }
+    *ne = 0;
+    for (int i = 0; i < CFG_MAX_EXTRA; i++) {
+        if (s_extra[i].number[0]) {
+            memcpy(extras[*ne], s_extra[i].number, 20);
+            (*ne)++;
+        }
+    }
+}
+
+bool config_call_out_ok(const char *target)
+{
+    char contacts[CFG_MAX_CONTACTS][20];
+    char extras[CFG_MAX_EXTRA][20];
+    int nc = 0, ne = 0;
+    lock();
+    const bool grown = s_grownup;
+    const bool any = s_out_any;
+    const int level = s_approve ? s_approve : (grown ? 2 : 1);
+    copy_lists_locked(contacts, &nc, extras, &ne);
+    unlock();
+    return call_approve_out_ok(level, grown, any, target, contacts, nc, extras, ne);
+}
+
+bool config_call_listed(const char *target)
+{
+    char contacts[CFG_MAX_CONTACTS][20];
+    char extras[CFG_MAX_EXTRA][20];
+    int nc = 0, ne = 0;
+    lock();
+    copy_lists_locked(contacts, &nc, extras, &ne);
+    unlock();
+    return call_allow_match(target, contacts, nc) >= 0 || call_allow_match(target, extras, ne) >= 0;
+}
+
+int config_approve_level(void)
+{
+    lock();
+    int level = s_approve;
+    if (level < 1 || level > 3) {
+        level = s_grownup ? 2 : 1;
+    }
+    unlock();
+    return level;
+}
+
+bool config_add_by_prompt(void)
+{
+    return config_approve_level() == 3 && config_is_grownup();
+}
+
+esp_err_t config_set_approve_level(int level)
+{
+    if (level < 1 || level > 3) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    s_approve = (uint8_t)level;
+    if (level == 1) {
+        s_grownup = false;
+    } else {
+        s_grownup = true;
+        s_out_any = false;
+    }
+    s_gen++;
+    unlock();
+    persist_policy();
+    char code[4];
+    config_call_policy_code(code);
+    ESP_LOGI(TAG, "approval level %d, calls %s", level, code);
+    return ESP_OK;
+}
+
+bool config_call_in_ok(const char *caller)
+{
+    char contacts[CFG_MAX_CONTACTS][20];
+    char extras[CFG_MAX_EXTRA][20];
+    int nc = 0, ne = 0;
+    lock();
+    const bool grown = s_grownup;
+    const bool any = s_in_any;
+    copy_lists_locked(contacts, &nc, extras, &ne);
+    unlock();
+    return call_policy_in_ok(grown, any, caller, contacts, nc, extras, ne);
 }

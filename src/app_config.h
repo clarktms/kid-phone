@@ -126,10 +126,15 @@
 #define APP_SPK_VOLUME_PCT      100
 /* Mic volume, only applied if the device exposes a mic volume control.
  * Percent of that handset's own range. On the LIXADA handset the range is
- * 0 to +32 dB, so 80% is +25.6 dB and the idle noise sat at about -1.8 dBFS
- * (no room left for a voice). 20% is +6.4 dB on that handset, about 19 dB
- * lower, which puts the same idle noise near -21 dBFS. */
-#define APP_MIC_VOLUME_PCT      20
+ * 0 to +32 dB. 80% is +25.6 dB and the idle noise sat at about -1.8 dBFS.
+ * 20% is +6.4 dB and speech peaks landed around -30 to -37 dBFS. 35% is
+ * +11.2 dB on that handset. There is no digital AGC: 0.9.8 chased every
+ * spike to full scale and the cell heard that as garble. A fixed boost
+ * (0, +3, +6, +9, or +12 dB, default +9 when nothing is saved) is
+ * applied after a 300 Hz high-pass and does not change from sample to sample.
+ * A saved choice, including +3, is left as it is.
+ * A call log of "in 0" frames means the mic stream delivered no samples. */
+#define APP_MIC_VOLUME_PCT      35
 
 /* Idle earpiece sound when no hook switch is configured. 0 (default): the
  * earpiece is silent whenever the phone is idle, in every state (ready, no
@@ -169,8 +174,8 @@
 #define APP_NOWIFI_ON_MS        250
 #define APP_NOWIFI_OFF_MS       2750
 
-/* Telephone band low-pass corner used by both decimator and interpolator. */
-#define APP_TEL_CUTOFF_HZ       3500.0f
+/* Telephone-band low-pass corner for the 126-tap polyphase decimator. */
+#define APP_TEL_CUTOFF_HZ       3400.0f
 /* Spoken prompts (16 kHz clips): low-pass corner of the interpolator to the
  * earpiece rate, under the clips' 8 kHz Nyquist limit. */
 #define APP_PROMPT_CUTOFF_HZ    7000.0f
@@ -215,9 +220,13 @@
 
 /* SIP over UDP. One local socket, bound to this port, used for both send
  * and receive. The server is SIP_DOMAIN (secrets.h) on APP_SIP_SERVER_PORT. */
-#define APP_SIP_LOCAL_PORT      5060
+/* Not 5060. Many home-router SIP ALGs only rewrite UDP port 5060, and this
+ * phone's router rewrites Via received= back to the LAN address while that
+ * ALG is on. 5062 with ;rport still lets Twilio report the mapped port.
+ * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
+#define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.4"
+#define APP_VERSION             "0.9.19"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -352,8 +361,16 @@
  *   4  (2026-11-06, 0.8.0): SIP registration, inbound PSTN to the phones that
  *      list the caller, phone-to-phone by SIP user (no PSTN hop)
  *   5  (2026-11-06, 0.8.1): digest username (SipUsername) authorizes the SIP
- *      leg, inbound fails closed without A_<hex>, STIR/SHAKEN check */
-#define APP_TW_PROGRAM_VERSION  5
+ *      leg, inbound fails closed without A_<hex>, STIR/SHAKEN check
+ *   6  (2026-12-09, 0.9.5): SipUsername is optional. Twilio authenticates the
+ *      INVITE but does not send that parameter, so the From user
+ *      (kidphone-<hex>) authorizes the call when it is absent.
+ *      0.9.6 does not change voice.js, so this stays 6.
+ *   7  (2026-12-16, 0.9.16): M_<hex> is kid ("k") or grownup (gaa, gal, gla,
+ *      gll). Grownup outgoing "any" skips the allowlist. A grownup phone is
+ *      offered every inbound call so it can decline one that is not listed
+ *      without ringing. Kid phones stay on A_<hex>. */
+#define APP_TW_PROGRAM_VERSION  7
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the
  * shared caller-id number, which would light the wrong button. Must match
@@ -363,6 +380,9 @@
  * (A_a1b2c3). The shared ALLOWED variable is the union, for a phone that has
  * not published its own list yet. Must match voice.js. */
 #define APP_TW_ALLOW_PREFIX     "A_"
+/* Per-phone mode: "M_" plus the same 6 hex digits. "k" or one of the grownup
+ * codes from call_policy_code(). Must match phoneMode in twilio/voice.js. */
+#define APP_TW_MODE_PREFIX      "M_"
 #define APP_TW_PHONES_VAR       "PHONES"
 #define APP_TW_SIP_DOMAIN_VAR   "SIP_DOMAIN"
 /* "0" refuses attestation C and missing attestation. Unset or "1" allows
@@ -375,6 +395,10 @@
  * Secret messages: a recording from the handset mic, emailed by the phone
  * itself over SMTP (secret.c, smtp.c)
  * ------------------------------------------------------------------------- */
+
+/* During a connected call, holding any contact button this long toggles the
+ * loudspeaker. A shorter press still hangs up, on the release. */
+#define APP_SPEAKER_HOLD_MS     2000
 
 /* Hold a "long press" button this long to start a secret (shorter = a call
  * on release). */

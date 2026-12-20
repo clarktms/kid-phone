@@ -3,11 +3,14 @@
 #include <math.h>
 #include <stdatomic.h>
 
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#if !APP_HW_ADAPTER
 #include "led_strip.h"
+#endif
 
 #include "app_config.h"
 #include "config_store.h"
@@ -19,7 +22,9 @@ static const char *TAG = "led";
 
 #define LED_PERIOD_MS 40
 
+#if !APP_HW_ADAPTER
 static led_strip_handle_t s_strip;
+#endif
 static _Atomic bool s_reset_warn;
 
 void status_led_reset_warning(bool on)
@@ -27,6 +32,7 @@ void status_led_reset_warning(bool on)
     atomic_store(&s_reset_warn, on);
 }
 
+#if !APP_HW_ADAPTER
 /* r, g, b are 0..1 scaled to APP_LED_BRIGHTNESS. */
 static void set(float r, float g, float b)
 {
@@ -59,9 +65,22 @@ static void led_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(LED_PERIOD_MS));
     }
 }
+#endif
 
 void status_led_start(void)
 {
+#if APP_HW_ADAPTER
+    /* XIAO ESP32S3 user LED on GPIO21, active low. The kid phone's WS2812
+     * is a different board. */
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << 21,
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    gpio_config(&io);
+    gpio_set_level(21, 1);
+    ESP_LOGI(TAG, "status LED on GPIO 21 (active low)");
+    return;
+#else
     const led_strip_config_t cfg = {
         .strip_gpio_num = APP_LED_GPIO,
         .max_leds = 1,
@@ -79,4 +98,5 @@ void status_led_start(void)
     }
     led_strip_clear(s_strip);
     xTaskCreatePinnedToCore(led_task, "led", 2560, NULL, 1, NULL, 0);
+#endif
 }

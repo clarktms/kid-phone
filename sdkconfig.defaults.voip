@@ -1,0 +1,7 @@
+# VoIP adapter (Seeed XIAO ESP32S3). Applied after sdkconfig.defaults.
+# GPIO43 and GPIO44 are the codec I2S data pins, so the log cannot use UART0.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+# CONFIG_ESPTOOLPY_FLASHSIZE_16MB is not set
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_8mb.csv"
+CONFIG_ESP_CONSOLE_USB_CDC=y
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set

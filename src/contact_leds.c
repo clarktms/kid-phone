@@ -1,5 +1,7 @@
 #include "contact_leds.h"
 
+#include <stdatomic.h>
+
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -8,7 +10,7 @@
 
 #include "app_config.h"
 #include "config_store.h"
-#include "hook.h"
+#include "hwtest.h"
 #include "pins.h"
 #include "schedule.h"
 #include "secret.h"
@@ -17,11 +19,49 @@
 
 static const char *TAG = "leds";
 
+/* One blink is 100 ms on and 100 ms off, starting on. */
+static _Atomic int64_t s_confirm_until_us;
+static _Atomic int s_confirm_n;
+
+void contact_leds_confirm(int blinks)
+{
+    if (blinks < 1) {
+        blinks = 1;
+    }
+    if (blinks > 4) {
+        blinks = 4;
+    }
+    const int64_t us = esp_timer_get_time();
+    atomic_store(&s_confirm_n, blinks);
+    atomic_store(&s_confirm_until_us, us + (int64_t)blinks * 200000);
+}
+
 static void leds_task(void *arg)
 {
     (void)arg;
     while (1) {
-        const int64_t ms = esp_timer_get_time() / 1000;
+        const int64_t us = esp_timer_get_time();
+        const int64_t ms = us / 1000;
+        cfg_pins_t pins;
+        pins_applied(&pins);
+        /* The test page owns the lamps until the browser goes away. */
+        if (hwtest_drive_lamps(&pins, ms)) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        const int64_t confirm_until = atomic_load(&s_confirm_until_us);
+        if (us < confirm_until) {
+            const int n = atomic_load(&s_confirm_n);
+            const int64_t start = confirm_until - (int64_t)n * 200000;
+            const bool on = ((us - start) / 100000) % 2 == 0;
+            for (int i = 0; i < pins.count && i < CFG_MAX_CONTACTS; i++) {
+                if (pins.lamp[i] >= 0) {
+                    pins_write_lamp(pins.lamp[i], on);
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         const bool blink_on = (ms / APP_CONTACT_LED_BLINK_MS) % 2 == 0;
         const int calling = sip_call_contact_index();
         /* No WiFi or not set up: the phone cannot call anyone, so every light
@@ -34,13 +74,13 @@ static void leds_task(void *arg)
         const int recording = secret_slot();
         /* No call and no recording: show the connection. No Wi-Fi is a
          * quick blink of every light. Wi-Fi without a Twilio sign-in is a
-         * slow blink. Signed in, with the handset off the hook and no call
-         * yet, every light is steady. Signed in with the handset down is
-         * the usual "who can be called" pattern, including bedtime. */
+         * slow blink. Signed in, the light for each person who can be called
+         * stays on, handset up or down. Every write goes through
+         * pins_write_lamp, so the 3.3 V dial common and the original wiring
+         * show the same pattern. */
         const bool busy = calling >= 0 || recording >= 0;
         const bool wifi_up = wifi_is_connected();
         const bool signed_in = wifi_up && config_is_provisioned() && sip_reg_state() == SIP_REG_OK;
-        const bool off_hook = hook_state() == 0;
         bool status_on = false;
         if (!busy && !signed_in) {
             const int period = wifi_up ? 1000 : 200;
@@ -48,8 +88,6 @@ static void leds_task(void *arg)
         }
         /* The pins the button task made live (pins.h); a contact with no
          * light is skipped, it calls all the same. */
-        cfg_pins_t pins;
-        pins_applied(&pins);
         for (int i = 0; i < pins.count && i < CFG_MAX_CONTACTS; i++) {
             if (pins.lamp[i] < 0) {
                 continue;
@@ -57,8 +95,6 @@ static void leds_task(void *arg)
             bool on;
             if (!busy && !signed_in) {
                 on = status_on;
-            } else if (!busy && off_hook) {
-                on = true;
             } else if (i == calling || i == recording) {
                 on = blink_on;
             } else if (config_slot_secret(i, NULL, 0) == CFG_SECRET_DEDICATED) {
@@ -69,7 +105,7 @@ static void leds_task(void *arg)
                 const bool has = config_get_contact(i, &c);
                 on = can_call && !asleep && has && schedule_available(i);
             }
-            gpio_set_level(pins.lamp[i], on ? 1 : 0);
+            pins_write_lamp(pins.lamp[i], on);
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }

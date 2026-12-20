@@ -112,6 +112,7 @@ LANGS = {
             "sleep_time": "It's sleep time. You can call in the morning.",
             "secret_start": "Tell your secret after the beep!",
             "secret_sent": "Shh! Your secret is on its way.",
+            "approve": "This number isn't on your approved list. Press 1 to add it, or 2 to just call.",
         },
     },
     "es": {
@@ -134,6 +135,7 @@ LANGS = {
             "sleep_time": "Es hora de dormir. Puedes llamar por la mañana.",
             "secret_start": "¡Cuenta tu secreto después del pitido!",
             "secret_sent": "¡Chis! Tu secreto ya va de camino.",
+            "approve": "Este número no está en tu lista aprobada. Pulsa 1 para añadirlo, o 2 para solo llamar.",
         },
     },
     "ca": {
@@ -157,6 +159,7 @@ LANGS = {
             "sleep_time": "És hora de dormir. Pots trucar demà al matí.",
             "secret_start": "Explica el teu secret després del senyal!",
             "secret_sent": "Xxt! El teu secret ja és de camí.",
+            "approve": "Aquest número no és a la llista aprovada. Prem u per afegir-lo, o dos per trucar només.",
         },
     },
 }

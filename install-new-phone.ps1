@@ -4,6 +4,19 @@
 
 $ErrorActionPreference = 'Continue'
 
+# A terminating error used to kill the window with no text (the .bat then
+# only says "Press any key"). Say what happened before exiting.
+trap {
+    Write-Host ''
+    Write-Host 'The script stopped because of an unexpected error.'
+    $errText = $null
+    if ($_.Exception) { $errText = $_.Exception.Message }
+    if (-not $errText) { $errText = $_.ToString() }
+    Write-Host $errText
+    if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace }
+    exit 1
+}
+
 $Root = $PSScriptRoot
 Set-Location -LiteralPath $Root
 

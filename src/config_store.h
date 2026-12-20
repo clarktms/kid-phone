@@ -22,10 +22,12 @@
  *                              wiring (APP_BUTTON_GPIOS / APP_CONTACT_LED_GPIOS)
  *   provisioned                u8, 1 once Twilio setup finished
  *   tw_key_sid, tw_key_sec     restricted Twilio API key (SK... and its secret)
- *                              that can only set ALLOWED and redeploy (copy of
- *                              the live build), so a
- *                              number change needs no Auth Token
- *   tw_svc, tw_env             Serverless service and environment SIDs that key updates
+ *                              that can only set this phone's allowlist and
+ *                              redeploy a copy of the live build, so a number
+ *                              change needs no Auth Token. Never copied into a
+ *                              settings backup, the log, or a web response.
+ *   tw_svc, tw_env             Serverless service and environment SIDs that key updates.
+ *                              Kept with the key; not copied into a settings backup.
  *   tw_prog                    u8, APP_TW_PROGRAM_VERSION of the call program the last
  *                              full setup deployed (missing = 0, older firmware)
  *   max_call_min               u16, longest call in minutes (missing = APP_CALL_MAX_MIN_DEFAULT)
@@ -54,6 +56,10 @@
  *                              Missing or 0 = no hook switch (a phone from before 0.8.0)
  *   hook_nc                    u8, 1 = NC wiring (on-hook reads high). Missing = NO wiring
  *                              (on-hook reads low, the usual COM-to-NO-to-GND)
+ *   dial_3v3                   u8, 1 = XH6 dial common is on 3.3 V (LEDs reversed).
+ *                              Missing = common on GND (active-high LEDs, pull-up buttons)
+ *   wifi_pwr                   u8, transmit-power choice: 0 full (driver default),
+ *                              1 medium (~11 dBm), 2 low (~5 dBm). Missing = low.
  *   ring_bclk, ring_ws,        u8, MAX98357A I2S ringer pins. All three missing or 0 = no
  *   ring_dout                  ringer. A partial set is ignored.
  *   ring_tone                  u8, phone ringtone (ringtone.h ids). Missing = classic
@@ -201,6 +207,10 @@ typedef struct {
     uint8_t emerg_taps;    /* emergency override presses, 0 = off */
     uint8_t hook_gpio;     /* 0 = no hook switch */
     bool hook_nc;          /* NC wiring: on-hook reads high */
+    bool dial_common_3v3;  /* dial_3v3: dial common on 3.3 V. Missing = off */
+    bool mic_test_tone;    /* mic_tone: 1 kHz on the call instead of the mic. Missing = off */
+    uint8_t mic_boost_db;  /* mic_db: fixed call-path gain, 0/3/6/9/12. Missing = 9 */
+    uint8_t wifi_tx_power; /* wifi_pwr: 0 full, 1 medium, 2 low. Missing = low */
     uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
     uint8_t ring_ws;
     uint8_t ring_dout;
@@ -225,6 +235,57 @@ void config_wipe(app_cfg_t *c);
 /* True if at least one WiFi network is saved. */
 bool config_has_wifi(void);
 bool config_is_provisioned(void);
+
+/* Who may call, besides the buttons. Kid mode (the default, and what a
+ * missing value means) ignores these and keeps button-only calling, bedtime
+ * and schedules. Grownup mode is a normal phone: each direction is either
+ * any number, or only the buttons plus this extra list. */
+#define CFG_MAX_EXTRA   8
+#define CFG_MAX_BLOCKED 16
+typedef struct {
+    char name[24];
+    char number[20];
+} cfg_extra_t;
+typedef struct __attribute__((packed)) {
+    char number[20];
+    uint16_t count;
+    uint32_t last_unix; /* 0 when the clock was not set */
+} cfg_blocked_t;
+
+bool config_is_grownup(void);
+bool config_out_any(void);
+bool config_in_any(void);
+/* The saved choices, including out_any and in_any while the phone is in kid mode. */
+void config_call_policy_get(bool *grownup, bool *out_any, bool *in_any);
+/* out_any and in_any matter only while grownup is true. */
+esp_err_t config_set_phone_mode(bool grownup, bool out_any, bool in_any);
+int config_extra_list(cfg_extra_t *out, int max);
+/* number is stored in canonical form. An empty name is saved as "Caller".
+ * The same number updates the name. ESP_ERR_NO_MEM when the list is full. */
+esp_err_t config_extra_add(const char *name, const char *number);
+esp_err_t config_extra_remove(const char *number);
+int config_blocked_list(cfg_blocked_t *out, int max);
+/* Incoming number the filter rejected. Deduped, capped at CFG_MAX_BLOCKED.
+ * Safe from the SIP task: it updates RAM and the write to NVS happens on
+ * another task (the SIP stack lives in PSRAM, and NVS uses the flash). */
+void config_blocked_note(const char *number);
+esp_err_t config_blocked_dismiss(const char *number);
+/* Kid: a contact number only. Grownup any: any parsed number. Grownup list:
+ * a contact or an extra. */
+bool config_call_out_ok(const char *target);
+/* True when the number is a contact or on the extra approved list. */
+bool config_call_listed(const char *target);
+/* 1 Kid mode. 2 Advanced, approved numbers set on this page. 3 Advanced,
+ * approved numbers set on this page, and the phone can add a number.
+ * Missing key: kid stays 1, grownup with a saved outgoing list is 2,
+ * grownup with outgoing-any stays outgoing-any (reported as level 2 with
+ * out_any still set, so an old choice is not changed). */
+int config_approve_level(void);
+bool config_add_by_prompt(void);
+esp_err_t config_set_approve_level(int level);
+bool config_call_in_ok(const char *caller);
+/* M_<hex> value: "k", "gaa", "gal", "gla" or "gll". out is 4 bytes. */
+void config_call_policy_code(char out[4]);
 
 /* Bumps on every saved change (contacts, schedules, Twilio, WiFi). */
 uint32_t config_generation(void);
@@ -350,6 +411,28 @@ uint8_t config_slot_secret(int idx, char *email, size_t len);
 void config_get_hook(uint8_t *gpio, bool *nc);
 void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout);
 esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout);
+
+/* XH6 dial common moved to 3.3 V because the ten dial LEDs are soldered
+ * backwards. Off (missing) leaves the original GND common. */
+bool config_dial_common_3v3(void);
+esp_err_t config_set_dial_common_3v3(bool on);
+
+/* Send a 1 kHz tone instead of the mic on a call. Missing = off. */
+bool config_mic_test_tone(void);
+esp_err_t config_set_mic_test_tone(bool on);
+
+/* Fixed digital gain on the call path, after the decimator. Missing = 6. */
+uint8_t config_mic_boost_db(void);
+esp_err_t config_set_mic_boost_db(uint8_t db);
+
+/* Wi-Fi transmit power. 0 = full (the driver's own maximum), 1 = medium,
+ * 2 = low. Missing or anything else is low. A saved value wins. */
+uint8_t config_wifi_tx_power(void);
+esp_err_t config_set_wifi_tx_power(uint8_t mode);
+/* "full", "medium", or "low". An unknown mode reads as full. */
+const char *config_wifi_tx_power_name(uint8_t mode);
+/* 0, 1, 2, or -1 when name is not one of those three. */
+int config_wifi_tx_power_from_name(const char *name);
 
 /* Phone ringtone and volume. tone is a built-in or a custom id, not FOLLOW. */
 esp_err_t config_set_ring(uint8_t tone, uint8_t volume);

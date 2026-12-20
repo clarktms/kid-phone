@@ -379,6 +379,75 @@ bool call_rtp_source_ok(const uint8_t offer[4], const uint8_t source[4])
     return call_twilio_media_ip(offer) && call_twilio_media_ip(source);
 }
 
+bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const char (*contacts)[20], int ncontacts,
+                        const char (*extras)[20], int nextras)
+{
+    char canon[20];
+    const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
+    if (kind != CALL_TARGET_PSTN && kind != CALL_TARGET_PEER) {
+        return false;
+    }
+    if (grownup && out_any) {
+        return true;
+    }
+    if (contacts && call_allow_match(canon, contacts, ncontacts) >= 0) {
+        return true;
+    }
+    return grownup && extras && call_allow_match(canon, extras, nextras) >= 0;
+}
+
+bool call_approve_needs_prompt(int level, bool listed, const char *target)
+{
+    if (level != 3 || listed) {
+        return false;
+    }
+    char canon[20];
+    const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
+    return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
+}
+
+bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *target, const char (*contacts)[20],
+                         int ncontacts, const char (*extras)[20], int nextras)
+{
+    if (level == 3 && grownup) {
+        char canon[20];
+        const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
+        return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
+    }
+    return call_policy_out_ok(grownup, out_any, target, contacts, ncontacts, extras, nextras);
+}
+
+bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char (*contacts)[20], int ncontacts,
+                       const char (*extras)[20], int nextras)
+{
+    if (grownup && in_any) {
+        return true;
+    }
+    if (!caller || !caller[0]) {
+        return false;
+    }
+    if (contacts && call_allow_match(caller, contacts, ncontacts) >= 0) {
+        return true;
+    }
+    return grownup && extras && call_allow_match(caller, extras, nextras) >= 0;
+}
+
+void call_policy_code(bool grownup, bool out_any, bool in_any, char out[4])
+{
+    if (!out) {
+        return;
+    }
+    if (!grownup) {
+        out[0] = 'k';
+        out[1] = '\0';
+        return;
+    }
+    out[0] = 'g';
+    out[1] = out_any ? 'a' : 'l';
+    out[2] = in_any ? 'a' : 'l';
+    out[3] = '\0';
+}
+
 bool call_inbound_listed(bool has_own, const char *own_list, const char *caller)
 {
     if (!has_own) {

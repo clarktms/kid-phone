@@ -8,8 +8,10 @@
 
 static const char *TAG = "prompt";
 
+#if !APP_HW_ADAPTER
 /* src/prompts/<name>.pcm (English) and <name>_ca.pcm / <name>_es.pcm,
- * embedded by src/CMakeLists.txt (EMBED_FILES, no NUL). */
+ * embedded by src/CMakeLists.txt (EMBED_FILES, no NUL). The adapter build
+ * has no room for the clips and does not play them. */
 #define CLIP(name)                                                        \
     extern const uint8_t name##_start[] asm("_binary_" #name "_pcm_start"); \
     extern const uint8_t name##_end[] asm("_binary_" #name "_pcm_end");
@@ -23,6 +25,15 @@ CLIPS(cant_call)
 CLIPS(sleep_time)
 CLIPS(secret_start)
 CLIPS(secret_sent)
+#endif
+/* The adapter embeds only this clip. The other prompts are left out so the
+ * 8 MB flash still holds two OTA slots. */
+#define CLIP(name)                                                        \
+    extern const uint8_t name##_start[] asm("_binary_" #name "_pcm_start"); \
+    extern const uint8_t name##_end[] asm("_binary_" #name "_pcm_end");
+#define CLIPS(name) CLIP(name) CLIP(name##_ca) CLIP(name##_es)
+CLIPS(approve)
+#if !APP_HW_ADAPTER
 
 typedef struct {
     const char *name;
@@ -43,6 +54,7 @@ typedef struct {
         ROW(PROMPT_SLEEP_TIME, sleep_time, sfx),                \
         ROW(PROMPT_SECRET_START, secret_start, sfx),            \
         ROW(PROMPT_SECRET_SENT, secret_sent, sfx),              \
+        ROW(PROMPT_APPROVE, approve, sfx),                      \
     }
 
 static const clip_t k_clips[PROMPT_LANG_COUNT][PROMPT_COUNT] = {
@@ -50,6 +62,7 @@ static const clip_t k_clips[PROMPT_LANG_COUNT][PROMPT_COUNT] = {
     [PROMPT_LANG_CA] = LANG_CLIPS(_ca),
     [PROMPT_LANG_ES] = LANG_CLIPS(_es),
 };
+#endif
 
 static const char *const k_lang_codes[PROMPT_LANG_COUNT] = {
     [PROMPT_LANG_EN] = "en",
@@ -101,6 +114,9 @@ static _Atomic uint32_t s_done_seq;
 
 void prompt_play(prompt_id_t id)
 {
+#if APP_HW_ADAPTER
+    (void)id;
+#else
     if (id <= PROMPT_NONE || id >= PROMPT_COUNT) {
         return;
     }
@@ -108,11 +124,23 @@ void prompt_play(prompt_id_t id)
              prompt_duration_ms(id));
     atomic_store(&s_req_id, id);
     atomic_fetch_add(&s_req_seq, 1);
+#endif
 }
 
 bool prompt_active(void)
 {
     return atomic_load(&s_req_seq) != atomic_load(&s_done_seq);
+}
+
+void prompt_cancel(void)
+{
+#if !APP_HW_ADAPTER
+    const uint32_t seq = atomic_load(&s_req_seq);
+    if (seq != atomic_load(&s_done_seq)) {
+        atomic_store(&s_req_id, PROMPT_NONE);
+        atomic_store(&s_done_seq, seq);
+    }
+#endif
 }
 
 uint32_t prompt_duration_ms(prompt_id_t id)
@@ -124,7 +152,15 @@ uint32_t prompt_duration_ms(prompt_id_t id)
 
 const char *prompt_name(prompt_id_t id)
 {
+#if APP_HW_ADAPTER
+    static const char *const names[PROMPT_COUNT] = {
+        "none", "time_up", "unavailable", "no_answer", "no_wifi", "not_ready",
+        "cant_call", "sleep_time", "secret_start", "secret_sent", "approve",
+    };
+    return (unsigned)id < PROMPT_COUNT ? names[id] : "?";
+#else
     return (unsigned)id < PROMPT_COUNT ? k_clips[PROMPT_LANG_EN][id].name : "?";
+#endif
 }
 
 prompt_id_t prompt_poll(uint32_t *req)
@@ -144,6 +180,23 @@ void prompt_done(uint32_t req)
 
 const uint8_t *prompt_clip(prompt_id_t id, size_t *n)
 {
+#if APP_HW_ADAPTER
+    const uint8_t *start = approve_start;
+    const uint8_t *end = approve_end;
+    if (prompt_lang() == PROMPT_LANG_CA) {
+        start = approve_ca_start;
+        end = approve_ca_end;
+    } else if (prompt_lang() == PROMPT_LANG_ES) {
+        start = approve_es_start;
+        end = approve_es_end;
+    }
+    if (id != PROMPT_APPROVE || end <= start) {
+        *n = 0;
+        return NULL;
+    }
+    *n = (size_t)(end - start) / 2;
+    return start;
+#else
     if (id <= PROMPT_NONE || id >= PROMPT_COUNT) {
         *n = 0;
         return NULL;
@@ -151,4 +204,5 @@ const uint8_t *prompt_clip(prompt_id_t id, size_t *n)
     const clip_t *c = &k_clips[prompt_lang()][id];
     *n = (size_t)(c->end - c->start) / 2;
     return c->start;
+#endif
 }

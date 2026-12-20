@@ -50,6 +50,22 @@
  *                              2 = Spanish); missing = English (0 is erased, not written)
  *   emerg_taps                 u8, quick presses of one button that call past bedtime and the
  *                              schedule (APP_EMERGENCY_TAPS_LO..HI); missing = off (0 is erased)
+ *   hook_gpio                  u8, hook-switch GPIO (internal pull-up, other side to GND).
+ *                              Missing or 0 = no hook switch (a phone from before 0.8.0)
+ *   hook_nc                    u8, 1 = NC wiring (on-hook reads high). Missing = NO wiring
+ *                              (on-hook reads low, the usual COM-to-NO-to-GND)
+ *   ring_bclk, ring_ws,        u8, MAX98357A I2S ringer pins. All three missing or 0 = no
+ *   ring_dout                  ringer. A partial set is ignored.
+ *   ring_tone                  u8, phone ringtone (ringtone.h ids). Missing = classic
+ *                              double ring, the sound from before 0.8.2. Erased when classic.
+ *   ring_vol                   u8, speaker volume 0..100. Missing = RING_VOL_DEFAULT (24),
+ *   ring_lp                    u8, 0 = low-power ringer off. Missing = on (the 3V3 workaround).
+ *                              the loudness from before 0.8.2. 0 is stored (silent).
+ *   c0_rt .. c23_rt            u8, that button's ringtone. Missing = default, which plays
+ *                              ring_tone. An explicit classic is stored as 0, so it is not
+ *                              the same as missing.
+ *   boot_why                   str, short token for the next boot's "last restart" line
+ *                              (ota, offline, factory). Read once and erased.
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -127,6 +143,7 @@ typedef struct {
     cfg_schedule_t sched;
     uint8_t secret;  /* CFG_SECRET_*; not off only with an email */
     char email[64];  /* where this slot's secrets go; "" with secret off */
+    uint8_t ring;    /* ringtone id, or RING_TONE_FOLLOW (255) = the phone ringtone */
 } cfg_contact_t;
 
 /* Secret messages, phone-wide: the parent's own mail account and the limits.
@@ -182,6 +199,16 @@ typedef struct {
     cfg_secret_t secret;
     uint8_t lang;          /* prompt_lang_t, PROMPT_LANG_EN if missing or unknown */
     uint8_t emerg_taps;    /* emergency override presses, 0 = off */
+    uint8_t hook_gpio;     /* 0 = no hook switch */
+    bool hook_nc;          /* NC wiring: on-hook reads high */
+    uint8_t ring_bclk;     /* 0 = no I2S ringer (all three together) */
+    uint8_t ring_ws;
+    uint8_t ring_dout;
+    uint8_t ring_tone;     /* phone ringtone; classic if missing */
+    uint8_t ring_vol;      /* 0..100, RING_VOL_DEFAULT if missing */
+    bool ring_low;         /* low-power ringer. Missing = on */
+    bool tw_dedicated;     /* tw_ded: claim every voice number and clear VoiceApplicationSid */
+    bool stir_allow_c;     /* stir_c: allow attestation C and missing attestation. Default on */
 } app_cfg_t;
 
 /* Init NVS flash, load the namespace, seed from secrets.h if present and
@@ -231,6 +258,10 @@ esp_err_t config_wifi_add(const char *ssid, const char *pass, const char *evict_
  * back on WiFi; a factory reset is the way to start over). */
 esp_err_t config_wifi_remove(const char *ssid);
 
+/* Replace the saved Wi-Fi list in one write. n is 1..CFG_MAX_WIFI. SSIDs
+ * must be unique. The caller wipes the list (it holds passwords). */
+esp_err_t config_replace_wifi(const cfg_wifi_t *list, int n);
+
 /* Persist a finished Twilio setup (sets provisioned = 1). Exactly
  * CFG_MAX_CONTACTS slots from contacts[0] (empty number = unused slot). */
 esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, const char *sip_user,
@@ -239,6 +270,11 @@ esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, con
 /* Save just the SIP login, the moment Twilio accepts a new password, so a
  * setup run that stops later cannot leave the phone with a stale password. */
 esp_err_t config_set_sip_login(const char *sip_user, const char *sip_pass);
+
+/* Update the Twilio identity without touching contacts. sip_pass NULL keeps
+ * the saved password. */
+esp_err_t config_set_account(const char *account_sid, const char *sip_domain, const char *sip_user,
+                             const char *sip_pass, const char *caller_id, bool provisioned);
 
 /* Save CFG_MAX_CONTACTS contact slots (names, numbers, schedules) without
  * touching the Twilio account. The caller makes sure the set of numbers
@@ -252,6 +288,10 @@ esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, con
 
 /* Record which call program (APP_TW_PROGRAM_VERSION) a full setup deployed. */
 esp_err_t config_set_call_program(uint8_t version);
+
+/* Remember whether this Twilio account is only for these phones, and whether
+ * inbound PSTN with attestation C (or none) may ring. */
+esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c);
 
 /* True if a complete key (sid, secret, service, environment) is stored. */
 bool config_has_twilio_key(void);
@@ -304,7 +344,34 @@ esp_err_t config_set_secret(const cfg_secret_t *s, bool keep_pass);
  * NULL). Cheap: no whole-contact copy. */
 uint8_t config_slot_secret(int idx, char *email, size_t len);
 
+/* Hook switch and I2S ringer. gpio 0 = not fitted. The caller has already
+ * checked the pins (assignable, not used by a button or a light, and the
+ * three ringer pins all set or all clear). */
+void config_get_hook(uint8_t *gpio, bool *nc);
+void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout);
+esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout);
+
+/* Phone ringtone and volume. tone is a built-in or a custom id, not FOLLOW. */
+esp_err_t config_set_ring(uint8_t tone, uint8_t volume);
+/* Volume or the low-power flag alone. Does not restart the ringer, so a
+ * slider move is in the next block of samples. */
+esp_err_t config_set_ring_volume(uint8_t volume);
+esp_err_t config_set_ring_low_power(bool on);
+uint8_t config_ring_volume(void);
+bool config_ring_low_power(void);
+/* Button contact's ringtone, or the phone ringtone when that button is
+ * Default. contact < 0 is the phone ringtone alone. */
+int config_ring_for_contact(int contact);
+
 /* Erase the whole namespace (all WiFi networks, Twilio, Twilio key, contacts, call length, bedtime,
- * pins, secret messages).
+ * pins, hook switch, ringer, secret messages).
  * Caller reboots. */
 esp_err_t config_factory_reset(void);
+
+/* Why the next boot was asked for ("ota", "offline", "factory"). A NULL or
+ * empty string clears it. */
+void config_set_boot_why(const char *why);
+
+/* Copy the saved reason and erase it, so the following boot does not repeat
+ * it. out is empty when none was saved. */
+void config_take_boot_why(char *out, size_t len);

@@ -96,10 +96,12 @@
   <section>
     <h2>Before you start</h2>
     <ul>
-      <li><strong>The board</strong>, with the telephone handset plugged into the port labelled <strong>USB</strong>.</li>
-      <li><strong>A USB-C cable</strong> from the port labelled <strong>COM</strong> on the board to this computer.</li>
+      <li><strong>The board</strong> (ESP32-S3), with the telephone handset plugged into the port labelled <strong>USB</strong>.</li>
+      <li><strong>A USB-C cable that carries data</strong>, from the port labelled <strong>COM</strong> to this computer.</li>
       <li><strong>A computer with Google Chrome or Microsoft Edge.</strong> Phones, tablets, Safari and Firefox cannot do this step.</li>
-      <li>Your <strong>WiFi name and password</strong>, ready to type in.</li>
+      <li>Your <strong>WiFi name and password</strong> (2.4 GHz), and a Twilio account with one voice number.</li>
+      <li>Buttons and lights. Four is the usual start. The printed ten-button case is turned on later from the phone's setup page.</li>
+      <li>Optional: a <strong>lever microswitch</strong> (COM, NO and NC) as the hook the handset rests on, and a <strong>MAX98357A</strong> amplifier with a speaker so the phone rings out loud. Wiring for those, and the ten-button pin map, is in the project's README.</li>
     </ul>
   </section>
 
@@ -124,9 +126,9 @@
   <section>
     <h2>What happens next</h2>
     <ol>
-      <li><strong>Install.</strong> The page asks whether to erase the board first; say yes for a first install. Copying the software takes a minute or two. Keep the cable plugged in.</li>
+      <li><strong>Install.</strong> Copying the software takes a minute or two. Keep the cable plugged in. On a first install, leave <strong>Erase device</strong> ticked. The file this page writes also fills the area where the phone stores its settings, so installing here clears WiFi, Twilio, the people on the buttons, bedtime, the hook and the ringer whether or not that box is ticked. Leaving it unticked does not keep them.</li>
       <li><strong>WiFi.</strong> When it finishes, the page asks for your WiFi name and password and sends them to the board over the cable.</li>
-      <li><strong>Phone setup.</strong> Once the board is online, the page shows a link to the phone's own setup page, usually <a href="http://kidphone.local">http://kidphone.local</a>. Open it on any device on the same WiFi to connect your Twilio account and choose who the phone can call.</li>
+      <li><strong>Phone setup.</strong> Once the board is online, the page shows a link to the phone's own setup page, usually <a href="http://kidphone.local">http://kidphone.local</a>. Open it on any device on the same WiFi. There you choose who each button calls (a phone number, or another kid phone's name, <code>kidphone-</code> and six letters), paste the Twilio Account SID and Auth Token, and press <strong>Connect</strong>. Leave <strong>This Twilio account is only for these phones</strong> off unless this account is not used for anything else. Leave <strong>Allow calls that have no caller-ID attestation</strong> on so landlines can still ring. A second household uses this same Twilio account. The README has the wiring, the two checkboxes, and what Twilio charges.</li>
     </ol>
   </section>
 
@@ -142,6 +144,13 @@
 
     <h3>After installing, kidphone.local does not open</h3>
     <p>Check that the device you are using is on the same WiFi as the phone. If the name still does not work, use the number address (it looks like <code>192.168.1.23</code>) that the installer showed once the board joined WiFi. Some Windows and Android devices do not understand <code>.local</code> names, so the number address is the reliable choice.</p>
+  </section>
+
+  <section>
+    <h2>Updating a phone that is already set up</h2>
+    <p><strong>This page wipes the saved settings.</strong> Installing again from here clears Wi-Fi, Twilio, the people on the buttons, bedtime, the hook, the ringer and which ringtone was chosen, then asks for Wi-Fi again. Use it for a first install, or when you mean to start over. It is not the way to update a phone you want to keep.</p>
+    <p>To update and keep those settings, open the phone's setup page and use <strong>Update firmware</strong> (the <code>firmware.bin</code> file from a PlatformIO build). A USB flash (<code>pio run -t upload</code>) also keeps them. The first move onto firmware 0.9.0 is that USB flash, once, because the phone gains a second firmware slot. Leave <strong>Erase device</strong> unticked. Wi-Fi, Twilio and uploaded sounds stay, and a phone already set up does not need <strong>Run setup again</strong> for 0.9.0. After that, the setup page is the ordinary way to update. If the new software never comes back on Wi-Fi, the phone returns to the previous version.</p>
+    <p>If the setup page says the call program is from older software, press <strong>Run setup again</strong> once and paste the Auth Token. The people, Wi-Fi, pins, hook, ringer, ringtones and bedtime stay. The README section "Updating your phone" is the full list of what is kept and what a factory reset erases. Holding <strong>BOOT</strong> for 10 seconds, or typing RESET under Advanced on the setup page, erases the settings and uploaded sounds on purpose.</p>
   </section>
 
   <section class="privacy">

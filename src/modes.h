@@ -27,6 +27,8 @@ app_mode_t app_mode_get(void);
 const char *app_mode_name(app_mode_t m);
 /* Short label for logs: "A".."D", "CALL", "RING", "SETUP", "BUSY", "NOWIFI", "PROMPT", "BEEP", "SECRET", "EMERG". */
 const char *app_mode_short(app_mode_t m);
+/* Same labels, except idle silence (no BOOT test mode selected) is "idle". */
+const char *app_mode_label(app_mode_t m);
 
 /* Last emergency override since boot (main.c, RAM only): false if none,
  * else the button's slot and how long ago it fired. Any task. */
@@ -37,3 +39,7 @@ bool app_emergency_last(int *slot, int64_t *ago_ms);
  * the log. Used by the setup page; the BOOT button has its own path that
  * waits for the button to be released before rebooting. */
 void app_factory_reset(const char *source);
+
+/* The setup page's test call may run with the handset still down. The hook
+ * switch does not hang that call up. Call it just before sip_call_contact(). */
+void app_hook_exempt_this_call(void);

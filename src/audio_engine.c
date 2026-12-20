@@ -5,16 +5,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "app_config.h"
+#include "app_task.h"
 #include "g711.h"
 #include "modes.h"
 #include "prompts.h"
 #include "resampler.h"
+#include "ringer.h"
+#include "ringtone.h"
 #include "rtp.h"
 #include "secret.h"
 #include "usb_audio.h"
@@ -31,7 +36,10 @@ static const char *TAG = "audio";
 /* ---------------------------------------------------------------------------
  * Mic jitter ring (mono int16 at the mic rate). Only the audio task touches it.
  * ------------------------------------------------------------------------- */
-static int16_t s_mic_ring[MIC_RING_CAP];
+/* Touched only by the audio task, so they live in PSRAM (EXT_RAM_BSS_ATTR
+ * needs CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY). USB DMA buffers stay
+ * in the UAC driver. */
+static EXT_RAM_BSS_ATTR int16_t s_mic_ring[MIC_RING_CAP];
 static size_t s_mr_head, s_mr_count;
 
 static void mic_ring_clear(void)
@@ -160,15 +168,15 @@ typedef struct {
 
 static engine_t E;
 
-static uint8_t s_raw_in[RAW_BUF_BYTES];
+static EXT_RAM_BSS_ATTR uint8_t s_raw_in[RAW_BUF_BYTES];
 static size_t s_raw_carry;                 /* bytes of a partial frame left in s_raw_in */
-static uint8_t s_raw_out[MAX_BLOCK * 2 * 4];
-static int16_t s_mono_in[RAW_BUF_BYTES / 2];
-static int16_t s_blk_mic[MAX_BLOCK];
-static int16_t s_blk_out[MAX_BLOCK];
-static int16_t s_blk_tel[TEL_BLOCK];
-static uint8_t s_blk_ulaw[TEL_BLOCK];
-static int16_t s_blk_prompt[MAX_BLOCK];
+static EXT_RAM_BSS_ATTR uint8_t s_raw_out[MAX_BLOCK * 2 * 4];
+static EXT_RAM_BSS_ATTR int16_t s_mono_in[RAW_BUF_BYTES / 2];
+static EXT_RAM_BSS_ATTR int16_t s_blk_mic[MAX_BLOCK];
+static EXT_RAM_BSS_ATTR int16_t s_blk_out[MAX_BLOCK];
+static EXT_RAM_BSS_ATTR int16_t s_blk_tel[TEL_BLOCK];
+static EXT_RAM_BSS_ATTR uint8_t s_blk_ulaw[TEL_BLOCK];
+static EXT_RAM_BSS_ATTR int16_t s_blk_prompt[MAX_BLOCK];
 
 static void reset_paths(void)
 {
@@ -220,11 +228,23 @@ static void reconfigure(const ua_state_t *st)
     }
 }
 
-/* Pull everything the driver has for the mic into the jitter ring. */
-static void drain_mic(void)
+/* Loopback, a call, and a secret recording use the mic. Idle reads it and
+ * drops it, so the USB IN pipe stays empty without filling the jitter ring
+ * (that fill is what counted an overrun on every 10 ms pass). */
+static bool mode_keeps_mic(app_mode_t mode)
+{
+    return mode == MODE_A_WIDEBAND_LOOPBACK || mode == MODE_B_TELEPHONE_LOOPBACK || mode == MODE_CALL ||
+           mode == MODE_SECRET;
+}
+
+/* Pull everything the driver has for the mic. keep stores it in the jitter ring. */
+static void drain_mic(bool keep)
 {
     const size_t fsz = (size_t)E.mic.channels * E.mic.subframe;
     const size_t cap = (size_t)E.mic.rate / 1000 * APP_BLOCK_MS * APP_MIC_MAX_BLOCKS;
+    if (!keep && s_mr_count) {
+        mic_ring_clear();
+    }
     for (int pass = 0; pass < 4; pass++) {
         uint32_t got = 0;
         size_t want = (sizeof(s_raw_in) - s_raw_carry) / fsz * fsz;
@@ -246,9 +266,11 @@ static void drain_mic(void)
             }
         }
         E.frames_in += frames;
-        size_t dropped = mic_ring_push(s_mono_in, frames, cap);
-        if (dropped) {
-            E.overruns++;
+        if (keep) {
+            size_t dropped = mic_ring_push(s_mono_in, frames, cap);
+            if (dropped) {
+                E.overruns++;
+            }
         }
         if (got < want) {
             return; /* driver ring is empty now */
@@ -586,6 +608,47 @@ static void produce_block(app_mode_t mode, size_t out_n)
     }
 }
 
+/* 16 kHz mono from Preview / Test ringer / a real ring, repeated up to the
+ * earpiece rate (3 copies of each sample at 48 kHz) and added to both
+ * channels by pack_mono. Off, or an empty feed, leaves the block alone. */
+static uint32_t s_mon_phase = 65536;
+static int16_t s_mon_hold;
+
+static void mix_earpiece(int16_t *out, size_t n, uint32_t rate)
+{
+    if (!ringer_earpiece() || rate == 0) {
+        s_mon_phase = 65536;
+        s_mon_hold = 0;
+        return;
+    }
+    const uint32_t step = ((uint32_t)RING_RATE << 16) / rate;
+    if (step == 0) {
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        while (s_mon_phase >= 65536) {
+            int16_t s = 0;
+            s_mon_phase -= 65536;
+            if (!ringer_monitor_pop(&s)) {
+                s_mon_hold = 0;
+                s_mon_phase = 65536;
+                break;
+            }
+            s_mon_hold = s;
+        }
+        if (s_mon_hold) {
+            int32_t v = (int32_t)out[i] + s_mon_hold;
+            if (v > 32767) {
+                v = 32767;
+            } else if (v < -32768) {
+                v = -32768;
+            }
+            out[i] = (int16_t)v;
+        }
+        s_mon_phase += step;
+    }
+}
+
 static void print_stats(app_mode_t mode)
 {
     char mic[40] = "none";
@@ -597,11 +660,13 @@ static void print_stats(app_mode_t mode)
         snprintf(spk, sizeof(spk), "%" PRIu32 "Hz/%uch/%ub", E.spk.rate, E.spk.channels, E.spk.bits);
     }
     float dbfs = E.peak > 0 ? 20.0f * log10f(E.peak / 32768.0f) : -99.0f;
+    const unsigned int_free = (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const unsigned int_largest = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     ESP_LOGI(TAG, "stats 5s: mode %s | mic %s earpiece %s | in %" PRIu32 " out %" PRIu32
              " frames | underruns %" PRIu32 " overruns %" PRIu32 " txfail %" PRIu32
-             " | mic peak %d (%.1f dBFS) | jitter buf %u",
-             app_mode_short(mode), mic, spk, E.frames_in, E.frames_out,
-             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, (unsigned)s_mr_count);
+             " | mic peak %d (%.1f dBFS) | jitter buf %u | internal free %u largest %u",
+             app_mode_label(mode), mic, spk, E.frames_in, E.frames_out,
+             E.underruns, E.overruns, E.tx_fail, E.peak, dbfs, (unsigned)s_mr_count, int_free, int_largest);
     E.frames_in = E.frames_out = E.underruns = E.overruns = E.tx_fail = 0;
     E.peak = 0;
 }
@@ -632,7 +697,7 @@ static void audio_task(void *arg)
                 reconfigure(st);
             }
             if (mode != E.last_mode) {
-                ESP_LOGI(TAG, "audio mode %s -> %s", app_mode_short(E.last_mode), app_mode_short(mode));
+                ESP_LOGI(TAG, "audio mode %s -> %s", app_mode_label(E.last_mode), app_mode_label(mode));
                 reset_paths();
                 E.last_mode = mode;
             }
@@ -644,11 +709,12 @@ static void audio_task(void *arg)
             }
 
             if (E.have_mic) {
-                drain_mic();
+                drain_mic(mode_keeps_mic(mode));
             }
             if (E.have_spk) {
                 const size_t out_n = (size_t)E.spk.rate / 1000 * APP_BLOCK_MS;
                 produce_block(mode, out_n);
+                mix_earpiece(s_blk_out, out_n, E.spk.rate);
                 pack_mono(s_blk_out, out_n, &E.spk, s_raw_out);
                 const size_t bytes = out_n * E.spk.channels * E.spk.subframe;
                 /* Blocks until the driver ring has room: this is the pacing. */
@@ -681,7 +747,9 @@ static void audio_task(void *arg)
             if (E.have_mic || E.have_spk) {
                 print_stats(mode);
             } else {
-                ESP_LOGI(TAG, "stats 5s: mode %s | no handset connected", app_mode_short(mode));
+                ESP_LOGI(TAG, "stats 5s: mode %s | no handset connected | internal free %u largest %u",
+                         app_mode_label(mode), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             }
         }
     }
@@ -689,6 +757,9 @@ static void audio_task(void *arg)
 
 void audio_engine_start(void)
 {
-    /* Core 1: away from the USB host and UAC driver tasks on core 0. */
-    xTaskCreatePinnedToCore(audio_task, "audio", 6144, NULL, 6, NULL, 1);
+    /* Core 1: away from the USB host and UAC driver tasks on core 0.
+     * The stack is PSRAM. This task does not call NVS or the flash. */
+    if (app_task_create(audio_task, "audio", 6144, NULL, 6, NULL, 1, APP_TASK_PSRAM) != pdPASS) {
+        ESP_LOGE(TAG, "audio task failed (out of PSRAM)");
+    }
 }

@@ -16,6 +16,8 @@
  *     is removed from the list).
  * With no saved network the radio is started but stays idle until Improv
  * saves one. Power save is off to keep RTP latency low.
+ * A phone that already has a saved network and stays disconnected for
+ * APP_OFFLINE_REBOOT_MS, with no call up, restarts (health.c).
  */
 #pragma once
 

@@ -33,12 +33,18 @@ int pins_assignable(int *out, int max);
  * else a message for the parent (written to err). */
 const char *pins_validate(const cfg_pins_t *p, char *err, size_t err_len);
 
+/* The 10-button case (APP_PRESET_10_*): 10 buttons and 10 lights. Hook and
+ * ringer pins are not part of cfg_pins_t; the caller saves those too. */
+void pins_preset_case10(cfg_pins_t *out);
+
 /* Configure the GPIOs for this pin set: buttons as inputs with pull-up,
  * lights as outputs (off), pins no longer used back to disabled with no
- * pulls (so a light that moved goes dark). Returns a mask of the slots whose
- * button pin changed (bit i = slot i), so the caller can restart their
- * debounce. Call from one task only (the button task). */
-uint32_t pins_apply(const cfg_pins_t *want);
+ * pulls (so a light that moved goes dark). `keep` is a bitmask of GPIOs
+ * that must not be reset (the hook switch and the ringer, which another
+ * task owns). Returns a mask of the slots whose button pin changed (bit i
+ * = slot i), so the caller can restart their debounce. Call from one task
+ * only (the button task). */
+uint32_t pins_apply(const cfg_pins_t *want, uint64_t keep);
 
 /* The pin set pins_apply() made live (count 0 before the first apply). */
 void pins_applied(cfg_pins_t *out);

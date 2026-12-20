@@ -13,6 +13,7 @@
 #include "soc/soc.h"
 
 #include "app_config.h"
+#include "app_task.h"
 
 static const char *TAG = "usb_audio";
 
@@ -545,7 +546,12 @@ void usb_audio_start(void)
     assert(s_lock && s_evt_q);
 
     TaskHandle_t ctrl = NULL;
-    xTaskCreatePinnedToCore(control_task, "uac_ctrl", 6144, NULL, 4, &ctrl, 0);
+    /* PSRAM stack: enumeration and stream open do not touch the flash.
+     * The isochronous DMA buffers stay internal inside the USB host. */
+    if (app_task_create(control_task, "uac_ctrl", 6144, NULL, 4, &ctrl, 0, APP_TASK_PSRAM) != pdPASS) {
+        ESP_LOGE(TAG, "UAC control task failed (out of PSRAM)");
+        return;
+    }
     xTaskCreatePinnedToCore(usb_lib_task, "usb_lib", 4096, (void *)ctrl, 10, NULL, 0);
 }
 

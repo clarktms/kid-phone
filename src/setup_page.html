@@ -55,6 +55,7 @@ ol { padding-left: 20px; margin: 8px 0; }
 .alert b { display: block; }
 .note { background: var(--chip); border-radius: 8px; padding: 10px 12px; margin: 12px 0 0; }
 .hidden { display: none; }
+.ring-slot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
 .contact { border-top: 1px solid var(--line); padding: 14px 0 6px; }
 .contact:first-of-type { border-top: 0; padding-top: 0; }
 .chead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -131,15 +132,20 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <div class="row"><span>Handset</span><span id="s-hs">...</span></div>
     <div class="row"><span>Clock</span><span id="s-clock">...</span></div>
     <div class="row"><span>Calls come from</span><span id="s-from">...</span></div>
+    <div class="row"><span>This phone</span><span id="s-me">...</span></div>
+    <div class="row"><span>Incoming calls</span><span id="s-reg">...</span></div>
+    <div class="row"><span>Firmware</span><span id="s-fw">...</span></div>
+    <div class="row"><span>Last restart</span><span id="s-boot">...</span></div>
     <div class="row hidden" id="r-key"><span>Changing numbers</span><span id="s-key">...</span></div>
     <div class="row hidden" id="r-secret"><span>Secret messages</span><span><span id="s-secret">...</span><a class="jump" href="#c-secret" id="l-secret">Settings</a></span></div>
     <div class="note hidden" id="old-login">This phone still uses the shared login from older software. Press <b>Run setup again</b> below to give it its own.</div>
-    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below to update it (the phone then tells your child when nobody answers, in the phone's language).</div>
+    <div class="note hidden" id="old-program">Your Twilio account still has the call program from older phone software. Press <b>Run setup again</b> below and paste the Auth Token. WiFi, the people on the buttons, the pins, the hook, the ringer and bedtime stay. Update every kid phone to this version first: a phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</div>
+    <p class="hint hidden" id="s-me-hint">To let another kid phone call this one, put the name above on one of its buttons. Put that phone's name on a button here. Then press <b>Run setup again</b> on both, once, with the Auth Token.</p>
   </section>
 
   <section class="card">
     <h2>Who the phone calls</h2>
-    <p>Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span></p>
+    <p>Each button on the phone calls one person, and the light next to it is on when they can be called. <span id="family-n">You can fill in one to four.</span> A button can also call another kid phone: type that phone's name (it looks like <b>kidphone-a1b2c3</b>, shown on its own setup page) instead of a phone number. Both phones need each other's name. Someone who is not on a button cannot call this phone.</p>
     <form id="family" autocomplete="off"></form>
     <button type="button" id="b-save" class="hidden">Save</button>
     <p class="hint" id="save-msg"></p>
@@ -267,6 +273,53 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <p class="hint" id="pins-msg"></p>
   </section>
 
+  <section class="card" id="c-hw">
+    <h2>Hook switch and ringer</h2>
+    <p>The hook is a lever microswitch the handset rests on (COM, NO and NC). COM and one contact go between the pin below and GND. The usual wiring is COM and NO: the pin reads low while the handset is down. If you wired COM and NC instead, tick the box. Lifting the handset answers a ring. A handset that is already up when the call arrives does not answer by itself: the earpiece rings, and a button answers. Putting it down hangs up. With no hook pin, a button answers, as before.</p>
+    <p>The ringer is optional: a MAX98357A amplifier and a speaker, so the phone rings out loud with the handset down. BCLK, LRC and DIN go to the three pins. Leave SD and GAIN unconnected. The speaker goes to the amp, 5&nbsp;V to VIN, and GND to GND.</p>
+    <label for="hw-hook">Hook switch pin</label>
+    <select id="hw-hook"></select>
+    <label class="toggle"><input type="checkbox" id="hw-nc"> The resting handset opens the switch (COM and NC)</label>
+    <label for="hw-bclk">Ringer BCLK</label>
+    <select id="hw-bclk"></select>
+    <label for="hw-ws">Ringer LRC</label>
+    <select id="hw-ws"></select>
+    <label for="hw-dout">Ringer DIN</label>
+    <select id="hw-dout"></select>
+    <p class="hint">Choose None to leave that part unwired.</p>
+    <button type="button" id="b-hw">Save</button>
+    <button type="button" class="secondary" id="b-preset">Use the 10-button case wiring</button>
+    <button type="button" class="secondary" id="b-ring-test">Test ringer</button>
+    <p class="hint">The printed case has ten buttons (0 to 9), each with a light. This sets those pins, the hook on GPIO 21 (COM and NO), and the ringer on GPIO 1, 2 and 47. It replaces the button pins above.</p>
+    <p class="hint">Test ringer plays a 1 kHz tone for 2 seconds. It does not use a saved ringtone.</p>
+    <label class="toggle"><input type="checkbox" id="hw-ear"> Also play through the handset earpiece</label>
+    <p class="hint">Off unless ticked, and forgotten when the phone restarts. Preview, Test ringer, and a real ring then play the same sound in the handset as well. A real ring stays on the speaker while this is unticked.</p>
+    <p class="hint" id="hw-preset"></p>
+    <p class="hint" id="hw-msg"></p>
+  </section>
+
+  <section class="card" id="c-ring">
+    <h2>Ringtone</h2>
+    <p>When someone calls, the speaker plays the sound chosen on that person's button. <b>Default</b> on a button plays the phone ringtone chosen here. Classic double ring is the sound this phone has always used.</p>
+    <p class="hint">The other built-in sounds were written for this phone. They are not songs, TV themes, or ringtones from other phones.</p>
+    <label for="ring-tone">Phone ringtone</label>
+    <select id="ring-tone"></select>
+    <label for="ring-vol">Volume <span id="ring-vol-n">24</span></label>
+    <input id="ring-vol" type="range" min="0" max="100" value="24">
+    <p class="hint">24 is the volume the phone used before this setting. 0 is silent. Moving the slider takes effect right away.</p>
+    <label class="toggle"><input type="checkbox" id="ring-lp" checked> Low-power ringer (amp powered from 3V3)</label>
+    <p class="hint">On unless you untick it, and saved on the phone. With the amplifier running from 3.3 V, this holds peaks about 10 dB under full scale, softens them, fades in for a quarter of a second, and eases off the bass. The slider still makes it quieter, and 24 is already as loud as this mode goes. The real fix is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN and GND. Untick this once the amplifier has that supply. Test ringer ignores the slider; with this ticked it is limited too.</p>
+    <label class="toggle"><input type="checkbox" id="ring-ear"> Also play through the handset earpiece</label>
+    <p class="hint">The same switch as on the hook card. Off unless ticked, and forgotten when the phone restarts.</p>
+    <button type="button" id="b-ring-save">Save</button>
+    <button type="button" class="secondary" id="b-ring-play">Preview</button>
+    <button type="button" class="secondary" id="b-ring-stop">Stop</button>
+    <p class="hint" id="ring-msg"></p>
+    <h3 style="margin-top: 18px">Your own sounds</h3>
+    <p>Upload a WAV or MP3 only if you have the right to use it: something you recorded, or a tone you made. Do not upload a song, a show theme, or a ringtone from another phone. An MP3 can be up to 1 MB (about a minute). A WAV is kept as sound the phone can play directly, so the same 1 MB holds about 32 seconds of it. The sound loops until the call is answered or the caller hangs up. A software update over the USB cable does not erase these. Holding BOOT for 10 seconds, or Factory reset below, does.</p>
+    <div id="ring-slots"></div>
+  </section>
+
   <section class="card hidden" id="c-tw">
     <h2 id="tw-title">Connect to Twilio</h2>
     <div id="tw-intro">
@@ -283,6 +336,11 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <label for="token">Auth Token</label>
     <input id="token" type="password" spellcheck="false" autocapitalize="off">
     <p class="hint">Used once, then forgotten: the phone never stores it. Instead the phone keeps a limited Twilio key that can only update the list of numbers it may call, so changing names, times or phone numbers later does not need the token.</p>
+    <label class="check"><input type="checkbox" id="tw-dedicated"> This Twilio account is only for these phones</label>
+    <p class="hint">Leave this off if the account also runs other voice apps. Setup then only takes numbers whose voice address is empty, Twilio's demo, or already this phone. Tick it to point every voice number here and clear a voice app on those numbers. Text messaging is left alone. This applies when you press Connect or Run setup.</p>
+    <label class="check"><input type="checkbox" id="tw-stir" checked> Allow calls that have no caller-ID attestation</label>
+    <p class="hint">Landlines often have no STIR/SHAKEN A or B mark. Leave this on so those calls can still ring. Calls Twilio marks as failed are always refused. Untick it to allow only Passed A and Passed B. This applies when you press Connect or Run setup.</p>
+    <p class="hint">Update every kid phone to this version before you press Connect or Run setup. A phone still on older software that runs setup puts the old call program back, and incoming calls stop until this phone runs setup again.</p>
     <button type="button" id="b-connect">Connect</button>
     <button type="button" class="secondary hidden" id="b-tw-cancel">Cancel</button>
   </section>
@@ -301,6 +359,28 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <button class="secondary" id="b-rerun">Run setup again</button>
     <p id="call-state" class="hint"></p>
     <div class="alert hidden" id="call-err"><b id="call-err-t"></b><span class="small" id="call-err-code"></span></div>
+  </section>
+
+  <section class="card" id="c-update">
+    <h2>Update firmware</h2>
+    <p>This phone is running <b id="fw-ver">...</b>. To update it and keep Wi-Fi, Twilio, the people on the buttons, bedtime and uploaded sounds, choose the <b>firmware.bin</b> file from a PlatformIO build (<span class="small">.pio/build/esp32s3/firmware.bin</span>). The phone checks the file, installs it and restarts. If the new software never comes up on Wi-Fi, the phone switches back to this version.</p>
+    <p class="hint">Use that firmware.bin file. The browser installer is a different download, and this page will not accept it. Installing from the browser installer wipes the saved settings. A call has to be finished first. The first update onto this version, from older software, is done once from USB so the phone can gain the second firmware slot. After that, this page is the way to update.</p>
+    <label for="fw-file">Firmware file</label>
+    <input id="fw-file" type="file" accept=".bin,application/octet-stream">
+    <button type="button" id="b-fw" disabled>Update firmware</button>
+    <p class="hint" id="fw-msg"></p>
+  </section>
+
+  <section class="card" id="c-backup">
+    <h2>Save and restore settings</h2>
+    <p>Download a file of this phone's settings: Wi-Fi, Twilio, who each button calls, each button's ringtone choice, bedtime, volume and the rest. <b>Uploaded ringtone audio is not in the file.</b> After a restore onto a phone that does not already have those sounds, upload them again. The choices are restored either way.</p>
+    <label><input type="checkbox" id="bk-pw"> Include passwords</label>
+    <p class="hint" id="bk-warn">Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.</p>
+    <button type="button" id="b-bk">Download settings</button>
+    <label for="bk-file">Restore from a file</label>
+    <input id="bk-file" type="file" accept="application/json,.json">
+    <button type="button" id="b-bk-in" disabled>Restore settings</button>
+    <p class="hint" id="bk-msg"></p>
   </section>
 
   <section class="card" id="c-wifi">
@@ -335,7 +415,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 2
     <details id="adv">
       <summary>Advanced</summary>
       <h3>Factory reset</h3>
-      <p>Erases everything on the phone: the WiFi, the Twilio connection, the people on each button, their times, the call length, bedtime and the button pins (back to buttons on GPIO 4-7 and lights on 15-18). Nothing in your Twilio account is deleted.</p>
+      <p>Erases everything saved on the phone: WiFi, the Twilio connection, the people on each button and their times, the call length, language, emergency presses, bedtime, secret messages, the hook and the ringer, each button's ringtone, and any sounds you uploaded. Button pins go back to GPIO 4-7 and lights 15-18. Nothing in your Twilio account is deleted. Update firmware on this page, and a USB flash, keep the settings and the uploaded sounds. Installing again from the browser installer wipes the settings. It erases uploaded sounds only if you erase the whole chip.</p>
       <p>Afterwards the phone is off every saved WiFi network, so this page stops working. Set it up again from the start: plug its COM port into a computer and open the installer page.</p>
       <label for="reset-word">Type RESET to confirm</label>
       <input id="reset-word" autocomplete="off" spellcheck="false" autocapitalize="characters" style="max-width: 200px">
@@ -469,10 +549,12 @@ let pendingContacts = null; /* contacts waiting for the Auth Token ("numbers" mo
  * form is never reloaded over the edits. */
 let pendingRun = null;
 let mmDirty = false; /* call length edited, not saved yet */
+let policyShown = false;
 let langDirty = false; /* voice language picked, not saved yet */
 let emDirty = false; /* emergency presses edited, not saved yet */
 let bedDirty = false, bedSig = null; /* bedtime edited, not saved yet / what the form was loaded from */
 let resetting = false; /* factory reset sent: stop polling, the phone is going away */
+let fwBusy = false;
 let pinRows = null; /* [{button, lamp}] being edited, lamp -1 = no light */
 let pinDirty = false, pinSig = null; /* pins edited, not saved yet / what the rows were loaded from */
 let secDirty = false, secSig = null; /* secret message settings edited / what the form was loaded from */
@@ -572,11 +654,12 @@ function contactBlock(i, c) {
   box.append(el("div", {className: "chead"}, el("h3", {textContent: "Button " + (i + 1)}), chip));
 
   const name = el("input", {maxLength: 31, placeholder: i === 0 ? "Grandma" : "Name", value: c.name || ""});
-  const num = el("input", {type: "tel", placeholder: "+1 555 123 4567", value: c.number || ""});
+  const num = el("input", {placeholder: "+1 555 123 4567 or kidphone-a1b2c3", value: c.number || "",
+    spellcheck: "false", autocapitalize: "off"});
   name.className = "f-name";
   num.className = "f-num";
   const nameLabel = el("label", {textContent: "Name"});
-  const numCol = el("div", {}, el("label", {textContent: "Phone number"}), num);
+  const numCol = el("div", {}, el("label", {textContent: "Number or other phone"}), num);
   box.append(el("div", {className: "two"}, el("div", {}, nameLabel, name), numCol));
 
   const tog = el("input", {type: "checkbox", checked: !!sched.enabled});
@@ -617,6 +700,20 @@ function contactBlock(i, c) {
   const mailBox = el("div", {}, el("label", {textContent: "Email the secrets to"}), mail);
   box.append(el("div", {className: "secret-box"}, el("label", {textContent: "Secret messages"}), sec, mailBox));
 
+  const ring = el("select", {});
+  ring.className = "f-ring";
+  fillRingSelect(ring, c.ringtone == null ? "default" : c.ringtone, true);
+  const ringPrev = el("button", {type: "button", className: "secondary mini", textContent: "Preview"});
+  ringPrev.addEventListener("click", () => {
+    const tone = ring.value === "default" ? Number($("ring-tone").value) : Number(ring.value);
+    previewTone(tone);
+  });
+  box.append(el("div", {},
+    el("label", {textContent: "Ringtone when they call"}),
+    ring,
+    ringPrev,
+    el("p", {className: "hint", textContent: "Required for every button. Default plays the phone ringtone. Any other choice is what you hear when this person calls."})));
+
   const sync = () => {
     const ded = sec.value === "dedicated";
     numCol.classList.toggle("hidden", ded);
@@ -642,7 +739,7 @@ function refreshAddButtons() {
 
 /* What the phone has saved (not the live availability), to notice changes. */
 function savedSig() {
-  return JSON.stringify([nslots(), (st.twilio.contacts || []).map((c) => [c.name, c.number, c.schedule, c.secret, c.email])]);
+  return JSON.stringify([nslots(), (st.twilio.contacts || []).map((c) => [c.name, c.number, c.schedule, c.secret, c.email, c.ringtone == null ? "default" : c.ringtone])]);
 }
 
 function loadForm() {
@@ -679,7 +776,9 @@ function readForm() {
       windows.push({days, start: mins(from.value || "00:00"), end: mins(to.value || "00:00")});
     }
     if (number && on && !windows.length) return {error: "Button " + (i + 1) + ": add at least one time when they are available."};
-    out.push({name, number, schedule: {enabled: on, tz: opt ? opt.dataset.tz : "", tz_name: opt ? opt.dataset.name : "", windows}, secret, email});
+    const ringSel = box.querySelector(".f-ring");
+    const ringtone = !ringSel || ringSel.value === "default" ? "default" : Number(ringSel.value);
+    out.push({name, number, schedule: {enabled: on, tz: opt ? opt.dataset.tz : "", tz_name: opt ? opt.dataset.name : "", windows}, secret, email, ringtone});
   }
   if (!out.some((c) => c.number || c.secret === "dedicated")) return {error: "Add at least one person to call, with their phone number, or a secret button."};
   return {contacts: out};
@@ -720,9 +819,12 @@ function showSaveErr(title, hint) {
 function normNum(n) {
   n = (n || "").trim();
   if (!n) return "";
+  const peer = /^kidphone-([0-9a-fA-F]{6})$/.exec(n.replace(/\s/g, ""));
+  if (peer) return "kidphone-" + peer[1].toLowerCase();
   if (n.startsWith("00")) n = "+" + n.slice(2);
   return n.replace(/[ \-.()\/]/g, "");
 }
+const shownNum = (n) => n && n.startsWith("kidphone-") ? n : tail(n || "");
 const tail = (n) => "..." + n.slice(-4);
 const savedContacts = () => (st.twilio.contacts || []).map((c) => ({name: c.name || "", number: c.number || "", secret: c.secret || "off", email: c.email || ""}));
 
@@ -743,7 +845,7 @@ function saveSucceeded(pr) {
     /* A secret-only button has no number but is in use. */
     if (c.secret === "dedicated") {
       if (b.secret !== "dedicated" || c.email !== b.email) lines.push("Button " + (i + 1) + " now records secrets for " + (c.name || c.email) + ".");
-    } else if (c.number && c.number !== b.number) lines.push("Button " + (i + 1) + " (" + c.name + ") now calls " + tail(c.number) + ".");
+    } else if (c.number && c.number !== b.number) lines.push("Button " + (i + 1) + " (" + c.name + ") now calls " + shownNum(c.number) + ".");
     else if (!c.number && (b.number || b.secret === "dedicated")) lines.push("Button " + (i + 1) + " is now unused.");
   });
   saveNote(lines.length ? "Saved. " + lines.join(" ") : "Saved.", "good");
@@ -822,12 +924,29 @@ function render() {
   setText("s-hs", st.handset ? "Plugged in" : "Not detected (plug it into the USB port marked OTG)", st.handset ? "good" : "bad");
   setText("s-clock", st.time_synced ? "Synced" : "Clock not synced (calls are allowed at any time until it is)", st.time_synced ? "good" : "bad");
   setText("s-from", t.caller_id || "Not set up yet");
+  setText("s-me", t.sip_user || "Not set up yet");
+  show("s-me-hint", !!t.sip_user);
+  const regText = {off: "Not signed in", trying: "Signing in...", ok: "Signed in, this phone can be called",
+    failed: "Could not sign in. Calls out still work."};
+  setText("s-reg", t.provisioned ? (regText[t.registered] || "...") : "Set up the phone first",
+    t.registered === "ok" ? "good" : t.registered === "failed" ? "bad" : "");
   show("r-key", t.provisioned);
   setText("s-key", t.numbers_key ? "Just press Save (no Auth Token needed)" :
     "Needs your Auth Token each time (press Run setup again once to fix)", t.numbers_key ? "good" : "bad");
   show("old-login", t.provisioned && !t.login_current);
   show("old-program", t.provisioned && t.login_current && t.program_current === false);
+  if (!policyShown && $("tw-dedicated")) {
+    $("tw-dedicated").checked = !!t.dedicated;
+    $("tw-stir").checked = t.stir_allow_c !== false;
+    policyShown = true;
+  }
   $("fw").textContent = "Firmware " + st.firmware;
+  const slot = st.firmware_slot ? " (" + st.firmware_slot + ")" : "";
+  setText("s-fw", (st.firmware || "") + slot);
+  const ver = $("fw-ver");
+  if (ver) ver.textContent = st.firmware || "";
+  setText("s-boot", (st.boot && st.boot.text) || "...");
+  if (!fwBusy) $("b-fw").disabled = (st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
   const set = st.settings || {};
   const mm = $("maxmin");
   if (set.max_call_minutes && document.activeElement !== mm && !mmDirty) mm.value = set.max_call_minutes;
@@ -842,6 +961,9 @@ function render() {
     ", " + agoText(eml.ago_s) + "." : "";
   renderBedtime();
   renderPins();
+  renderHardware();
+  renderRing();
+  renderEarpiece();
   renderSecret();
   const n = nslots();
   $("family-n").textContent = n === 1 ? "The phone has one button." :
@@ -1198,7 +1320,8 @@ $("b-connect").addEventListener("click", async () => {
     if (f.error) { alert(f.error); return; }
     contacts = f.contacts;
   }
-  const body = {account_sid: $("sid").value.trim(), auth_token: $("token").value.trim(), contacts, full: mode !== "numbers"};
+  const body = {account_sid: $("sid").value.trim(), auth_token: $("token").value.trim(), contacts, full: mode !== "numbers",
+    dedicated: $("tw-dedicated").checked, stir_allow_c: $("tw-stir").checked};
   $("b-connect").disabled = true;
   const before = savedContacts();
   let r;
@@ -1353,8 +1476,13 @@ function pinChanged() {
 }
 
 /* Pins not used by any row yet, in board order. */
+function hardwareGpios() {
+  const h = st.hardware || {}, hook = (h.hook || {}).gpio || 0, r = h.ringer || {};
+  return [hook, r.bclk, r.ws, r.dout].filter((g) => g > 0);
+}
+
 function freePins(rows) {
-  const used = new Set();
+  const used = new Set(hardwareGpios());
   rows.forEach((r) => { used.add(r.button); if (r.lamp >= 0) used.add(r.lamp); });
   return st.pins.assignable.filter((g) => !used.has(g));
 }
@@ -1418,6 +1546,250 @@ $("b-pin-add").addEventListener("click", () => {
   const lamp = free.length > 1 && (pinRows.length + 1) * 2 <= st.pins.assignable.length;
   pinRows.push({button: free[0], lamp: lamp ? free[1] : -1});
   pinChanged();
+});
+
+/* ---------- hook switch and ringer ---------- */
+
+let hwSig = null, hwDirty = false;
+
+function hwSelect(id, cur, blocked) {
+  const sel = $(id);
+  const keep = document.activeElement === sel;
+  sel.replaceChildren(el("option", {value: "0", textContent: "None"}));
+  for (const g of st.pins.assignable) {
+    if (!blocked.has(g) || g === cur) sel.append(el("option", {value: String(g), textContent: "GPIO " + g}));
+  }
+  if ([...sel.options].some((o) => o.value === String(cur || 0))) sel.value = String(cur || 0);
+  if (keep) sel.focus();
+}
+
+function ringList() {
+  return (st && st.hardware && st.hardware.ringer) || {};
+}
+
+function fillRingSelect(sel, current, withDefault) {
+  if (!sel) return;
+  const keep = document.activeElement === sel;
+  sel.replaceChildren();
+  if (withDefault) sel.append(el("option", {value: "default", textContent: "Default (the phone's ringtone)"}));
+  const r = ringList();
+  for (const t of r.builtins || []) sel.append(el("option", {value: String(t.id), textContent: t.name}));
+  for (const c of r.custom || []) {
+    const label = c.empty ? ("Your sound " + c.slot + " (empty)") : (c.name || ("Your sound " + c.slot));
+    sel.append(el("option", {value: String(c.id), textContent: label}));
+  }
+  const want = current === undefined || current === null || current === "default"
+    ? (withDefault ? "default" : String((r.tone == null ? 0 : r.tone)))
+    : String(current);
+  if ([...sel.options].some((o) => o.value === want)) sel.value = want;
+  else if (withDefault) sel.value = "default";
+  else if (sel.options.length) sel.value = sel.options[0].value;
+  if (keep) sel.focus();
+}
+
+async function previewTone(tone) {
+  $("ring-msg").textContent = "";
+  let r;
+  try { r = await api("/api/ringer/preview", {tone: tone, volume: Number($("ring-vol").value)}); } catch (e) { r = {ok: false, j: {}}; }
+  $("ring-msg").textContent = r.ok ? (r.j.message || "Playing on the speaker.") : (r.j.error || "Could not play that. Is the ringer connected?");
+}
+
+let ringSig = null, ringDirty = false;
+
+function slotRow(slot, id) {
+  const row = el("div", {className: "ring-slot"});
+  row.dataset.slot = String(slot);
+  const shown = el("p", {className: "hint ring-name", textContent: "Empty"});
+  const name = el("input", {maxLength: 23, placeholder: "Name (optional)", spellcheck: "false"});
+  const file = el("input", {type: "file", accept: ".wav,.mp3,audio/wav,audio/mpeg,audio/mp3"});
+  const up = el("button", {type: "button", className: "secondary", textContent: "Upload"});
+  const del = el("button", {type: "button", className: "secondary", textContent: "Remove"});
+  const prev = el("button", {type: "button", className: "secondary", textContent: "Preview"});
+  const msg = el("p", {className: "hint"});
+  up.addEventListener("click", () => uploadSlot(slot, file, name, msg));
+  del.addEventListener("click", () => deleteSlot(slot, msg));
+  prev.addEventListener("click", () => previewTone(id));
+  row.append(el("h3", {textContent: "Sound " + slot}), shown, name, file, up, del, prev, msg);
+  return row;
+}
+
+function renderSlots(custom) {
+  const box = $("ring-slots");
+  if (!box) return;
+  const sig = custom.map((c) => c.slot + ":" + c.id).join(",");
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.replaceChildren(...custom.map((c) => slotRow(c.slot, c.id)));
+  }
+  for (const c of custom) {
+    const row = box.querySelector('[data-slot="' + c.slot + '"]');
+    if (!row) continue;
+    const sec = Math.round((c.seconds || 0) * 10) / 10;
+    row.querySelector(".ring-name").textContent = c.empty ? "Empty" : ((c.name || ("Sound " + c.slot)) + " (" + sec + " s)");
+  }
+}
+
+let ringOptSig = "";
+
+function renderRing() {
+  const r = ringList();
+  const tone = $("ring-tone");
+  const vol = $("ring-vol");
+  const lp = $("ring-lp");
+  if (lp && document.activeElement !== lp) lp.checked = r.low_power !== false;
+  if (!tone || !vol) return;
+  const sig = JSON.stringify([r.tone, r.volume, r.builtins, r.custom]);
+  const editing = ringDirty || document.activeElement === tone || document.activeElement === vol;
+  if (!editing && sig !== ringSig) {
+    fillRingSelect(tone, r.tone == null ? 0 : r.tone, false);
+    vol.value = r.volume == null ? 24 : String(r.volume);
+    $("ring-vol-n").textContent = vol.value;
+    ringSig = sig;
+  }
+  renderSlots(r.custom || []);
+  const optSig = JSON.stringify([r.builtins, r.custom]);
+  if (optSig !== ringOptSig) {
+    ringOptSig = optSig;
+    document.querySelectorAll(".f-ring").forEach((sel) => {
+      if (document.activeElement === sel) return;
+      const cur = sel.value || "default";
+      fillRingSelect(sel, cur === "default" ? "default" : Number(cur), true);
+    });
+  }
+}
+
+async function uploadSlot(slot, file, name, msg) {
+  const f = file.files && file.files[0];
+  if (!f) { msg.textContent = "Choose a WAV or MP3 first."; return; }
+  msg.textContent = "Uploading...";
+  const q = "slot=" + slot + "&name=" + encodeURIComponent(name.value.trim());
+  let r;
+  try {
+    const res = await fetch("/api/ringtone?" + q, {method: "POST", headers: {"Content-Type": f.type || "application/octet-stream"}, body: f});
+    let j = {};
+    try { j = await res.json(); } catch (e) {}
+    r = {ok: res.ok, j};
+  } catch (e) { r = {ok: false, j: {}}; }
+  msg.textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not upload that file.");
+  if (r.ok) { file.value = ""; ringSig = null; kick(); }
+}
+
+async function deleteSlot(slot, msg) {
+  msg.textContent = "Removing...";
+  let r;
+  try {
+    const res = await fetch("/api/ringtone?slot=" + slot, {method: "DELETE"});
+    let j = {};
+    try { j = await res.json(); } catch (e) {}
+    r = {ok: res.ok, j};
+  } catch (e) { r = {ok: false, j: {}}; }
+  msg.textContent = r.ok ? (r.j.message || "Removed.") : (r.j.error || "Could not remove that sound.");
+  if (r.ok) { ringSig = null; kick(); }
+}
+
+let volTimer = null;
+$("ring-vol").addEventListener("input", () => {
+  ringDirty = true;
+  $("ring-vol-n").textContent = $("ring-vol").value;
+  $("ring-msg").textContent = "";
+  clearTimeout(volTimer);
+  const volume = Number($("ring-vol").value);
+  volTimer = setTimeout(async () => {
+    try { await api("/api/ringer/volume", {volume}); } catch (e) {}
+  }, 150);
+});
+$("ring-lp").addEventListener("change", async () => {
+  const on = $("ring-lp").checked;
+  $("ring-msg").textContent = "";
+  let r;
+  try { r = await api("/api/ringer/low-power", {on}); } catch (e) { r = {ok: false, j: {}}; }
+  $("ring-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save that.");
+  if (r.ok) kick();
+});
+$("ring-tone").addEventListener("change", () => { ringDirty = true; $("ring-msg").textContent = ""; });
+$("b-ring-save").addEventListener("click", async () => {
+  $("b-ring-save").disabled = true;
+  let r;
+  try {
+    r = await api("/api/ringer", {tone: Number($("ring-tone").value), volume: Number($("ring-vol").value)});
+  } catch (e) { r = {ok: false, j: {}}; }
+  $("b-ring-save").disabled = false;
+  $("ring-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
+  if (r.ok) { ringDirty = false; ringSig = null; kick(); }
+});
+$("b-ring-play").addEventListener("click", () => previewTone(Number($("ring-tone").value)));
+$("b-ring-stop").addEventListener("click", async () => {
+  let r;
+  try { r = await api("/api/ringer/preview", {stop: true}); } catch (e) { r = {ok: false, j: {}}; }
+  $("ring-msg").textContent = r.ok ? "Stopped." : (r.j.error || "Could not stop.");
+});
+
+function renderHardware() {
+  const h = st.hardware;
+  if (!h || !st.pins) return;
+  $("hw-preset").textContent = h.preset10 ? "The 10-button case wiring is on." : "";
+  const sig = JSON.stringify(h);
+  if (sig === hwSig || hwDirty) return;
+  const taken = new Set();
+  (st.pins.buttons || []).forEach((b) => { taken.add(b.button); if (b.lamp >= 0) taken.add(b.lamp); });
+  const hook = h.hook || {}, r = h.ringer || {};
+  const block = (extra) => new Set([...taken, ...extra].filter((g) => g > 0));
+  hwSelect("hw-hook", hook.gpio || 0, block([r.bclk, r.ws, r.dout]));
+  hwSelect("hw-bclk", r.bclk || 0, block([hook.gpio, r.ws, r.dout]));
+  hwSelect("hw-ws", r.ws || 0, block([hook.gpio, r.bclk, r.dout]));
+  hwSelect("hw-dout", r.dout || 0, block([hook.gpio, r.bclk, r.ws]));
+  $("hw-nc").checked = !!hook.nc;
+  hwSig = sig;
+}
+
+function hwTouch() { hwDirty = true; $("hw-msg").textContent = ""; }
+["hw-hook", "hw-bclk", "hw-ws", "hw-dout", "hw-nc"].forEach((id) => $(id).addEventListener("change", hwTouch));
+
+$("b-hw").addEventListener("click", async () => {
+  $("b-hw").disabled = true;
+  const body = {
+    hook: {gpio: Number($("hw-hook").value), nc: $("hw-nc").checked},
+    ringer: {bclk: Number($("hw-bclk").value), ws: Number($("hw-ws").value), dout: Number($("hw-dout").value)},
+  };
+  let r;
+  try { r = await api("/api/hardware", body); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-hw").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
+  if (r.ok) { hwDirty = false; hwSig = null; kick(); }
+});
+
+$("b-preset").addEventListener("click", async () => {
+  if (!window.confirm("Replace the button and light pins with the 10-button case wiring?")) return;
+  $("b-preset").disabled = true;
+  let r;
+  try { r = await api("/api/hardware", {preset: "case10"}); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-preset").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Saved.") : (r.j.error || "Could not save. Try again.");
+  if (r.ok) { hwDirty = false; hwSig = null; pinDirty = false; pinSig = null; kick(); }
+});
+
+function renderEarpiece() {
+  const on = !!(st && st.hardware && st.hardware.ringer && st.hardware.ringer.earpiece);
+  for (const id of ["ring-ear", "hw-ear"]) {
+    const box = $(id);
+    if (box && document.activeElement !== box) box.checked = on;
+  }
+}
+
+async function setEarpiece(on) {
+  $("ring-ear").checked = !!on;
+  $("hw-ear").checked = !!on;
+  try { await api("/api/ringer/earpiece", {on: !!on}); } catch (e) {}
+}
+["ring-ear", "hw-ear"].forEach((id) => $(id).addEventListener("change", () => setEarpiece($(id).checked)));
+
+$("b-ring-test").addEventListener("click", async () => {
+  $("b-ring-test").disabled = true;
+  $("hw-msg").textContent = "Playing a test tone...";
+  let r;
+  try { r = await api("/api/ringer/test", {}); } catch (e) { r = {ok: false, j: {}}; }
+  $("b-ring-test").disabled = false;
+  $("hw-msg").textContent = r.ok ? (r.j.message || "Playing a 1 kHz tone.") : (r.j.error || "Could not play. Is the ringer connected?");
 });
 
 $("b-pins").addEventListener("click", async () => {
@@ -1571,6 +1943,80 @@ $("b-tw-cancel").addEventListener("click", () => {
 });
 $("b-rerun").addEventListener("click", () => openTwilio("full",
   "Setup runs again with the people above. It gives the phone a fresh login, which fixes most call problems."));
+
+$("bk-pw").addEventListener("change", () => {
+  $("bk-warn").textContent = $("bk-pw").checked
+    ? "This file will contain the Wi-Fi password, the SIP password and the mail password. Keep it private. The Twilio Auth Token is never on the phone, so it is never in the file."
+    : "Passwords stay on the phone. The file has the Wi-Fi names and the Twilio login name, not the passwords. The Twilio Auth Token is never stored, so it is never in the file.";
+});
+$("b-bk").addEventListener("click", async () => {
+  const pw = $("bk-pw").checked;
+  $("bk-msg").textContent = pw ? "Downloading a file that contains passwords." : "Downloading.";
+  let res;
+  try { res = await fetch("/api/backup?passwords=" + (pw ? "1" : "0")); } catch (e) { res = null; }
+  if (!res || !res.ok) {
+    $("bk-msg").textContent = "Could not download the settings. Try again.";
+    return;
+  }
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "kidphone-settings.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  $("bk-msg").textContent = pw ? "Downloaded. This file contains passwords." : "Downloaded.";
+});
+$("bk-file").addEventListener("change", () => {
+  $("b-bk-in").disabled = !$("bk-file").files.length;
+  $("bk-msg").textContent = "";
+});
+$("b-bk-in").addEventListener("click", async () => {
+  const f = $("bk-file").files[0];
+  if (!f) return;
+  $("b-bk-in").disabled = true;
+  $("bk-msg").textContent = "Restoring.";
+  let res, j = {};
+  try {
+    res = await fetch("/api/backup", {method: "POST", headers: {"Content-Type": "application/json"}, body: f});
+    try { j = await res.json(); } catch (e) {}
+  } catch (e) { res = null; }
+  $("b-bk-in").disabled = false;
+  if (!res || !res.ok) {
+    $("bk-msg").textContent = (j && j.error) || "Could not restore. The settings were left as they are if the file was rejected.";
+    return;
+  }
+  $("bk-msg").textContent = (j && j.message) || "Settings restored.";
+  kick();
+});
+$("fw-file").addEventListener("change", () => {
+  $("fw-msg").textContent = "";
+  if (!fwBusy) $("b-fw").disabled = (st && st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
+});
+$("b-fw").addEventListener("click", async () => {
+  const f = $("fw-file").files[0];
+  if (!f) return;
+  if (st && st.call && st.call.state !== "IDLE") {
+    $("fw-msg").textContent = "Hang up the call first.";
+    return;
+  }
+  fwBusy = true;
+  $("b-fw").disabled = true;
+  $("fw-msg").textContent = "Uploading. This takes a minute. Leave this page open.";
+  let res, j = {};
+  try {
+    res = await fetch("/api/firmware", {method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: f});
+    try { j = await res.json(); } catch (e) {}
+  } catch (e) { res = null; }
+  if (!res || !res.ok) {
+    fwBusy = false;
+    $("b-fw").disabled = false;
+    $("fw-msg").textContent = (j && j.error) || "The update did not start.";
+    return;
+  }
+  resetting = true;
+  clearTimeout(pollTimer);
+  $("fw-msg").textContent = (j && j.message) || "Installed. The phone restarts in a few seconds.";
+});
 
 $("reset-word").addEventListener("input", () => {
   $("b-reset").disabled = $("reset-word").value.trim() !== "RESET";

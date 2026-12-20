@@ -3,7 +3,8 @@
  * created, found by friendly / unique name, so rerunning is safe):
  *
  *   1. GET  Accounts/{SID}.json                      verify SID + token
- *   2. GET  IncomingPhoneNumbers.json                first number with voice = caller ID
+ *   2. GET  IncomingPhoneNumbers.json                caller ID: the number already
+ *      saved on the phone if it is still on the account, else the first voice number
  *   3. SIP credential list "kid-phone", credential "kidphone-<last 3 MAC bytes>"
  *      with a fresh random password (an existing credential's password cannot
  *      be read back, so it is updated on every run). Credentials named
@@ -19,18 +20,28 @@
  *      twilio/no_answer*.wav as /no-answer.wav, /no-answer-ca.wav,
  *      /no-answer-es.wav (public, the "They didn't answer the phone." clip
  *      voice.js plays, in the language the phone's INVITE names), build
- *      them all into one build, wait for it, set CALLER_ID and ALLOWED,
+ *      them all into one build, wait for it, set CALLER_ID, this phone's
+ *      A_<hex> allowlist, the merged ALLOWED list, PHONES and SIP_DOMAIN,
  *      deploy, record APP_TW_PROGRAM_VERSION in NVS
  *   6. SIP domain VoiceUrl = https://<environment domain>/voice
- *   7. Save SIP domain/user/password, caller ID and contacts to NVS
+ *   7. SIP registration on, same credential list mapped for registrations
+ *   8. Voice numbers. By default only a number whose Voice URL is empty,
+ *      Twilio's demo, or already this Function. The "account is only for
+ *      these phones" choice points every voice number here and clears
+ *      VoiceApplicationSid. SmsUrl is never changed. A failure names which
+ *      numbers moved and which did not.
+ *   9. Save SIP domain/user/password, caller ID and contacts to NVS
  *
  *   Saved early so a run that stops later cannot leave the phone out of step
  *   with Twilio: the SIP login right after Twilio accepts the new password
  *   (step 3), the contacts right after the deployment that sets ALLOWED
- *   (step 5). Every create is looked up first and never repeated blindly
+ *   (step 5). A numbers-only run updates A_<hex> and the merged ALLOWED
+ *   list only; adding a phone to PHONES (so the Twilio number rings it)
+ *   needs Run setup with the Auth Token. Every create is looked up first
+ *   and never repeated blindly
  *   (create_unique), so a rerun after any failure reuses what exists.
  *
- *   8. Replace the phone's restricted "numbers" API key (iam.twilio.com):
+ *  10. Replace the phone's restricted "numbers" API key (iam.twilio.com):
  *      delete the stored one, create a new one allowed only to read the
  *      environment, read and create builds, list / create / update its
  *      variables and create a deployment. Its sid, secret and the service /
@@ -39,7 +50,8 @@
  *
  * Numbers-only run (contacts changed on an already set up phone): 1, find the
  * service and environment, copy the environment's live build into a new
- * build (same function and asset versions), set ALLOWED, deploy the copy,
+ * build (same function and asset versions), set this phone's A_<hex> list
+ * and the merged ALLOWED list, deploy the copy,
  * save the contacts, replace the key. Falls back to the full run if anything
  * is missing. Twilio refuses to redeploy the live build itself (409, error
  * 20409). The copy keeps the no-answer clip (and keeps whatever older
@@ -86,6 +98,8 @@
 #include "mbedtls/platform_util.h"
 
 #include "app_config.h"
+#include "app_task.h"
+#include "call_allow.h"
 
 static const char *TAG = "provision";
 
@@ -135,7 +149,7 @@ static const tw_asset_t k_assets[] = {
  * Progress (read by the web server)
  * ------------------------------------------------------------------------- */
 
-#define MAX_STEPS 24
+#define MAX_STEPS 40
 #define STEP_LEN  120
 
 typedef enum { ST_IDLE, ST_RUNNING, ST_DONE, ST_FAILED } run_state_t;
@@ -208,6 +222,8 @@ typedef struct {
     char auth[160];            /* "Basic base64(sid:token)" or base64(key sid:key secret) */
     cfg_contact_t contacts[CFG_MAX_CONTACTS];
     bool numbers_only;
+    bool dedicated;            /* claim every voice number; clear VoiceApplicationSid */
+    bool stir_allow_c;         /* allow attestation C and missing attestation */
     bool with_key;             /* auth is the stored restricted key, not the token */
     char sip_user[33];
 
@@ -620,26 +636,67 @@ static bool step_verify(prov_t *p)
     return true;
 }
 
+static bool same_pstn(const char *a, const char *b)
+{
+    char ca[20], cb[20];
+    if (call_target_parse(a, ca, sizeof(ca)) != CALL_TARGET_PSTN) {
+        return false;
+    }
+    if (call_target_parse(b, cb, sizeof(cb)) != CALL_TARGET_PSTN) {
+        return false;
+    }
+    return strcmp(ca, cb) == 0;
+}
+
 static bool step_number(prov_t *p)
 {
     step("Looking for your Twilio phone number...");
+    char saved[20] = "";
+    app_cfg_t *cfg = malloc(sizeof(*cfg));
+    if (cfg) {
+        config_get(cfg);
+        strlcpy(saved, cfg->caller_id, sizeof(saved));
+        config_wipe(cfg);
+        free(cfg);
+    }
     snprintf(p->url, sizeof(p->url), API "%s/IncomingPhoneNumbers.json?PageSize=100", p->sid);
     if (!get(p, p->url)) {
         return fail_api(p, "Listing phone numbers");
     }
-    const cJSON *arr = list_of(p);
+    char first[20] = "";
+    bool matched = false;
     const cJSON *it;
-    cJSON_ArrayForEach(it, arr) {
+    cJSON_ArrayForEach(it, list_of(p)) {
         const cJSON *caps = cJSON_GetObjectItem(it, "capabilities");
-        if (cJSON_IsTrue(cJSON_GetObjectItem(caps, "voice")) &&
-            copy_field(it, "phone_number", p->caller_id, sizeof(p->caller_id))) {
-            step("Found your number ...%s", last4(p->caller_id));
-            return true;
+        char num[20] = "";
+        if (!cJSON_IsTrue(cJSON_GetObjectItem(caps, "voice")) || !copy_field(it, "phone_number", num, sizeof(num))) {
+            continue;
+        }
+        if (!first[0]) {
+            strlcpy(first, num, sizeof(first));
+        }
+        if (saved[0] && same_pstn(saved, num)) {
+            strlcpy(p->caller_id, num, sizeof(p->caller_id));
+            matched = true;
+            break;
         }
     }
-    return fail(p, "Your Twilio account has no phone number that can make calls.",
-                "Buy a phone number in Twilio first: Console > Phone Numbers > Manage > Buy a number "
-                "(pick one with Voice). Then press Connect again.");
+    if (!matched && !first[0]) {
+        return fail(p, "Your Twilio account has no phone number that can make calls.",
+                    "Buy a phone number in Twilio first: Console > Phone Numbers > Manage > Buy a number "
+                    "(pick one with Voice). Then press Connect again.");
+    }
+    if (matched) {
+        step("Using the number already saved, ...%s", last4(p->caller_id));
+        return true;
+    }
+    strlcpy(p->caller_id, first, sizeof(p->caller_id));
+    if (saved[0]) {
+        step("The saved caller-ID ...%s is not on this account. Using ...%s", last4(saved), last4(p->caller_id));
+    } else {
+        step("Found your number ...%s", last4(p->caller_id));
+    }
+    return true;
 }
 
 void twilio_sip_username(char *out, size_t len)
@@ -793,6 +850,7 @@ static bool step_domain(prov_t *p)
             p->body[0] = '\0';
             form_add(p->body, sizeof(p->body), "DomainName", p->domain);
             form_add(p->body, sizeof(p->body), "FriendlyName", APP_TW_NAME);
+            form_add(p->body, sizeof(p->body), "SipRegistration", "true");
             snprintf(p->url, sizeof(p->url), API "%s/SIP/Domains.json", p->sid);
             d = create_unique(p, p->url, "friendly_name", APP_TW_NAME, p->body);
             if (d) {
@@ -810,7 +868,8 @@ static bool step_domain(prov_t *p)
         return fail(p, "Twilio returned an incomplete SIP domain.", "Press Connect again to retry.");
     }
 
-    /* Credential list for call authentication (no registration needed). */
+    /* Credential list for outbound call authentication. Registration (so
+     * the phones can be called) is a later step, once the program exists. */
     snprintf(p->url, sizeof(p->url), API "%s/SIP/Domains/%s/Auth/Calls/CredentialListMappings.json?PageSize=100",
              p->sid, p->sd_sid);
     if (!get(p, p->url)) {
@@ -966,6 +1025,307 @@ static void allowed_list(const prov_t *p, char *out, size_t len)
     }
 }
 
+/* A_<6 hex> for this phone's own allowlist variable. */
+static bool allow_key_for(const char *user, char *out, size_t n)
+{
+    char norm[20];
+    if (call_target_parse(user, norm, sizeof(norm)) != CALL_TARGET_PEER) {
+        return false;
+    }
+    snprintf(out, n, "%s%.6s", APP_TW_ALLOW_PREFIX, norm + strlen(APP_TW_SIP_USER_PREFIX));
+    return true;
+}
+
+/* Copy this phone's published list and the shared ALLOWED out of the
+ * environment before the next request replaces p->json. */
+static bool snapshot_allow_vars(prov_t *p, const char *key, char *mine, size_t mine_len, char *shared,
+                                size_t shared_len)
+{
+    snprintf(p->url, sizeof(p->url), SLS "/%s/Environments/%s/Variables?PageSize=100", p->svc_sid, p->env_sid);
+    if (!get(p, p->url)) {
+        return fail_api(p, "Reading the number lists");
+    }
+    mine[0] = '\0';
+    shared[0] = '\0';
+    const cJSON *it;
+    cJSON_ArrayForEach(it, list_of(p)) {
+        const cJSON *k = cJSON_GetObjectItem(it, "key");
+        const cJSON *v = cJSON_GetObjectItem(it, "value");
+        if (!cJSON_IsString(k) || !cJSON_IsString(v)) {
+            continue;
+        }
+        if (key && strcmp(k->valuestring, key) == 0) {
+            strlcpy(mine, v->valuestring, mine_len);
+        } else if (strcmp(k->valuestring, "ALLOWED") == 0) {
+            strlcpy(shared, v->valuestring, shared_len);
+        }
+    }
+    return true;
+}
+
+/* Other phones' A_<hex> values, so a number this phone drops stays in the
+ * union while another phone still publishes it. p->json must still be the
+ * variables list from snapshot_allow_vars. */
+static bool other_allow_lists(const prov_t *p, const char *my_key, char *out, size_t len)
+{
+    out[0] = '\0';
+    const cJSON *it;
+    cJSON_ArrayForEach(it, list_of(p)) {
+        const cJSON *k = cJSON_GetObjectItem(it, "key");
+        const cJSON *v = cJSON_GetObjectItem(it, "value");
+        if (!cJSON_IsString(k) || !cJSON_IsString(v) || strncmp(k->valuestring, APP_TW_ALLOW_PREFIX, 2) != 0) {
+            continue;
+        }
+        if (my_key && strcmp(k->valuestring, my_key) == 0) {
+            continue;
+        }
+        if (!v->valuestring[0]) {
+            continue;
+        }
+        size_t need = strlen(v->valuestring) + (out[0] ? 1 : 0);
+        if (strlen(out) + need + 1 > len) {
+            return false;
+        }
+        if (out[0]) {
+            strlcat(out, ",", len);
+        }
+        strlcat(out, v->valuestring, len);
+    }
+    return true;
+}
+
+/* Replace A_<hex> with this phone's contacts and fold that into ALLOWED,
+ * dropping numbers this phone used to publish and no longer does, unless
+ * another phone's own list still has them. A merged list that does not fit
+ * Twilio's 450 character value leaves ALLOWED unchanged. */
+static bool save_allowlists(prov_t *p)
+{
+    char ours[ALLOWED_MAX];
+    allowed_list(p, ours, sizeof(ours));
+    char key[16];
+    if (!allow_key_for(p->sip_user, key, sizeof(key))) {
+        return set_variable(p, "ALLOWED", ours);
+    }
+    char old_ours[456];
+    char shared[456];
+    if (!snapshot_allow_vars(p, key, old_ours, sizeof(old_ours), shared, sizeof(shared))) {
+        return false;
+    }
+    char extra[900];
+    bool extra_ok = other_allow_lists(p, key, extra, sizeof(extra));
+    if (!extra_ok) {
+        step("Warning: the other phones' lists did not fit in memory, so nothing was removed from the shared list.");
+    }
+    char merged[456];
+    bool fits = call_allow_merge(shared, old_ours, ours, extra_ok ? extra : old_ours, merged, sizeof(merged)) &&
+                strlen(merged) <= 450;
+    if (!set_variable(p, key, ours)) {
+        return false;
+    }
+    if (!fits) {
+        step("Warning: the shared number list does not fit, so it was left unchanged. The other phone should press "
+             "Run setup again.");
+        return true;
+    }
+    return set_variable(p, "ALLOWED", merged);
+}
+
+/* kidphone-* usernames on the shared credential list, this phone included,
+ * capped at APP_TW_MAX_PHONES (one Twilio <Dial> rings that many at once). */
+static bool collect_phones(prov_t *p, char *out, size_t len, int *count)
+{
+    out[0] = '\0';
+    *count = 0;
+    /* This phone first, so the 10-phone cap never drops the one running setup. */
+    char self[20] = "";
+    if (call_target_parse(p->sip_user, self, sizeof(self)) == CALL_TARGET_PEER) {
+        strlcpy(out, self, len);
+        *count = 1;
+    }
+    snprintf(p->url, sizeof(p->url), API "%s/SIP/CredentialLists/%s/Credentials.json?PageSize=100", p->sid, p->cl_sid);
+    if (!get(p, p->url)) {
+        return fail_api(p, "Listing the phones");
+    }
+    const cJSON *it;
+    cJSON_ArrayForEach(it, list_of(p)) {
+        const cJSON *u = cJSON_GetObjectItem(it, "username");
+        if (!cJSON_IsString(u)) {
+            continue;
+        }
+        char norm[20];
+        if (call_target_parse(u->valuestring, norm, sizeof(norm)) != CALL_TARGET_PEER) {
+            continue;
+        }
+        if (self[0] && strcmp(norm, self) == 0) {
+            continue;
+        }
+        if (*count >= APP_TW_MAX_PHONES) {
+            step("Warning: only %d phones ring on an incoming call. The rest were left out.", APP_TW_MAX_PHONES);
+            break;
+        }
+        if (out[0]) {
+            strlcat(out, ",", len);
+        }
+        strlcat(out, norm, len);
+        (*count)++;
+    }
+    return true;
+}
+
+static bool save_phone_directory(prov_t *p)
+{
+    char phones[APP_TW_MAX_PHONES * 20];
+    int n = 0;
+    if (!collect_phones(p, phones, sizeof(phones), &n)) {
+        return false;
+    }
+    if (!phones[0]) {
+        return fail(p, "Twilio has no kid phone to ring.", "Press Connect again.");
+    }
+    if (!set_variable(p, APP_TW_PHONES_VAR, phones) || !set_variable(p, APP_TW_SIP_DOMAIN_VAR, p->domain)) {
+        return false;
+    }
+    step("%d phone(s) can be rung from the Twilio number", n);
+    return true;
+}
+
+/* SipRegistration plus the same credential list under Auth/Registrations,
+ * so a phone that REGISTERs can be dialled by SIP user. */
+static bool step_registration(prov_t *p)
+{
+    step("Letting the phones sign in for incoming calls...");
+    p->body[0] = '\0';
+    form_add(p->body, sizeof(p->body), "SipRegistration", "true");
+    snprintf(p->url, sizeof(p->url), API "%s/SIP/Domains/%s.json", p->sid, p->sd_sid);
+    if (!post_form(p, p->url, p->body)) {
+        return fail_api(p, "Turning on SIP registration");
+    }
+    snprintf(p->url, sizeof(p->url),
+             API "%s/SIP/Domains/%s/Auth/Registrations/CredentialListMappings.json?PageSize=100", p->sid, p->sd_sid);
+    if (!get(p, p->url)) {
+        return fail_api(p, "Reading registration logins");
+    }
+    if (!(p->resp && strstr(p->resp, p->cl_sid))) {
+        p->body[0] = '\0';
+        form_add(p->body, sizeof(p->body), "CredentialListSid", p->cl_sid);
+        snprintf(p->url, sizeof(p->url), API "%s/SIP/Domains/%s/Auth/Registrations/CredentialListMappings.json",
+                 p->sid, p->sd_sid);
+        if (!create_unique(p, p->url, "sid", p->cl_sid, p->body)) {
+            return fail_api(p, "Allowing the phones to sign in");
+        }
+    }
+    return true;
+}
+
+static void url_host(const char *url, char *out, size_t n)
+{
+    const char *p = url ? url : "";
+    if (strncmp(p, "https://", 8) == 0) {
+        p += 8;
+    } else if (strncmp(p, "http://", 7) == 0) {
+        p += 7;
+    }
+    size_t i = 0;
+    while (p[i] && p[i] != '/' && p[i] != ':' && p[i] != '?' && i + 1 < n) {
+        out[i] = p[i];
+        i++;
+    }
+    if (n) {
+        out[i] = '\0';
+    }
+    if (n && !out[0]) {
+        strlcpy(out, "(none)", n);
+    }
+}
+
+/* Voice numbers. Unless this account is dedicated to the phones, only take
+ * a number whose Voice URL is empty, Twilio's demo, or already ours.
+ * SmsUrl is left alone. The dedicated choice also clears VoiceApplicationSid. */
+static bool step_number_routes(prov_t *p)
+{
+    step(p->dedicated ? "Pointing every voice number at the phones..."
+                      : "Pointing unused voice numbers at the phones...");
+    char vurl[160];
+    snprintf(vurl, sizeof(vurl), "https://%s/voice", p->env_domain);
+    snprintf(p->url, sizeof(p->url), API "%s/IncomingPhoneNumbers.json?PageSize=100", p->sid);
+    if (!get(p, p->url)) {
+        return fail_api(p, "Listing phone numbers");
+    }
+    typedef struct {
+        char sid[40];
+        char num[20];
+        char url[160];
+    } num_t;
+    num_t *nums = calloc(20, sizeof(*nums));
+    if (!nums) {
+        return fail(p, "Out of memory while listing phone numbers.", "Restart the phone and try again.");
+    }
+    int n = 0;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, list_of(p)) {
+        const cJSON *caps = cJSON_GetObjectItem(it, "capabilities");
+        if (!cJSON_IsTrue(cJSON_GetObjectItem(caps, "voice"))) {
+            continue;
+        }
+        if (n >= 20) {
+            step("Warning: only the first 20 phone numbers were looked at.");
+            break;
+        }
+        if (!copy_field(it, "sid", nums[n].sid, sizeof(nums[n].sid))) {
+            continue;
+        }
+        copy_field(it, "phone_number", nums[n].num, sizeof(nums[n].num));
+        copy_field(it, "voice_url", nums[n].url, sizeof(nums[n].url));
+        n++;
+    }
+    if (n == 0) {
+        free(nums);
+        return fail(p, "This Twilio account has no phone number that can receive calls.",
+                    "Buy a number in the Twilio console, then press Connect again.");
+    }
+    int failed = 0;
+    for (int i = 0; i < n; i++) {
+        const bool already = strcmp(nums[i].url, vurl) == 0;
+        const bool claim = p->dedicated || call_voice_url_claimable(nums[i].url, vurl);
+        if (!claim) {
+            char host[80];
+            url_host(nums[i].url, host, sizeof(host));
+            step("Left ...%s alone (voice URL host %s)", last4(nums[i].num), host);
+            continue;
+        }
+        if (already && !p->dedicated) {
+            step("Calls to ...%s already ring the phones", last4(nums[i].num));
+            continue;
+        }
+        p->body[0] = '\0';
+        form_add(p->body, sizeof(p->body), "VoiceUrl", vurl);
+        form_add(p->body, sizeof(p->body), "VoiceMethod", "POST");
+        if (p->dedicated) {
+            /* Empty clears a TwiML app that would otherwise override VoiceUrl. */
+            form_add(p->body, sizeof(p->body), "VoiceApplicationSid", "");
+        }
+        snprintf(p->url, sizeof(p->url), API "%s/IncomingPhoneNumbers/%s.json", p->sid, nums[i].sid);
+        if (!post_form(p, p->url, p->body)) {
+            failed++;
+            step("Warning: ...%s was not changed (HTTP %d)", last4(nums[i].num), p->status);
+            continue;
+        }
+        if (already) {
+            step("Calls to ...%s kept, and any voice app on it was cleared", last4(nums[i].num));
+        } else {
+            step("Calls to ...%s now ring the phones", last4(nums[i].num));
+        }
+    }
+    free(nums);
+    if (failed) {
+        return fail(p,
+                    "Some phone numbers could not be pointed at the phones. The log lists which ones changed and "
+                    "which did not.",
+                    "Press Connect again to retry. A number that already rings the phones is left as it is.");
+    }
+    return true;
+}
+
 /* Wait for the build p->build_sid to finish. A 4xx while polling (key
  * without builds/read, build gone) ends the wait at once; transport errors
  * and 5xx are retried inside get() and then polled again until the timeout. */
@@ -1086,10 +1446,11 @@ static bool step_serverless(prov_t *p)
     }
     step("Build finished");
 
-    /* Environment variables: who may be called, and the number calls come from. */
-    char allowed[ALLOWED_MAX];
-    allowed_list(p, allowed, sizeof(allowed));
-    if (!set_variable(p, "CALLER_ID", p->caller_id) || !set_variable(p, "ALLOWED", allowed)) {
+    /* Who may be called, which phones ring, and the number calls come from.
+     * Variables are read when a call arrives; the build itself does not
+     * contain them. */
+    if (!set_variable(p, "CALLER_ID", p->caller_id) || !save_allowlists(p) || !save_phone_directory(p) ||
+        !set_variable(p, APP_TW_STIR_VAR, p->stir_allow_c ? "1" : "0")) {
         return false;
     }
 
@@ -1251,7 +1612,12 @@ static void step_buttons(const prov_t *p)
 {
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         if (p->contacts[i].number[0]) {
-            step("Button %d (%.31s) calls ...%s", i + 1, p->contacts[i].name, last4(p->contacts[i].number));
+            char norm[20];
+            if (call_target_parse(p->contacts[i].number, norm, sizeof(norm)) == CALL_TARGET_PEER) {
+                step("Button %d (%.31s) calls %s", i + 1, p->contacts[i].name, norm);
+            } else {
+                step("Button %d (%.31s) calls ...%s", i + 1, p->contacts[i].name, last4(p->contacts[i].number));
+            }
         }
     }
 }
@@ -1319,22 +1685,116 @@ static bool rebuild_live(prov_t *p)
     return wait_build(p);
 }
 
-/* Set ALLOWED from p->contacts and make it live (svc / env / build_sid set,
- * build_sid = the live build): copy the live build, set ALLOWED, deploy the
- * copy. The build comes first, so a key that may not build (made before
- * 0.7.2) fails before anything in Twilio changed. */
+/* Set this phone's allowlist and make it live (svc / env / build_sid set,
+ * build_sid = the live build): copy the live build, update A_<hex> and the
+ * merged ALLOWED list, deploy the copy. The build comes first, so a key
+ * that may not build (made before 0.7.2) fails before anything in Twilio
+ * changed. PHONES is not rebuilt (a numbers key cannot list credentials);
+ * this phone is appended when the list has room. */
+static bool ensure_self_in_phones(prov_t *p);
+
 static bool push_allowed(prov_t *p)
 {
     step("Preparing the call program (this can take a minute)...");
     if (!rebuild_live(p)) {
         return false;
     }
-    char allowed[ALLOWED_MAX];
-    allowed_list(p, allowed, sizeof(allowed));
-    if (!set_variable(p, "ALLOWED", allowed)) {
+    if (!save_allowlists(p)) {
+        return false;
+    }
+    if (!ensure_self_in_phones(p)) {
         return false;
     }
     return deploy_build(p);
+}
+
+/* PHONES is rebuilt from the credential list only on a full setup. A
+ * numbers-only run can still append this phone when the list has room, and
+ * it never removes a phone that is already there. */
+static bool phones_contain(const char *list, const char *self)
+{
+    const char *p = list ? list : "";
+    size_t n = strlen(self);
+    while (*p) {
+        while (*p == ',' || *p == ' ') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        while (len && p[len - 1] == ' ') {
+            len--;
+        }
+        if (len == n && strncmp(p, self, n) == 0) {
+            return true;
+        }
+        p += e ? (size_t)(e - p) : len;
+        if (*p == ',') {
+            p++;
+        }
+    }
+    return false;
+}
+
+static int phones_count(const char *list)
+{
+    int n = 0;
+    const char *p = list ? list : "";
+    while (*p) {
+        while (*p == ',' || *p == ' ') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        n++;
+        const char *e = strchr(p, ',');
+        if (!e) {
+            break;
+        }
+        p = e + 1;
+    }
+    return n;
+}
+
+static bool ensure_self_in_phones(prov_t *p)
+{
+    char self[20];
+    if (call_target_parse(p->sip_user, self, sizeof(self)) != CALL_TARGET_PEER) {
+        return true;
+    }
+    snprintf(p->url, sizeof(p->url), SLS "/%s/Environments/%s/Variables?PageSize=100", p->svc_sid, p->env_sid);
+    if (!get(p, p->url)) {
+        return fail_api(p, "Reading the phone list");
+    }
+    const char *cur = "";
+    const cJSON *it;
+    cJSON_ArrayForEach(it, list_of(p)) {
+        const cJSON *k = cJSON_GetObjectItem(it, "key");
+        const cJSON *v = cJSON_GetObjectItem(it, "value");
+        if (cJSON_IsString(k) && cJSON_IsString(v) && strcmp(k->valuestring, APP_TW_PHONES_VAR) == 0) {
+            cur = v->valuestring;
+            break;
+        }
+    }
+    if (phones_contain(cur, self)) {
+        return true;
+    }
+    if (phones_count(cur) >= APP_TW_MAX_PHONES) {
+        step("Warning: %d phones already ring, so this phone was not added. Run setup on a phone that is in the "
+             "list, or remove one.",
+             APP_TW_MAX_PHONES);
+        return true;
+    }
+    char next[APP_TW_MAX_PHONES * 20];
+    snprintf(next, sizeof(next), "%s%s%s", cur, cur[0] ? "," : "", self);
+    if (!set_variable(p, APP_TW_PHONES_VAR, next)) {
+        return false;
+    }
+    step("This phone was added to the ones the Twilio number rings");
+    return true;
 }
 
 /*
@@ -1447,8 +1907,11 @@ static bool key_numbers(prov_t *p)
 
 static bool full_setup(prov_t *p)
 {
+    if (config_set_call_policy(p->dedicated, p->stir_allow_c) != ESP_OK) {
+        return fail(p, "Could not save the settings on the phone.", "Restart the phone and run setup again.");
+    }
     bool ok = step_verify(p) && step_number(p) && step_credentials(p) && step_domain(p) && step_serverless(p) &&
-              step_voice_url(p);
+              step_voice_url(p) && step_registration(p) && step_number_routes(p);
     clear_resp(p);
     if (!ok) {
         return false;
@@ -1531,7 +1994,8 @@ static void set_basic_auth(prov_t *p, const char *user, const char *pass)
 static bool launch(prov_t *p)
 {
     twilio_sip_username(p->sip_user, sizeof(p->sip_user));
-    if (xTaskCreatePinnedToCore(prov_task, "provision", APP_PROV_STACK, p, 4, NULL, 0) != pdPASS) {
+    /* Internal stack: the run writes NVS. */
+    if (app_task_create(prov_task, "provision", APP_PROV_STACK, p, 4, NULL, 0, APP_TASK_INTERNAL) != pdPASS) {
         mbedtls_platform_zeroize(p, sizeof(*p));
         free(p);
         s_state = ST_FAILED;
@@ -1541,7 +2005,7 @@ static bool launch(prov_t *p)
 }
 
 bool twilio_provision_start(const char *account_sid, const char *auth_token, const cfg_contact_t *contacts,
-                            bool numbers_only)
+                            bool numbers_only, bool dedicated, bool stir_allow_c)
 {
     ensure_lock();
     if (!contacts || !config_any_contact(contacts) || !account_sid || !auth_token) {
@@ -1555,6 +2019,8 @@ bool twilio_provision_start(const char *account_sid, const char *auth_token, con
     set_basic_auth(p, account_sid, auth_token);
     memcpy(p->contacts, contacts, sizeof(p->contacts));
     p->numbers_only = numbers_only;
+    p->dedicated = dedicated;
+    p->stir_allow_c = stir_allow_c;
     return launch(p);
 }
 

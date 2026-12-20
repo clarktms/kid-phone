@@ -1,0 +1,463 @@
+/* Host checks for the pieces that do not need the phone.
+ *   gcc -std=c11 -Wall -Wextra -Werror -I src -o /tmp/kidphone_host_test \
+ *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c -lm \
+ *       && /tmp/kidphone_host_test
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "app_config.h"
+#include "call_allow.h"
+#include "ringtone.h"
+#include "ring_sine_mp3.h"
+
+static int g_fail;
+
+static void expect(int cond, const char *what)
+{
+    if (!cond) {
+        fprintf(stderr, "FAIL %s\n", what);
+        g_fail++;
+    }
+}
+
+static void test_targets(void)
+{
+    char out[32];
+    expect(call_target_parse("", out, sizeof(out)) == CALL_TARGET_NONE, "empty");
+    expect(call_target_parse("   ", out, sizeof(out)) == CALL_TARGET_NONE, "spaces");
+    expect(call_target_parse("+1 555 123 4567", out, sizeof(out)) == CALL_TARGET_PSTN, "pstn kind");
+    expect(strcmp(out, "+15551234567") == 0, "pstn canon");
+    expect(call_target_parse("00442079460958", out, sizeof(out)) == CALL_TARGET_PSTN, "00 prefix");
+    expect(strcmp(out, "+442079460958") == 0, "00 canon");
+    expect(call_target_parse("5551234567", out, sizeof(out)) == CALL_TARGET_BAD, "national refused");
+    expect(call_target_parse("+123", out, sizeof(out)) == CALL_TARGET_BAD, "too short");
+    expect(call_target_parse("kidphone-A1B2C3", out, sizeof(out)) == CALL_TARGET_PEER, "peer kind");
+    expect(strcmp(out, "kidphone-a1b2c3") == 0, "peer lower");
+    expect(call_target_parse("kidphone-a1b2c", out, sizeof(out)) == CALL_TARGET_BAD, "peer short");
+    expect(call_target_parse("kidphone-a1b2c3x", out, sizeof(out)) == CALL_TARGET_BAD, "peer long");
+    expect(call_target_parse("<sip:kidphone-AbCdEf@x.sip.twilio.com>;tag=1", out, sizeof(out)) == CALL_TARGET_PEER,
+           "peer from header");
+    expect(strcmp(out, "kidphone-abcdef") == 0, "peer from header canon");
+    expect(call_target_parse("sip:+1**********34@dom", out, sizeof(out)) == CALL_TARGET_BAD, "masked not a number");
+    expect(call_target_parse("sip:+15551230000@dom", out, sizeof(out)) == CALL_TARGET_PSTN, "sip number");
+    expect(strcmp(out, "+15551230000") == 0, "sip number canon");
+    expect(call_target_parse("%2B15551230000", out, sizeof(out)) == CALL_TARGET_BAD, "bare percent");
+    expect(call_target_parse("sip:%2B15551230000@dom", out, sizeof(out)) == CALL_TARGET_PSTN, "encoded plus");
+    expect(strcmp(out, "+15551230000") == 0, "encoded plus canon");
+    expect(call_target_parse("15551234567", out, sizeof(out)) == CALL_TARGET_BAD, "bare digits refused");
+    expect(call_target_parse("\"Mom sip:kidphone-aabbcc\" <sip:+15551110000@dom>", out, sizeof(out)) == CALL_TARGET_PSTN,
+           "display name ignored");
+    expect(strcmp(out, "+15551110000") == 0, "bracket user wins");
+    expect(call_sip_uri_user("\"Mom sip:kidphone-aabbcc\" <sip:kidphone-DDEEFF@dom>", out, sizeof(out)), "uri user");
+    expect(strcmp(out, "kidphone-DDEEFF") == 0, "uri user raw");
+    expect(!call_sip_uri_user("Mom sip:kidphone-aabbcc@dom", out, sizeof(out)), "no bare search");
+    expect(call_target_is_self("kidphone-aabbcc", "kidphone-AABBCC"), "self");
+    expect(!call_target_is_self("kidphone-aabbcc", "kidphone-ddeeff"), "not self");
+    expect(!call_target_is_self("+15551230000", "kidphone-aabbcc"), "number is not self");
+}
+
+static void test_match(void)
+{
+    char nums[4][20] = {"", "+15551110000", "kidphone-abc123", "+442079460958"};
+    expect(call_allow_match("+1 555 111 0000", nums, 4) == 1, "match number");
+    expect(call_allow_match("sip:+442079460958@x", nums, 4) == 3, "match sip number");
+    expect(call_allow_match("kidphone-ABC123", nums, 4) == 2, "match peer");
+    expect(call_allow_match("+19998880000", nums, 4) == -1, "unknown number");
+    expect(call_allow_match("kidphone-ffffff", nums, 4) == -1, "unknown peer");
+    expect(call_allow_match("", nums, 4) == -1, "empty caller");
+
+    char who[32];
+    expect(call_allow_caller("kidphone-abc123", "sip:+15551110000@x", "<sip:+1999@x>", who, sizeof(who)), "caller");
+    expect(strcmp(who, "kidphone-abc123") == 0, "x-header wins");
+    expect(call_allow_caller(NULL, "\"Mom\" <sip:+15551110000@sip.twilio.com>", "<sip:+1999@x>", who, sizeof(who)),
+           "pai");
+    expect(strcmp(who, "+15551110000") == 0, "pai user");
+    expect(call_allow_caller("", "", "<sip:+442079460958@dom>;tag=9", who, sizeof(who)), "from");
+    expect(strcmp(who, "+442079460958") == 0, "from user");
+    expect(!call_allow_caller("nope", "", "anonymous", who, sizeof(who)), "no caller");
+}
+
+static void test_merge(void)
+{
+    char out[128];
+    expect(call_allow_merge("+15551110000,+15552220000", "+15551110000,+15552220000", "+15551110000", NULL, out,
+                           sizeof(out)),
+           "merge ok");
+    expect(strcmp(out, "+15551110000") == 0, "dropped our old number");
+    expect(call_allow_merge("+15551110000,kidphone-ddeeff", "", "kidphone-aabbcc", NULL, out, sizeof(out)), "merge add");
+    expect(strcmp(out, "+15551110000,kidphone-ddeeff,kidphone-aabbcc") == 0, "union keeps the other phone");
+    expect(call_allow_merge("+15551110000,+15553330000", "+15551110000", "", NULL, out, sizeof(out)), "drop one");
+    expect(strcmp(out, "+15553330000") == 0, "other phone's number stays");
+    /* The other phone's own A_ list still names a number we dropped. */
+    expect(call_allow_merge("+15551110000,+15553330000", "+15551110000", "", "+15551110000", out, sizeof(out)),
+           "kept by other phone");
+    expect(strcmp(out, "+15551110000,+15553330000") == 0, "other A_ list wins");
+    expect(call_allow_merge("", "", "", NULL, out, sizeof(out)) && out[0] == '\0', "empty merge");
+    expect(!call_allow_merge("+15551110000,+15552220000", "", "", NULL, out, 8), "too small");
+    expect(out[0] == '\0', "too small clears");
+}
+
+static void test_identity(void)
+{
+    expect(!call_invite_retransmit(true, false, 0), "inbound timer off");
+    expect(call_invite_retransmit(false, false, 0), "outbound timer on");
+    expect(!call_invite_retransmit(false, true, 0), "provisional stops timer");
+    expect(!call_invite_retransmit(false, false, 180), "final stops timer");
+
+    const uint8_t va[] = {54, 172, 60, 1};
+    const uint8_t va_out[] = {54, 172, 60, 4};
+    const uint8_t sp[] = {177, 71, 206, 195};
+    const uint8_t sp_out[] = {177, 71, 206, 196};
+    const uint8_t lan[] = {192, 168, 1, 20};
+    expect(call_twilio_signaling_ip(va), "virginia edge");
+    expect(!call_twilio_signaling_ip(va_out), "past the /30");
+    expect(call_twilio_signaling_ip(sp), "sao paulo edge");
+    expect(!call_twilio_signaling_ip(sp_out), "past sao paulo");
+    expect(!call_twilio_signaling_ip(lan), "lan is not signaling");
+
+    const uint8_t med[] = {168, 86, 191, 9};
+    const uint8_t med2[] = {168, 86, 128, 1};
+    const uint8_t med_out[] = {168, 86, 192, 1};
+    const uint8_t offer[] = {168, 86, 140, 4};
+    expect(call_twilio_media_ip(med) && call_twilio_media_ip(med2), "media range");
+    expect(!call_twilio_media_ip(med_out), "past /18");
+    expect(call_rtp_source_ok(offer, offer), "same address");
+    expect(call_rtp_source_ok(offer, med), "sibling media");
+    expect(!call_rtp_source_ok(offer, lan), "lan cannot retarget");
+    expect(call_rtp_source_ok(lan, lan), "same address as the offer");
+
+    expect(!call_inbound_listed(false, "+15551110000", "+15551110000"), "missing A_ fails closed");
+    expect(call_inbound_listed(true, "+15551110000", "+1 555 111 0000"), "own list matches");
+    expect(!call_inbound_listed(true, "", "+15551110000"), "empty own list rings nobody");
+    expect(!call_inbound_listed(true, "+15551110000", "+15552220000"), "not on own list");
+
+    expect(call_stir_accept("TN-Validation-Passed-A", false), "stir A");
+    expect(call_stir_accept("TN-Validation-Passed-B", false), "stir B");
+    expect(!call_stir_accept("TN-Validation-Passed-C", false), "stir C refused");
+    expect(call_stir_accept("TN-Validation-Passed-C", true), "stir C allowed");
+    expect(!call_stir_accept("TN-Validation-Failed-A", true), "stir failed");
+    expect(!call_stir_accept("TN-Validation-Failed", true), "stir failed prefix");
+    expect(!call_stir_accept("No-TN-Validation", false), "no attestation refused");
+    expect(call_stir_accept("No-TN-Validation", true), "no attestation allowed");
+    expect(!call_stir_accept("", false) && call_stir_accept(NULL, true), "missing follows the choice");
+    expect(!call_stir_accept("something-else", true), "unknown stir refused");
+
+    expect(call_voice_url_claimable("", "https://x.twil.io/voice"), "empty voice url");
+    expect(call_voice_url_claimable("https://demo.twilio.com/welcome/voice/", "https://x.twil.io/voice"), "demo https");
+    expect(call_voice_url_claimable("http://demo.twilio.com/docs/voice.xml", "https://x.twil.io/voice"), "demo http");
+    expect(call_voice_url_claimable("https://x.twil.io/voice", "https://x.twil.io/voice"), "already ours");
+    expect(!call_voice_url_claimable("https://handler.twilio.com/twiml/EH123", "https://x.twil.io/voice"),
+           "other app left alone");
+}
+
+static void test_hook(void)
+{
+    expect(hook_level_on_hook(0, false), "NO pressed is on hook");
+    expect(!hook_level_on_hook(1, false), "NO released is off hook");
+    expect(hook_level_on_hook(1, true), "NC pressed is on hook");
+    expect(!hook_level_on_hook(0, true), "NC released is off hook");
+}
+
+/* The 10-button case uses every assignable pin: 10 buttons, 10 lights, the
+ * hook switch, and the three I2S ringer pins. None of those jobs share a pin,
+ * and every pin is one the board actually breaks out. */
+static void test_preset(void)
+{
+    static const int allow[] = APP_ASSIGNABLE_GPIOS;
+    static const int buttons[] = APP_PRESET_10_BUTTON_GPIOS;
+    static const int lamps[] = APP_PRESET_10_LED_GPIOS;
+    const int extra[] = {APP_PRESET_10_HOOK_GPIO, APP_PRESET_10_I2S_BCLK, APP_PRESET_10_I2S_WS, APP_PRESET_10_I2S_DOUT};
+    expect((int)(sizeof(allow) / sizeof(allow[0])) == APP_NUM_ASSIGNABLE, "assignable count");
+    expect((int)(sizeof(buttons) / sizeof(buttons[0])) == APP_PRESET_10_BUTTONS, "10 buttons");
+    expect((int)(sizeof(lamps) / sizeof(lamps[0])) == APP_PRESET_10_BUTTONS, "10 lights");
+    int all[32];
+    int n = 0;
+    for (int i = 0; i < APP_PRESET_10_BUTTONS; i++) {
+        all[n++] = buttons[i];
+        all[n++] = lamps[i];
+    }
+    for (int i = 0; i < 4; i++) {
+        all[n++] = extra[i];
+    }
+    expect(n == APP_NUM_ASSIGNABLE, "preset uses the whole pin budget");
+    for (int i = 0; i < n; i++) {
+        int seen = 0;
+        for (int j = 0; j < APP_NUM_ASSIGNABLE; j++) {
+            seen += allow[j] == all[i];
+        }
+        if (seen != 1) {
+            fprintf(stderr, "FAIL GPIO %d is not an assignable pin exactly once\n", all[i]);
+            g_fail++;
+        }
+        for (int j = 0; j < i; j++) {
+            if (all[j] == all[i]) {
+                fprintf(stderr, "FAIL GPIO %d used twice in the 10-button preset\n", all[i]);
+                g_fail++;
+            }
+        }
+    }
+    /* Hook and ringer are not eaten by a button or a light. */
+    for (int e = 0; e < 4; e++) {
+        for (int i = 0; i < APP_PRESET_10_BUTTONS; i++) {
+            expect(buttons[i] != extra[e] && lamps[i] != extra[e], "hook/ringer pin free of buttons");
+        }
+    }
+}
+
+static void put16(uint8_t *p, unsigned v)
+{
+    p[0] = (uint8_t)(v & 255);
+    p[1] = (uint8_t)((v >> 8) & 255);
+}
+
+static void put32(uint8_t *p, unsigned v)
+{
+    put16(p, v);
+    put16(p + 2, v >> 16);
+}
+
+static size_t make_wav(uint8_t *out, unsigned rate, int ch, int bits, const int16_t *samples, unsigned frames)
+{
+    const unsigned data_n = frames * (unsigned)ch * (unsigned)(bits / 8);
+    memcpy(out, "RIFF", 4);
+    put32(out + 4, 36 + data_n);
+    memcpy(out + 8, "WAVEfmt ", 8);
+    put32(out + 16, 16);
+    put16(out + 20, 1);
+    put16(out + 22, (unsigned)ch);
+    put32(out + 24, rate);
+    put32(out + 28, rate * (unsigned)ch * (unsigned)(bits / 8));
+    put16(out + 32, (unsigned)ch * (unsigned)(bits / 8));
+    put16(out + 34, (unsigned)bits);
+    memcpy(out + 36, "data", 4);
+    put32(out + 40, data_n);
+    for (unsigned i = 0; i < frames * (unsigned)ch; i++) {
+        if (bits == 16) {
+            put16(out + 44 + i * 2, (unsigned)samples[i]);
+        } else {
+            out[44 + i] = (uint8_t)samples[i];
+        }
+    }
+    return 44 + data_n;
+}
+
+typedef struct {
+    const uint8_t *p;
+    uint32_t n;
+} mem_src_t;
+
+static int mem_src_read_test(void *ctx, uint32_t offset, void *dst, uint32_t n)
+{
+    mem_src_t *m = ctx;
+    if ((uint64_t)offset + n > m->n) {
+        return -1;
+    }
+    memcpy(dst, m->p + offset, n);
+    return (int)n;
+}
+
+static void test_ringtones(void)
+{
+    expect(ring_layout_ok(), "two OTA apps, NVS unmoved, four 1 MB sounds still fit");
+    expect(RING_FILE_MAX >= 1024u * 1024u, "each sound can be at least 1 MB");
+    expect(RING_WAV_MAX_SECONDS >= 30, "a WAV can be at least 30 seconds");
+    expect(RING_APP0_OFFSET + RING_APP_SIZE <= RING_OLD_PART_OFFSET, "the USB-written app ends before the old ringtone bytes");
+    expect(RING_PART_OFFSET == 0xB60000u && RING_PART_OFFSET + RING_PART_SIZE == RING_FLASH_END,
+           "ringtones sit at the end of the 16 MB flash");
+    expect(RING_OLD_PART_OFFSET >= RING_APP1_OFFSET && RING_OLD_PART_OFFSET < RING_APP1_OFFSET + RING_APP_SIZE,
+           "app1 covers the old ringtone address, so first boot copies them");
+    expect(ring_out_samples(800, 16000) == 800, "16 kHz length is unchanged");
+    expect(ring_out_samples(44100, 44100) == 16000, "one second at 44.1 kHz is 16000 samples");
+    expect(ring_builtin_count() == RING_TONE_COUNT && RING_TONE_COUNT == 7, "seven built-in tones");
+    for (int i = 0; i < RING_TONE_COUNT; i++) {
+        expect(ring_tone_name(i) && ring_tone_name(i)[0], "built-in has a name");
+        for (int j = 0; j < i; j++) {
+            expect(strcmp(ring_tone_name(i), ring_tone_name(j)) != 0, "built-in names differ");
+        }
+    }
+    expect(ring_custom_id(0) == RING_TONE_CUSTOM, "first upload id");
+    expect(ring_custom_index(RING_TONE_CUSTOM + 3) == 3, "last upload index");
+    expect(ring_custom_index(RING_TONE_CLASSIC) < 0, "classic is not an upload");
+    expect(!ring_tone_valid(RING_TONE_FOLLOW), "default is not itself a sound");
+
+    /* Default follows the phone. An explicit classic does not. */
+    expect(ring_resolve(RING_TONE_FOLLOW, RING_TONE_UK) == RING_TONE_UK, "default uses the phone ringtone");
+    expect(ring_resolve(RING_TONE_CLASSIC, RING_TONE_UK) == RING_TONE_CLASSIC, "classic on a button is classic");
+    expect(ring_resolve(RING_TONE_BOUNCE, RING_TONE_MARIMBA) == RING_TONE_BOUNCE, "button sound wins");
+    expect(ring_resolve(RING_TONE_CUSTOM, RING_TONE_CLASSIC) == RING_TONE_CUSTOM, "upload on a button");
+    expect(ring_resolve(RING_TONE_FOLLOW, RING_TONE_CUSTOM + 2) == RING_TONE_CUSTOM + 2, "default can be an upload");
+    expect(ring_resolve(999, RING_TONE_SUNNY) == RING_TONE_SUNNY, "unknown button id uses the phone");
+    expect(ring_resolve(RING_TONE_FOLLOW, 999) == RING_TONE_CLASSIC, "unknown phone id is classic");
+
+    expect(ring_apply_volume(1000, RING_VOL_DEFAULT) == 1000, "default volume is the old level");
+    expect(ring_apply_volume(1000, 0) == 0, "volume 0 is silent");
+    expect(ring_apply_volume(1000, 48) == 2000, "volume scales");
+    expect(ring_apply_volume(1000, 100) == 2000, "the slider stops at twice the old level");
+    expect(ring_volume_steps(100, false) == RING_VOL_GAIN_CAP, "gain cap without low-power");
+    expect(ring_volume_steps(80, true) == RING_VOL_LOW_CAP, "low-power ignores the top of the slider");
+    expect(ring_volume_steps(8, true) == 8, "low-power still follows a quiet slider");
+    expect(ring_apply_gain(32767, RING_VOL_LOW_CAP) > 20000, "unity still reaches a hot sample");
+    expect(ring_limit_sample(1000, true) == 1000, "quiet samples pass the low-power limiter");
+    expect(ring_limit_sample(32767, true) <= RING_LIMIT_CEIL_LP, "full scale stays under the low-power ceiling");
+    expect(ring_limit_sample(32767, true) > 7000, "the limiter still makes a tone");
+    expect(ring_limit_sample(-32767, true) >= -RING_LIMIT_CEIL_LP, "the limiter is symmetric");
+    expect(ring_fade_in(1000, 0, 100) == 0, "fade starts at silence");
+    expect(ring_fade_in(1000, 50, 100) == 500, "fade is halfway");
+    expect(ring_fade_in(1000, 100, 100) == 1000, "fade is done");
+    ring_hpf_t hpf;
+    ring_hpf_reset(&hpf);
+    expect(ring_hpf(&hpf, 0) == 0, "silence stays silence");
+    int32_t dc = 0;
+    for (int i = 0; i < RING_RATE / 2; i++) {
+        dc = ring_hpf(&hpf, 8000);
+    }
+    expect(dc > -400 && dc < 400, "the high-pass removes a DC offset");
+
+    ring_gen_t g;
+    ring_gen_begin(&g, RING_TONE_CLASSIC);
+    int nonzero = 0, off = 0;
+    for (int i = 0; i < 400; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i >= 100 && i < 164 && s != 0) {
+            nonzero++;
+        }
+    }
+    expect(nonzero > 0, "classic rings during the on burst");
+    ring_gen_begin(&g, RING_TONE_CLASSIC);
+    for (int i = 0; i < RING_RATE * 2 + 200; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i >= RING_RATE * 2 + 100) {
+            off += s != 0;
+        }
+    }
+    expect(off == 0, "classic is silent in the 4 s gap");
+
+    ring_gen_begin(&g, RING_TONE_UK);
+    int gap = 0, burst = 0, tail = 0;
+    for (int i = 0; i < RING_RATE * 2; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i >= 6500 && i < 6600) {
+            gap += s != 0;
+        }
+        if (i >= 9700 && i < 9800) {
+            burst += s != 0;
+        }
+        if (i >= 16100 && i < 16200) {
+            tail += s != 0;
+        }
+    }
+    expect(gap == 0 && burst > 0 && tail == 0, "UK double ring cadence");
+
+    ring_gen_begin(&g, RING_TONE_BEEPS);
+    int beep = 0, beep_gap = 0;
+    for (int i = 0; i < 2000; i++) {
+        const int16_t s = ring_gen_sample(&g);
+        if (i == 100) {
+            beep = s != 0;
+        }
+        if (i == 1400) {
+            beep_gap = s == 0;
+        }
+    }
+    expect(beep && beep_gap, "soft beeps are bursts, not a held tone");
+
+    int16_t a[256], b[256];
+    ring_gen_begin(&g, RING_TONE_BOUNCE);
+    for (int i = 0; i < 256; i++) {
+        a[i] = ring_gen_sample(&g);
+    }
+    ring_gen_begin(&g, RING_TONE_SUNNY);
+    for (int i = 0; i < 256; i++) {
+        b[i] = ring_gen_sample(&g);
+    }
+    expect(memcmp(a, b, sizeof(a)) != 0, "jingles are not copies of each other");
+    int heard = 0;
+    for (int i = 0; i < 256; i++) {
+        heard += a[i] != 0;
+    }
+    expect(heard > 0, "a jingle is audible");
+
+    int16_t samples[800];
+    for (int i = 0; i < 800; i++) {
+        samples[i] = 1000;
+    }
+    uint8_t wav[44 + 800 * 2];
+    const size_t n = make_wav(wav, 16000, 1, 16, samples, 800);
+    int16_t out[800];
+    uint32_t got = 0;
+    bool trunc = true;
+    char err[80];
+    expect(ring_decode(wav, n, out, 800, NULL, 0, &got, &trunc, err, sizeof(err)), "wav decodes");
+    expect(got == 800 && !trunc && out[400] == 1000, "16 kHz WAV is kept");
+
+    expect(ring_decode(wav, n, out, 50, NULL, 0, &got, &trunc, err, sizeof(err)) && trunc && got == 50, "long audio is cut");
+    expect(!ring_decode((const uint8_t *)"hello", 5, out, 50, NULL, 0, &got, &trunc, err, sizeof(err)), "rejects other files");
+
+    uint8_t id3[64];
+    memset(id3, 0, sizeof(id3));
+    memcpy(id3, "ID3", 3);
+    int16_t scratch[64];
+    expect(!ring_decode(id3, sizeof(id3), out, 50, scratch, 64, &got, &trunc, err, sizeof(err)), "a broken MP3 is refused");
+
+    uint32_t src_n = 0, rate = 0;
+    expect(ring_mp3_probe(k_mp3, k_mp3_len, &src_n, &rate, err, sizeof(err)), "a real MP3 probes");
+    expect(rate == 44100 && src_n > 44100 / 8 && src_n < 44100, "the MP3 is a short 44.1 kHz clip");
+    const uint32_t out_n = ring_out_samples(src_n, rate);
+    expect(out_n > RING_RATE / 8 && out_n < RING_RATE, "decoded length is under a second");
+
+    ring_mp3_play_t *play = ring_mp3_play_new();
+    mem_src_t mem = {k_mp3, k_mp3_len};
+    expect(play && ring_mp3_play_start(play, mem_src_read_test, &mem, k_mp3_len, src_n, rate), "playback starts");
+    int16_t *decoded = calloc(out_n + 200, sizeof(int16_t));
+    expect(decoded && ring_mp3_play_pull(play, decoded, out_n + 200), "playback loops past the end");
+    int energy = 0;
+    if (decoded && out_n > 400) {
+        for (uint32_t i = 800; i < 1000 && i < out_n; i++) {
+            energy += decoded[i] != 0;
+        }
+    }
+    expect(energy > 50, "the MP3 is audible after the encoder gap");
+    ring_mp3_play_t *again = ring_mp3_play_new();
+    mem_src_t mem2 = {k_mp3, k_mp3_len};
+    int16_t head[200];
+    expect(again && ring_mp3_play_start(again, mem_src_read_test, &mem2, k_mp3_len, src_n, rate) &&
+               ring_mp3_play_pull(again, head, 200),
+           "a second pass starts cleanly");
+    expect(decoded && memcmp(decoded + out_n, head, 200 * sizeof(int16_t)) == 0, "the loop restarts from the beginning");
+    ring_mp3_play_free(play);
+    ring_mp3_play_free(again);
+    free(decoded);
+
+    uint8_t *wrapped = calloc(1, 16u + k_mp3_len);
+    expect(wrapped != NULL, "id3 buffer");
+    if (wrapped) {
+        memcpy(wrapped, "ID3", 3);
+        wrapped[3] = 3;
+        wrapped[9] = 6; /* 6 bytes of padding, then the file */
+        memcpy(wrapped + 16, k_mp3, k_mp3_len);
+    }
+    uint32_t src2 = 0, rate2 = 0;
+    expect(wrapped && ring_mp3_probe(wrapped, 16u + k_mp3_len, &src2, &rate2, err, sizeof(err)) && src2 == src_n && rate2 == rate,
+           "an ID3 tag is skipped");
+    free(wrapped);
+    expect(!ring_mp3_probe((const uint8_t *)"not-audio", 9, &src2, &rate2, err, sizeof(err)), "random bytes are not an MP3");
+}
+
+int main(void)
+{
+    test_targets();
+    test_match();
+    test_merge();
+    test_identity();
+    test_hook();
+    test_preset();
+    test_ringtones();
+    if (g_fail) {
+        fprintf(stderr, "%d failed\n", g_fail);
+        return 1;
+    }
+    printf("ok\n");
+    return 0;
+}

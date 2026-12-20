@@ -9,7 +9,21 @@
  *                          only the numbers if the phone is already set up
  *   POST /api/contacts     {contacts}: names, button order and schedules, no
  *                          token; 409 needs_token if the set of numbers changed
- *   POST /api/call         {contact}: test call (same rules as that button)
+ *   POST /api/hardware     {preset:"case10"} or {hook:{gpio,nc}, ringer:{bclk,ws,dout}}
+ *   POST /api/ringer       {tone, volume}: the phone ringtone and loudness
+ *   POST /api/ringer/volume {volume}: slider, saved, applied on the next block
+ *   POST /api/ringer/low-power {on}: saved. On caps the speaker for a 3V3 amp
+ *   POST /api/ringer/preview {tone, volume?} or {stop:true}: play on the speaker
+ *   POST /api/ringer/test  {}: 1 kHz for 2 seconds on the speaker, no ringtone
+ *   POST /api/ringer/earpiece {on}: also play Preview, Test ringer, and a
+ *        real ring in the handset. RAM only, off after a restart
+ *   POST /api/ringtone?slot=1&name=  raw WAV or MP3 body, up to 1 MB (not JSON).
+ *                                MP3 is stored compressed. WAV becomes 16 kHz PCM.
+ *   DELETE /api/ringtone?slot=1      remove one uploaded sound
+ *   contacts[].ringtone    "default" or a tone id. Default plays the phone
+ *                          ringtone. An inbound call plays the matched button's.
+ *   POST /api/call         {contact}: test call (same rules as that button;
+ *                          the hook switch does not block it)
  *   POST /api/settings     {max_call_minutes}: longest call, no token
  *   POST /api/secret       {smtp_host, smtp_port, smtp_security, smtp_user,
  *                          smtp_pass, from_name, kid_name, max_seconds,

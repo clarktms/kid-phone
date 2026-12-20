@@ -8,6 +8,7 @@
 
 #include "app_config.h"
 #include "config_store.h"
+#include "hook.h"
 #include "pins.h"
 #include "schedule.h"
 #include "secret.h"
@@ -31,6 +32,20 @@ static void leds_task(void *arg)
         const bool asleep = schedule_bedtime_active();
         /* A secret being recorded blinks its button's light. */
         const int recording = secret_slot();
+        /* No call and no recording: show the connection. No Wi-Fi is a
+         * quick blink of every light. Wi-Fi without a Twilio sign-in is a
+         * slow blink. Signed in, with the handset off the hook and no call
+         * yet, every light is steady. Signed in with the handset down is
+         * the usual "who can be called" pattern, including bedtime. */
+        const bool busy = calling >= 0 || recording >= 0;
+        const bool wifi_up = wifi_is_connected();
+        const bool signed_in = wifi_up && config_is_provisioned() && sip_reg_state() == SIP_REG_OK;
+        const bool off_hook = hook_state() == 0;
+        bool status_on = false;
+        if (!busy && !signed_in) {
+            const int period = wifi_up ? 1000 : 200;
+            status_on = (ms / period) % 2 == 0;
+        }
         /* The pins the button task made live (pins.h); a contact with no
          * light is skipped, it calls all the same. */
         cfg_pins_t pins;
@@ -40,7 +55,11 @@ static void leds_task(void *arg)
                 continue;
             }
             bool on;
-            if (i == calling || i == recording) {
+            if (!busy && !signed_in) {
+                on = status_on;
+            } else if (!busy && off_hook) {
+                on = true;
+            } else if (i == calling || i == recording) {
                 on = blink_on;
             } else if (config_slot_secret(i, NULL, 0) == CFG_SECRET_DEDICATED) {
                 /* A secret button: on whenever a press would record. */

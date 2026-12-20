@@ -10,6 +10,7 @@
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "ringtone.h"
 #include "pins.h"
 #include "prompts.h"
 
@@ -187,6 +188,9 @@ static esp_err_t save_contacts_locked(nvs_handle_t h)
         err |= sec ? nvs_set_u8(h, k, c->secret) : erase_key(h, k);
         snprintf(k, sizeof(k), "c%d_mail", i);
         err |= sec ? nvs_set_str(h, k, c->email) : erase_key(h, k);
+        /* 0 is a real choice (classic). Only Default is erased. */
+        snprintf(k, sizeof(k), "c%d_rt", i);
+        err |= (c->ring == RING_TONE_FOLLOW || !ring_tone_valid(c->ring)) ? erase_key(h, k) : nvs_set_u8(h, k, c->ring);
     }
     return err;
 }
@@ -256,6 +260,12 @@ static void load(void)
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
     s_cfg.bedtime.start_min = APP_BEDTIME_START_DEFAULT;
     s_cfg.bedtime.end_min = APP_BEDTIME_END_DEFAULT;
+    s_cfg.ring_tone = RING_TONE_CLASSIC;
+    s_cfg.ring_vol = RING_VOL_DEFAULT;
+    s_cfg.ring_low = true;
+    for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
+        s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
+    }
     pins_defaults(&s_cfg.pins);
     secret_defaults(&s_cfg.secret);
     nvs_handle_t h;
@@ -300,12 +310,26 @@ static void load(void)
         if (s_cfg.contacts[i].secret == CFG_SECRET_OFF) {
             s_cfg.contacts[i].email[0] = '\0';
         }
+        uint8_t rt = RING_TONE_FOLLOW;
+        snprintf(k, sizeof(k), "c%d_rt", i);
+        if (nvs_get_u8(h, k, &rt) == ESP_OK && rt != RING_TONE_FOLLOW && ring_tone_valid(rt)) {
+            s_cfg.contacts[i].ring = rt;
+        }
     }
     get_str(h, "tw_key_sid", s_cfg.key_sid, sizeof(s_cfg.key_sid));
     get_str(h, "tw_key_sec", s_cfg.key_secret, sizeof(s_cfg.key_secret));
     get_str(h, "tw_svc", s_cfg.svc_sid, sizeof(s_cfg.svc_sid));
     get_str(h, "tw_env", s_cfg.env_sid, sizeof(s_cfg.env_sid));
     nvs_get_u8(h, "tw_prog", &s_cfg.call_program);
+    s_cfg.stir_allow_c = true; /* landlines with no A/B attestation still ring until told otherwise */
+    uint8_t policy = 0;
+    if (nvs_get_u8(h, "stir_c", &policy) == ESP_OK) {
+        s_cfg.stir_allow_c = policy != 0;
+    }
+    policy = 0;
+    if (nvs_get_u8(h, "tw_ded", &policy) == ESP_OK) {
+        s_cfg.tw_dedicated = policy == 1;
+    }
     uint16_t mc = 0;
     if (nvs_get_u16(h, "max_call_min", &mc) == ESP_OK && mc >= APP_CALL_MAX_MIN_LO && mc <= APP_CALL_MAX_MIN_HI) {
         s_cfg.max_call_min = mc;
@@ -334,6 +358,37 @@ static void load(void)
     uint8_t et = 0;
     if (nvs_get_u8(h, "emerg_taps", &et) == ESP_OK && et >= APP_EMERGENCY_TAPS_LO && et <= APP_EMERGENCY_TAPS_HI) {
         s_cfg.emerg_taps = et;
+    }
+    /* Hook and ringer: missing (every phone before 0.8.0) = not fitted.
+     * A pin that is not assignable is ignored, same as a bad pins blob. */
+    uint8_t hg = 0;
+    if (nvs_get_u8(h, "hook_gpio", &hg) == ESP_OK && pins_is_assignable(hg)) {
+        s_cfg.hook_gpio = hg;
+    }
+    uint8_t hn = 0;
+    nvs_get_u8(h, "hook_nc", &hn);
+    s_cfg.hook_nc = s_cfg.hook_gpio && hn == 1;
+    uint8_t rb = 0, rw = 0, rd = 0;
+    nvs_get_u8(h, "ring_bclk", &rb);
+    nvs_get_u8(h, "ring_ws", &rw);
+    nvs_get_u8(h, "ring_dout", &rd);
+    if (pins_is_assignable(rb) && pins_is_assignable(rw) && pins_is_assignable(rd) && rb != rw && rb != rd &&
+        rw != rd) {
+        s_cfg.ring_bclk = rb;
+        s_cfg.ring_ws = rw;
+        s_cfg.ring_dout = rd;
+    }
+    uint8_t rtone = 0;
+    if (nvs_get_u8(h, "ring_tone", &rtone) == ESP_OK && ring_tone_valid(rtone)) {
+        s_cfg.ring_tone = rtone;
+    }
+    uint8_t rvol = 0;
+    if (nvs_get_u8(h, "ring_vol", &rvol) == ESP_OK && rvol <= RING_VOL_MAX) {
+        s_cfg.ring_vol = rvol;
+    }
+    uint8_t rlow = 1;
+    if (nvs_get_u8(h, "ring_lp", &rlow) == ESP_OK && rlow == 0) {
+        s_cfg.ring_low = false;
     }
     uint8_t p = 0;
     nvs_get_u8(h, "provisioned", &p);
@@ -570,6 +625,45 @@ esp_err_t config_wifi_remove(const char *ssid)
     return err;
 }
 
+esp_err_t config_replace_wifi(const cfg_wifi_t *list, int n)
+{
+    if (!list || n < 1 || n > CFG_MAX_WIFI) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < n; i++) {
+        if (!wifi_args_ok(list[i].ssid, list[i].pass)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        for (int j = 0; j < i; j++) {
+            if (strcmp(list[i].ssid, list[j].ssid) == 0) {
+                return ESP_ERR_INVALID_ARG;
+            }
+        }
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    lock();
+    mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
+    memcpy(s_wifi, list, sizeof(s_wifi[0]) * (size_t)n);
+    s_nwifi = n;
+    err = wifi_save_locked(h);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "replacing WiFi list failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "WiFi list replaced (%d network%s)", n, n == 1 ? "" : "s");
+    return ESP_OK;
+}
+
 /* secrets.h.example placeholders are not real values. */
 static bool __attribute__((unused)) is_placeholder(const char *v)
 {
@@ -781,7 +875,47 @@ esp_err_t config_set_contacts(const cfg_contact_t *contacts)
 /* Set (non-empty) or erase (empty) one string key. */
 static esp_err_t put_str(nvs_handle_t h, const char *key, const char *val)
 {
-    return val[0] ? nvs_set_str(h, key, val) : erase_key(h, key);
+    return val && val[0] ? nvs_set_str(h, key, val) : erase_key(h, key);
+}
+
+esp_err_t config_set_account(const char *account_sid, const char *sip_domain, const char *sip_user,
+                             const char *sip_pass, const char *caller_id, bool provisioned)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    lock();
+    copy_str(s_cfg.account_sid, sizeof(s_cfg.account_sid), account_sid);
+    copy_str(s_cfg.sip_domain, sizeof(s_cfg.sip_domain), sip_domain);
+    copy_str(s_cfg.sip_user, sizeof(s_cfg.sip_user), sip_user);
+    if (sip_pass) {
+        copy_str(s_cfg.sip_pass, sizeof(s_cfg.sip_pass), sip_pass);
+    }
+    copy_str(s_cfg.caller_id, sizeof(s_cfg.caller_id), caller_id);
+    err |= put_str(h, "tw_sid", s_cfg.account_sid);
+    err |= put_str(h, "sip_domain", s_cfg.sip_domain);
+    err |= put_str(h, "sip_user", s_cfg.sip_user);
+    if (sip_pass) {
+        err |= put_str(h, "sip_pass", s_cfg.sip_pass);
+    }
+    err |= put_str(h, "caller_id", s_cfg.caller_id);
+    err |= nvs_set_u8(h, "provisioned", provisioned ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err == ESP_OK) {
+        s_cfg.provisioned = provisioned;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving Twilio identity failed");
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, const char *svc_sid,
@@ -834,6 +968,32 @@ esp_err_t config_set_call_program(uint8_t version)
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "saving the call program version failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    lock();
+    err = nvs_set_u8(h, "tw_ded", dedicated ? 1 : 0);
+    err |= nvs_set_u8(h, "stir_c", stir_allow_c ? 1 : 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    if (err == ESP_OK) {
+        s_cfg.tw_dedicated = dedicated;
+        s_cfg.stir_allow_c = stir_allow_c;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the call policy failed: %s", esp_err_to_name(err));
     }
     return err;
 }
@@ -1102,6 +1262,190 @@ esp_err_t config_set_secret(const cfg_secret_t *in, bool keep_pass)
     return ESP_OK;
 }
 
+static esp_err_t put_gpio(nvs_handle_t h, const char *key, uint8_t gpio)
+{
+    return gpio ? nvs_set_u8(h, key, gpio) : erase_key(h, key);
+}
+
+void config_get_hook(uint8_t *gpio, bool *nc)
+{
+    lock();
+    if (gpio) {
+        *gpio = s_cfg.hook_gpio;
+    }
+    if (nc) {
+        *nc = s_cfg.hook_nc;
+    }
+    unlock();
+}
+
+void config_get_ringer(uint8_t *bclk, uint8_t *ws, uint8_t *dout)
+{
+    lock();
+    if (bclk) {
+        *bclk = s_cfg.ring_bclk;
+    }
+    if (ws) {
+        *ws = s_cfg.ring_ws;
+    }
+    if (dout) {
+        *dout = s_cfg.ring_dout;
+    }
+    unlock();
+}
+
+esp_err_t config_set_hook_ringer(uint8_t hook_gpio, bool hook_nc, uint8_t bclk, uint8_t ws, uint8_t dout)
+{
+    const bool hook_ok = hook_gpio == 0 || pins_is_assignable(hook_gpio);
+    const bool ring_off = bclk == 0 && ws == 0 && dout == 0;
+    const bool ring_ok = ring_off || (pins_is_assignable(bclk) && pins_is_assignable(ws) && pins_is_assignable(dout) &&
+                                      bclk != ws && bclk != dout && ws != dout);
+    if (!hook_ok || !ring_ok) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (hook_gpio && (hook_gpio == bclk || hook_gpio == ws || hook_gpio == dout)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = put_gpio(h, "hook_gpio", hook_gpio);
+    err |= hook_gpio && hook_nc ? nvs_set_u8(h, "hook_nc", 1) : erase_key(h, "hook_nc");
+    err |= put_gpio(h, "ring_bclk", bclk);
+    err |= put_gpio(h, "ring_ws", ws);
+    err |= put_gpio(h, "ring_dout", dout);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.hook_gpio = hook_gpio;
+        s_cfg.hook_nc = hook_gpio && hook_nc;
+        s_cfg.ring_bclk = bclk;
+        s_cfg.ring_ws = ws;
+        s_cfg.ring_dout = dout;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "saving the hook switch / ringer failed: %s", esp_err_to_name(err));
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+esp_err_t config_set_ring(uint8_t tone, uint8_t volume)
+{
+    if (!ring_tone_valid(tone) || volume > RING_VOL_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = tone == RING_TONE_CLASSIC ? erase_key(h, "ring_tone") : nvs_set_u8(h, "ring_tone", tone);
+    err |= volume == RING_VOL_DEFAULT ? erase_key(h, "ring_vol") : nvs_set_u8(h, "ring_vol", volume);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.ring_tone = tone;
+        s_cfg.ring_vol = volume;
+    }
+    s_gen++;
+    unlock();
+    nvs_close(h);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t config_set_ring_volume(uint8_t volume)
+{
+    if (volume > RING_VOL_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    const uint8_t cur = s_cfg.ring_vol;
+    unlock();
+    if (cur == volume) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = volume == RING_VOL_DEFAULT ? erase_key(h, "ring_vol") : nvs_set_u8(h, "ring_vol", volume);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.ring_vol = volume;
+    }
+    unlock();
+    nvs_close(h);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t config_set_ring_low_power(bool on)
+{
+    lock();
+    const bool cur = s_cfg.ring_low;
+    unlock();
+    if (cur == on) {
+        return ESP_OK;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = on ? erase_key(h, "ring_lp") : nvs_set_u8(h, "ring_lp", 0);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    lock();
+    if (err == ESP_OK) {
+        s_cfg.ring_low = on;
+    }
+    unlock();
+    nvs_close(h);
+    return err == ESP_OK ? ESP_OK : ESP_FAIL;
+}
+
+uint8_t config_ring_volume(void)
+{
+    lock();
+    const uint8_t v = s_cfg.ring_vol;
+    unlock();
+    return v <= RING_VOL_MAX ? v : RING_VOL_DEFAULT;
+}
+
+bool config_ring_low_power(void)
+{
+    lock();
+    const bool on = s_cfg.ring_low;
+    unlock();
+    return on;
+}
+
+int config_ring_for_contact(int contact)
+{
+    lock();
+    int contact_tone = RING_TONE_FOLLOW;
+    if (contact >= 0 && contact < CFG_MAX_CONTACTS) {
+        contact_tone = s_cfg.contacts[contact].ring;
+    }
+    const int id = ring_resolve(contact_tone, s_cfg.ring_tone);
+    unlock();
+    return id;
+}
+
 uint8_t config_slot_secret(int idx, char *email, size_t len)
 {
     if (idx < 0 || idx >= CFG_MAX_CONTACTS) {
@@ -1145,10 +1489,50 @@ esp_err_t config_factory_reset(void)
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
     s_cfg.bedtime.start_min = APP_BEDTIME_START_DEFAULT;
     s_cfg.bedtime.end_min = APP_BEDTIME_END_DEFAULT;
+    s_cfg.ring_tone = RING_TONE_CLASSIC;
+    s_cfg.ring_vol = RING_VOL_DEFAULT;
+    s_cfg.ring_low = true;
+    for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
+        s_cfg.contacts[i].ring = RING_TONE_FOLLOW;
+    }
     pins_defaults(&s_cfg.pins);
     secret_defaults(&s_cfg.secret);
     s_gen++;
     unlock();
     ESP_LOGW(TAG, "factory reset: config erased (%s)", esp_err_to_name(err));
     return err;
+}
+
+void config_set_boot_why(const char *why)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    if (why && why[0]) {
+        nvs_set_str(h, "boot_why", why);
+    } else {
+        erase_key(h, "boot_why");
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+void config_take_boot_why(char *out, size_t len)
+{
+    if (!out || len == 0) {
+        return;
+    }
+    out[0] = '\0';
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    size_t n = len;
+    if (nvs_get_str(h, "boot_why", out, &n) != ESP_OK) {
+        out[0] = '\0';
+    }
+    erase_key(h, "boot_why");
+    nvs_commit(h);
+    nvs_close(h);
 }

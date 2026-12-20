@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
@@ -988,6 +989,29 @@ static void manager_task(void *arg)
     }
 }
 
+/* The driver's default is WIFI_PS_MIN_MODEM (a beacon of delay per wakeup).
+ * The phone is plugged in. Re-applied on start and on every association,
+ * because the driver can put modem sleep back when the station starts. */
+static void wifi_power_save_off(const char *why)
+{
+    const esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+    wifi_ps_type_t ps = WIFI_PS_MIN_MODEM;
+    esp_wifi_get_ps(&ps);
+    const char *name = "other";
+    if (ps == WIFI_PS_NONE) {
+        name = "none";
+    } else if (ps == WIFI_PS_MIN_MODEM) {
+        name = "min modem";
+    } else if (ps == WIFI_PS_MAX_MODEM) {
+        name = "max modem";
+    }
+    if (err != ESP_OK || ps != WIFI_PS_NONE) {
+        ESP_LOGW(TAG, "wifi power save (%s): set %s, now %s", why, esp_err_to_name(err), name);
+    } else {
+        ESP_LOGI(TAG, "wifi power save off (%s)", why);
+    }
+}
+
 /* ---------------------------------------------------------------------------
  * Driver events (event loop task): post to the manager
  * ------------------------------------------------------------------------- */
@@ -996,6 +1020,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        wifi_power_save_off("sta start");
         post(M_START, 0);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
         post(M_SCAN_DONE, 0);
@@ -1016,6 +1041,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 #else
         ESP_LOGI(TAG, "associated, waiting for DHCP");
 #endif
+        wifi_power_save_off("associated");
         post(M_ASSOC, 0);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *d = data;
@@ -1031,7 +1057,11 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         post(M_DISCONNECTED, arg);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *e = data;
-        ESP_LOGI(TAG, "WIFI UP: ip " IPSTR ", gw " IPSTR, IP2STR(&e->ip_info.ip), IP2STR(&e->ip_info.gw));
+        wifi_power_save_off("got ip");
+        ESP_LOGI(TAG, "WIFI UP: ip " IPSTR ", gw " IPSTR " | internal free %u largest %u",
+                 IP2STR(&e->ip_info.ip), IP2STR(&e->ip_info.gw),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         post(M_GOT_IP, 0);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
         ESP_LOGW(TAG, "lost IP address");
@@ -1076,8 +1106,9 @@ void wifi_start(void)
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start()); /* STA_START starts the first round */
-    /* Modem sleep adds up to a beacon interval of latency per packet. */
-    esp_wifi_set_ps(WIFI_PS_NONE);
+    /* Modem sleep adds up to a beacon interval of latency per packet.
+     * STA_START applies it again; that handler calls wifi_power_save_off. */
+    wifi_power_save_off("wifi start");
 }
 
 bool wifi_is_connected(void)

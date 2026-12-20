@@ -1,16 +1,30 @@
 /*
- * Minimal SIP user agent over UDP: outbound calls only, no REGISTER.
+ * Minimal SIP user agent over UDP.
  *
- * One task (core 0) owns the SIP socket, the call state machine and all
- * timers. Other tasks talk to it through sip_call_contact() / sip_call_hangup()
- * (queued commands) and read the state with sip_call_state().
+ * One task (core 0) owns the SIP socket, registration, the call state
+ * machine and all timers. Other tasks talk to it through sip_call_contact()
+ * / sip_call_answer() / sip_call_hangup() (queued commands) and read the
+ * state with sip_call_state().
  *
+ * Outbound (a button):
  *   IDLE --start--> CALLING --1xx--> RINGING --200--> IN_CALL
  *     ^                |                |                |
  *     |              4xx-6xx,         hangup:          hangup: BYE,
  *     |              timeout          CANCEL           or remote BYE
  *     |                |                |                |
  *     +----------------+---- ENDING <---+----------------+
+ *
+ * Inbound (Twilio INVITE after this phone has REGISTERed). The caller has
+ * to match a contact or the INVITE is declined without ringing.
+ *   IDLE --INVITE--> INCOMING --answer--> IN_CALL
+ *     ^                 |                    |
+ *     |               CANCEL,              hangup: BYE,
+ *     |               decline, timeout     or remote BYE
+ *     +-----------------+--------------------+
+ *
+ * While idle and set up, the same socket REGISTERs with the Twilio SIP
+ * domain so inbound calls have somewhere to go. Outbound calls do not need
+ * the registration to succeed.
  */
 #pragma once
 
@@ -20,10 +34,19 @@
 typedef enum {
     CALL_IDLE = 0,
     CALL_CALLING,  /* INVITE sent, no provisional response yet */
-    CALL_RINGING,  /* 180/183 received (early media plays if the 183 had SDP) */
-    CALL_IN_CALL,  /* 200 OK received and ACKed */
-    CALL_ENDING,   /* CANCEL or BYE sent, waiting for the transaction to finish */
+    CALL_RINGING,   /* 180/183 received (early media plays if the 183 had SDP) */
+    CALL_INCOMING,  /* inbound INVITE from an allowed caller; 180 sent, waiting */
+    CALL_IN_CALL,   /* answered (we ACKed theirs, or they have our 200) */
+    CALL_ENDING,    /* CANCEL or BYE sent, waiting for the transaction to finish */
 } call_state_t;
+
+/* Registration with the SIP domain. OFF until the phone is set up. */
+typedef enum {
+    SIP_REG_OFF = 0,
+    SIP_REG_TRYING,
+    SIP_REG_OK,
+    SIP_REG_FAILED,
+} sip_reg_state_t;
 
 /* Bind the SIP socket and start the SIP task. Call after wifi_start(). */
 void sip_start(void);
@@ -31,10 +54,17 @@ void sip_start(void);
 /* Queue a call to contact idx (0..CFG_MAX_CONTACTS-1). Ignored unless idle. */
 void sip_call_contact(int idx);
 
-/* Queue a hang up: CANCEL while ringing, BYE in a call. */
+/* Queue a hang up: CANCEL while ringing, 480 while an inbound call rings,
+ * BYE in a call. */
 void sip_call_hangup(void);
 
+/* Queue an answer to a ringing inbound call. Ignored in every other state. */
+void sip_call_answer(void);
+
 call_state_t sip_call_state(void);
+
+/* Latest registration attempt. Any task. */
+sip_reg_state_t sip_reg_state(void);
 
 /* Contact index of the current call attempt, -1 when idle. */
 int sip_call_contact_index(void);

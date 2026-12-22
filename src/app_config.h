@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.19"
+#define APP_VERSION             "0.9.20"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -369,8 +369,11 @@
  *   7  (2026-12-16, 0.9.16): M_<hex> is kid ("k") or grownup (gaa, gal, gla,
  *      gll). Grownup outgoing "any" skips the allowlist. A grownup phone is
  *      offered every inbound call so it can decline one that is not listed
- *      without ringing. Kid phones stay on A_<hex>. */
-#define APP_TW_PROGRAM_VERSION  7
+ *      without ringing. Kid phones stay on A_<hex>.
+ *   8  (2026-12-22, 0.9.20): outbound 911 is allowed for an authenticated
+ *      phone. The phone itself still places that call only when 911 is
+ *      turned on. Full phone is gaa. */
+#define APP_TW_PROGRAM_VERSION  8
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the
  * shared caller-id number, which would light the wrong button. Must match

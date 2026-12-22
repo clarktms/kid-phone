@@ -445,6 +445,7 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(calling, "out_any", out_any);
     cJSON_AddBoolToObject(calling, "in_any", in_any);
     cJSON_AddNumberToObject(calling, "approve", config_approve_level());
+    cJSON_AddBoolToObject(calling, "allow_911", config_allow_911());
     cJSON_AddBoolToObject(calling, "prompt", config_add_by_prompt());
     if (approve_call_busy()) {
         cJSON_AddStringToObject(calling, "asking", approve_call_number());
@@ -550,6 +551,9 @@ static esp_err_t h_status(httpd_req_t *req)
 static bool normalize_number(const char *in, char *out, size_t len)
 {
     const call_target_kind_t k = call_target_parse(in, out, len);
+    if (k == CALL_TARGET_EMERGENCY) {
+        return config_allow_911();
+    }
     return k == CALL_TARGET_PSTN || k == CALL_TARGET_PEER;
 }
 
@@ -643,7 +647,8 @@ static const char *parse_contacts(const cJSON *arr, cfg_contact_t *out, char *er
         if (trimmed[0] && !normalize_number(trimmed, ct->number, sizeof(ct->number))) {
             snprintf(err, err_len,
                      "Button %d: write a phone number starting with + and the country code, like +1 555 123 4567, "
-                     "or another phone's name, like kidphone-a1b2c3.", i + 1);
+                     "or another phone's name, like kidphone-a1b2c3%s.", i + 1,
+                     config_allow_911() ? ", or 911" : "");
             return err;
         }
         if (ct->number[0] && number_is_self(ct->number)) {
@@ -1351,10 +1356,11 @@ static esp_err_t h_calling(httpd_req_t *req)
     const int approve = cJSON_IsNumber(levelv) ? levelv->valueint : 0;
     const cJSON *digitv = cJSON_GetObjectItem(j, "digit");
     const char choice = (cJSON_IsString(digitv) && digitv->valuestring[0]) ? digitv->valuestring[0] : 0;
+    const bool e911_on = cJSON_IsTrue(cJSON_GetObjectItem(j, "on"));
     cJSON_Delete(j);
 
     if (strcmp(op, "dial") == 0) {
-        if (!config_is_grownup()) {
+        if (!config_is_grownup() && !(config_allow_911() && call_is_911(number))) {
             return send_msg(req, "409 Conflict", false, "Switch to Grownup mode to dial a number.");
         }
         if (!wifi_is_connected() || !config_is_provisioned() || twilio_provision_running()) {
@@ -1369,7 +1375,7 @@ static esp_err_t h_calling(httpd_req_t *req)
         if (!config_call_out_ok(number)) {
             return send_msg(req, "409 Conflict", false, "That number is not allowed.");
         }
-        if (config_add_by_prompt() && !config_call_listed(number)) {
+        if (config_add_by_prompt() && !config_call_listed(number) && !call_is_911(number)) {
             char canon[20];
             if (call_target_parse(number, canon, sizeof(canon)) == CALL_TARGET_BAD || !approve_call_begin(canon)) {
                 return send_msg(req, "409 Conflict", false, "The phone could not ask about that number.");
@@ -1395,9 +1401,14 @@ static esp_err_t h_calling(httpd_req_t *req)
     const char *bad = NULL;
     bool tell_twilio = true;
     if (strcmp(op, "policy") == 0) {
-        if (approve >= 1 && approve <= 3) {
+        if (approve >= 1 && approve <= 4) {
             err = config_set_approve_level(approve);
-            if (err == ESP_OK && approve != 1) {
+            if (err == ESP_OK && approve == 4) {
+                err = config_set_phone_mode(true, true, true);
+                if (err == ESP_OK) {
+                    err = config_set_approve_level(4);
+                }
+            } else if (err == ESP_OK && approve != 1) {
                 bool g = false, oa = false, ia = false;
                 config_call_policy_get(&g, &oa, &ia);
                 err = config_set_phone_mode(true, false, in_any);
@@ -1414,6 +1425,8 @@ static esp_err_t h_calling(httpd_req_t *req)
         } else {
             err = config_set_phone_mode(grown, out_any, in_any);
         }
+    } else if (strcmp(op, "e911") == 0) {
+        err = config_set_allow_911(e911_on);
     } else if (strcmp(op, "allow") == 0 || strcmp(op, "approve") == 0) {
         err = config_extra_add(name, number);
         if (err == ESP_OK && strcmp(op, "approve") == 0) {

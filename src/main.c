@@ -496,10 +496,14 @@ static void on_press_idle(int idx)
     if (press_blocked(idx)) {
         return;
     }
+    cfg_contact_t early;
+    const bool have_early = config_get_contact(idx, &early);
+    const bool call_911 = have_early && config_allow_911() && call_is_911(early.number);
     /* Bedtime first: whatever else is wrong, the child only needs to hear
      * that it is sleep time. Off until the clock has synced. Grownup mode
-     * is a normal phone and does not use bedtime or contact hours. */
-    if (!config_is_grownup()) {
+     * is a normal phone and does not use bedtime or contact hours. 911,
+     * when turned on, is allowed in every mode, including bedtime. */
+    if (!call_911 && !config_is_grownup()) {
         cfg_bedtime_t bed;
         bedtime_state_t bst;
         config_get_bedtime(&bed);
@@ -526,7 +530,7 @@ static void on_press_idle(int idx)
         refuse(idx, PROMPT_NOT_READY, APP_SHORT_BUSY_MS);
         return;
     }
-    if (!config_is_grownup()) {
+    if (!call_911 && !config_is_grownup()) {
         sched_state_t st;
         schedule_eval(&c.sched, &st);
         if (!st.available) {

@@ -1234,7 +1234,11 @@ static void start_call(int contact)
     }
     char canon[20];
     const call_target_kind_t kind = call_target_parse(s_dest, canon, sizeof(canon));
-    if (kind != CALL_TARGET_PSTN && kind != CALL_TARGET_PEER) {
+    if (kind == CALL_TARGET_EMERGENCY && !config_allow_911()) {
+        start_failed("911 is turned off");
+        return;
+    }
+    if (kind != CALL_TARGET_PSTN && kind != CALL_TARGET_PEER && kind != CALL_TARGET_EMERGENCY) {
         start_failed("no number for this contact");
         return;
     }

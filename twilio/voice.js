@@ -19,9 +19,11 @@
 // when A_ was never published) and inbound rings only when A_ contains the
 // caller. "gaa", "gal", "gla" and "gll" are grownup mode. The second letter
 // is outgoing (a = any number, l = the list) and the third is incoming.
-// A grownup phone is always offered an inbound call, including one that is
-// not on its list, so the phone can decline it without ringing and remember
-// the number. Kid phones are unchanged. PHONES is every kidphone-* credential,
+// Full phone is gaa. A grownup phone is always offered an inbound call,
+// including one that is not on its list, so the phone can decline it without
+// ringing and remember the number. Kid phones are unchanged. Outbound 911
+// is allowed for an authenticated phone; the phone itself only dials 911
+// when that opt-in is on. PHONES is every kidphone-* credential,
 // at most 10. SIP_DOMAIN is the SIP domain host. CALLER_ID is the Twilio
 // number. STIR_ALLOW_C is "0" to refuse attestation C and missing
 // attestation; anything else (including unset) allows them. Failed
@@ -148,6 +150,7 @@ function canon(s) {
   let t = s.replace(/[^\d+]/g, '');
   if (t.startsWith('00')) t = '+' + t.slice(2);
   if (/^\+\d{8,15}$/.test(t) && t[1] !== '0') return t;
+  if (t === '911' || t === '1911' || t === '+1911') return '911';
   return '';
 }
 
@@ -295,7 +298,7 @@ exports.handler = function (context, event, callback) {
     }
     const dest = canon(angleUser(to));
     console.log('kid_phone call', authUser, '->', dest, lang);
-    if (!dest || (!skipList && !listHas(allowed, dest))) {
+    if (!dest || (dest !== '911' && !skipList && !listHas(allowed, dest))) {
       console.log('kid_phone reject pstn: number is not on this phone allowlist', authUser, dest || '(none)');
       twiml.say({ language: L.say }, L.cantCall);
       twiml.hangup();

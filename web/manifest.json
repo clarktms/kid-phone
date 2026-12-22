@@ -1,6 +1,6 @@
 {
   "name": "Kid Phone",
-  "version": "0.9.19",
+  "version": "0.9.20",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 20,
   "builds": [

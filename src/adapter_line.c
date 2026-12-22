@@ -11,6 +11,7 @@
 
 #include "adapter_audio.h"
 #include "approve_call.h"
+#include "call_allow.h"
 #include "config_store.h"
 #include "rtp.h"
 #include "schedule.h"
@@ -102,7 +103,8 @@ static void place(char *digits, int *n)
             note_fail(ADAPT_TONE_REORDER);
             return;
         }
-        if (!config_is_grownup()) {
+        const bool call_911 = config_allow_911() && call_is_911(c.number);
+        if (!call_911 && !config_is_grownup()) {
             if (schedule_bedtime_active()) {
                 note_fail(ADAPT_TONE_REORDER);
                 return;
@@ -119,12 +121,14 @@ static void place(char *digits, int *n)
         return;
     }
     char num[20];
-    if (strlen(buf) == 10) {
+    if (call_is_911(buf)) {
+        strlcpy(num, "911", sizeof(num));
+    } else if (strlen(buf) == 10) {
         snprintf(num, sizeof(num), "+1%s", buf);
     } else if (strlen(buf) == 11 && buf[0] == '1') {
         snprintf(num, sizeof(num), "+%s", buf);
     } else {
-        ESP_LOGI(TAG, "dial %s is not a 10-digit number or a one-digit shortcut", buf);
+        ESP_LOGI(TAG, "dial %s is not a 10-digit number, 911, or a one-digit shortcut", buf);
         note_fail(ADAPT_TONE_REORDER);
         return;
     }
@@ -133,7 +137,7 @@ static void place(char *digits, int *n)
         note_fail(ADAPT_TONE_REORDER);
         return;
     }
-    if (config_add_by_prompt() && !config_call_listed(num)) {
+    if (config_add_by_prompt() && !config_call_listed(num) && !call_is_911(num)) {
         ESP_LOGI(TAG, "dial ...%s needs approval", num + strlen(num) - 4);
         if (!approve_call_begin(num)) {
             note_fail(ADAPT_TONE_REORDER);

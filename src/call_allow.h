@@ -18,12 +18,17 @@ typedef enum {
     CALL_TARGET_NONE = 0, /* empty */
     CALL_TARGET_PSTN,     /* E.164, stored as '+' and 8..15 digits */
     CALL_TARGET_PEER,     /* kidphone- plus 6 lowercase hex digits */
+    CALL_TARGET_EMERGENCY, /* 911, stored as "911" */
     CALL_TARGET_BAD,      /* something was typed, and it is neither */
 } call_target_kind_t;
 
 /* Canonical form into out. NONE if in is empty or only spaces, BAD if it is
- * neither a phone number nor a kid-phone name, otherwise PSTN or PEER. */
+ * neither a phone number, a kid-phone name, nor 911, otherwise PSTN, PEER,
+ * or EMERGENCY. */
 call_target_kind_t call_target_parse(const char *in, char *out, size_t out_len);
+
+/* True when target parses as 911. */
+bool call_is_911(const char *target);
 
 /* True when both are the same kid-phone name (this phone dialling itself). */
 bool call_target_is_self(const char *target, const char *sip_user);
@@ -91,22 +96,31 @@ bool call_allow_merge(const char *shared, const char *drop, const char *keep, co
  * Kid mode ignores out_any, in_any and extras: only a contact number is
  * allowed, which is the behaviour the phone already had. Grownup mode with
  * out_any or in_any allows any number that parses as a phone number or a
- * kid-phone name. Grownup list mode allows a contact or an extra. An inbound
- * caller that does not parse is allowed only for grownup incoming-any, so a
- * normal phone still rings when the network's caller id is missing. */
+ * kid-phone name. Grownup list mode allows a contact or an extra. Full phone
+ * is grownup with both out_any and in_any. An inbound caller that does not
+ * parse is allowed only for grownup incoming-any, so a normal phone still
+ * rings when the network's caller id is missing. 911 is allowed in every
+ * mode only when allow_911 is true. */
 bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const char (*contacts)[20], int ncontacts,
-                        const char (*extras)[20], int nextras);
+                        const char (*extras)[20], int nextras, bool allow_911);
 
-/* 1 kid, 2 advanced list from the page, 3 advanced list plus a spoken add.
- * listed is true when the number is a contact or an extra. A valid number
- * that is not listed needs the prompt only at level 3. */
+/* 1 kid, 2 advanced list from the page, 3 advanced list plus a spoken add,
+ * 4 full phone (any incoming and outgoing). listed is true when the number
+ * is a contact or an extra. A valid number that is not listed needs the
+ * prompt only at level 3. 911 never needs the prompt. */
 bool call_approve_needs_prompt(int level, bool listed, const char *target);
-/* Level 3 lets an unlisted valid number through to the prompt. Other levels
- * match call_policy_out_ok. */
+/* Level 3 lets an unlisted valid number through to the prompt. Level 4 is
+ * outgoing-any. Other levels match call_policy_out_ok. */
 bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *target, const char (*contacts)[20],
-                         int ncontacts, const char (*extras)[20], int nextras);
+                         int ncontacts, const char (*extras)[20], int nextras, bool allow_911);
 bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char (*contacts)[20], int ncontacts,
                        const char (*extras)[20], int nextras);
+
+/* Unique allowed numbers: every non-empty contact, then every extra that is
+ * not already listed. Contacts stay in the result even when extras change.
+ * Returns the count written, or -1 if out is too small. */
+int call_allowed_collect(const char (*contacts)[20], int ncontacts, const char (*extras)[20], int nextras,
+                         char (*out)[20], int max);
 
 /* Twilio env var M_<hex>. "k" is kid. Grownup is g, then a or l for outgoing,
  * then a or l for incoming: gaa, gal, gla, gll. out is 4 bytes. */

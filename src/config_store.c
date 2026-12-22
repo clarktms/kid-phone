@@ -39,6 +39,7 @@ static bool s_grownup;
 static bool s_out_any;
 static bool s_in_any;
 static uint8_t s_approve; /* 0 = derive from the older mode keys */
+static bool s_allow_911;
 static cfg_extra_t s_extra[CFG_MAX_EXTRA];
 static cfg_blocked_t s_blocked[CFG_MAX_BLOCKED];
 static void policy_flush_task(void *arg);
@@ -278,6 +279,7 @@ static void load(void)
     s_out_any = false;
     s_in_any = false;
     s_approve = 0;
+    s_allow_911 = false;
     mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
     s_nwifi = 0;
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
@@ -454,8 +456,12 @@ static void load(void)
         s_in_any = mode == 1;
     }
     mode = 0;
-    if (nvs_get_u8(h, "approve", &mode) == ESP_OK && mode >= 1 && mode <= 3) {
+    if (nvs_get_u8(h, "approve", &mode) == ESP_OK && mode >= 1 && mode <= 4) {
         s_approve = mode;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "allow_911", &mode) == ESP_OK) {
+        s_allow_911 = mode == 1;
     }
     size_t nb = sizeof(s_extra);
     if (nvs_get_blob(h, "extras", s_extra, &nb) != ESP_OK || nb != sizeof(s_extra)) {
@@ -1762,6 +1768,7 @@ esp_err_t config_factory_reset(void)
     s_out_any = false;
     s_in_any = false;
     s_approve = 0;
+    s_allow_911 = false;
     memset(s_extra, 0, sizeof(s_extra));
     memset(s_blocked, 0, sizeof(s_blocked));
     mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
@@ -1827,7 +1834,7 @@ void config_take_boot_why(char *out, size_t len)
 static bool canon_number(const char *in, char *out, size_t n)
 {
     const call_target_kind_t kind = call_target_parse(in ? in : "", out, n);
-    return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
+    return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER || kind == CALL_TARGET_EMERGENCY;
 }
 
 static int find_extra_locked(const char *number)
@@ -1858,7 +1865,7 @@ static void persist_policy(void)
     xSemaphoreTake(s_persist, portMAX_DELAY);
     cfg_extra_t extra[CFG_MAX_EXTRA];
     cfg_blocked_t blocked[CFG_MAX_BLOCKED];
-    uint8_t grown, out_any, in_any, approve;
+    uint8_t grown, out_any, in_any, approve, allow_911;
     lock();
     memcpy(extra, s_extra, sizeof(extra));
     memcpy(blocked, s_blocked, sizeof(blocked));
@@ -1866,6 +1873,7 @@ static void persist_policy(void)
     out_any = s_out_any ? 1 : 0;
     in_any = s_in_any ? 1 : 0;
     approve = s_approve;
+    allow_911 = s_allow_911 ? 1 : 0;
     atomic_store(&s_policy_dirty, false);
     unlock();
     nvs_handle_t h;
@@ -1874,6 +1882,7 @@ static void persist_policy(void)
         err |= nvs_set_u8(h, "outany", out_any);
         err |= nvs_set_u8(h, "inany", in_any);
         err |= nvs_set_u8(h, "approve", approve);
+        err |= allow_911 ? nvs_set_u8(h, "allow_911", 1) : erase_key(h, "allow_911");
         err |= nvs_set_blob(h, "extras", extra, sizeof(extra));
         err |= nvs_set_blob(h, "blocked", blocked, sizeof(blocked));
         if (err == ESP_OK) {
@@ -1961,7 +1970,7 @@ esp_err_t config_set_phone_mode(bool grownup, bool out_any, bool in_any)
     s_grownup = grownup;
     s_out_any = out_any;
     s_in_any = in_any;
-    s_approve = !grownup ? 1 : (out_any ? 0 : 2);
+    s_approve = !grownup ? 1 : (out_any && in_any ? 4 : (out_any ? 0 : 2));
     s_gen++;
     unlock();
     persist_policy();
@@ -1991,6 +2000,9 @@ esp_err_t config_extra_add(const char *name, const char *number)
 {
     char canon[20];
     if (!canon_number(number, canon, sizeof(canon))) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (call_is_911(canon) && !config_allow_911()) {
         return ESP_ERR_INVALID_ARG;
     }
     char label[24];
@@ -2146,9 +2158,10 @@ bool config_call_out_ok(const char *target)
     const bool grown = s_grownup;
     const bool any = s_out_any;
     const int level = s_approve ? s_approve : (grown ? 2 : 1);
+    const bool allow_911 = s_allow_911;
     copy_lists_locked(contacts, &nc, extras, &ne);
     unlock();
-    return call_approve_out_ok(level, grown, any, target, contacts, nc, extras, ne);
+    return call_approve_out_ok(level, grown, any, target, contacts, nc, extras, ne, allow_911);
 }
 
 bool config_call_listed(const char *target)
@@ -2166,8 +2179,11 @@ int config_approve_level(void)
 {
     lock();
     int level = s_approve;
-    if (level < 1 || level > 3) {
+    if (level < 1 || level > 4) {
         level = s_grownup ? 2 : 1;
+    }
+    if (s_grownup && s_out_any && s_in_any) {
+        level = 4;
     }
     unlock();
     return level;
@@ -2180,13 +2196,17 @@ bool config_add_by_prompt(void)
 
 esp_err_t config_set_approve_level(int level)
 {
-    if (level < 1 || level > 3) {
+    if (level < 1 || level > 4) {
         return ESP_ERR_INVALID_ARG;
     }
     lock();
     s_approve = (uint8_t)level;
     if (level == 1) {
         s_grownup = false;
+    } else if (level == 4) {
+        s_grownup = true;
+        s_out_any = true;
+        s_in_any = true;
     } else {
         s_grownup = true;
         s_out_any = false;
@@ -2197,6 +2217,25 @@ esp_err_t config_set_approve_level(int level)
     char code[4];
     config_call_policy_code(code);
     ESP_LOGI(TAG, "approval level %d, calls %s", level, code);
+    return ESP_OK;
+}
+
+bool config_allow_911(void)
+{
+    lock();
+    const bool r = s_allow_911;
+    unlock();
+    return r;
+}
+
+esp_err_t config_set_allow_911(bool on)
+{
+    lock();
+    s_allow_911 = on;
+    s_gen++;
+    unlock();
+    persist_policy();
+    ESP_LOGI(TAG, "911 calls %s", on ? "on" : "off");
     return ESP_OK;
 }
 

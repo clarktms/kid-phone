@@ -1,6 +1,7 @@
 #include "usb_audio.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -52,6 +53,18 @@ typedef struct {
 static QueueHandle_t s_evt_q;
 static SemaphoreHandle_t s_lock;
 static ua_state_t s_state;
+/* Status and the setup page read this without the audio lock. The audio
+ * task holds that lock across a USB write that can wait up to 50 ms, and a
+ * 20 ms lock timeout used to look like the handset had been unplugged.
+ * That false "Not detected" showed up while the handset was hung up: idle
+ * still writes silence to the earpiece, and the mic read returning
+ * ESP_ERR_TIMEOUT is an empty IN pipe, not an unplug. */
+static _Atomic bool s_handset_up;
+
+static void publish_handset_locked(void)
+{
+    atomic_store(&s_handset_up, s_state.spk.active || s_state.mic.active);
+}
 
 bool usb_audio_lock(TickType_t timeout)
 {
@@ -544,6 +557,7 @@ static void open_stream(uint8_t addr, uint8_t iface_num, bool is_mic)
             s_state.spk = fmt;
         }
         s_state.generation++;
+        publish_handset_locked();
         usb_audio_unlock();
     }
     ESP_LOGI(TAG, "==== %s READY ====", is_mic ? "MIC" : "EARPIECE");
@@ -567,6 +581,7 @@ static void close_stream(uac_host_device_handle_t h)
             found = true;
         }
         s_state.generation++;
+        publish_handset_locked();
         usb_audio_unlock();
     }
     ESP_LOGW(TAG, "%s disconnected, closing", what);
@@ -743,11 +758,5 @@ void usb_audio_mic_kick(void)
 
 bool usb_audio_handset_connected(void)
 {
-    if (!usb_audio_lock(pdMS_TO_TICKS(20))) {
-        return false;
-    }
-    const ua_state_t *st = usb_audio_state();
-    bool r = st->spk.active || st->mic.active;
-    usb_audio_unlock();
-    return r;
+    return atomic_load(&s_handset_up);
 }

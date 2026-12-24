@@ -376,11 +376,10 @@ static void load(void)
     get_str(h, "home_tz_name", s_cfg.bedtime.tz_name, sizeof(s_cfg.bedtime.tz_name));
     load_pins(h, &s_cfg.pins);
     load_secret(h, &s_cfg.secret);
-    /* Missing (every phone before 0.7.0) or unknown = English. */
-    uint8_t lang = PROMPT_LANG_EN;
-    if (nvs_get_u8(h, "lang", &lang) == ESP_OK && lang < PROMPT_LANG_COUNT) {
-        s_cfg.lang = lang;
-    }
+    /* Missing (every phone before 0.7.0), unknown, or a retired Catalan (1)
+     * or Spanish (2) value all load as English. The old key is left in NVS
+     * until the next language save, which erases it. */
+    s_cfg.lang = PROMPT_LANG_EN;
     /* Missing (every phone before 0.7.3) or out of range = off. */
     uint8_t et = 0;
     if (nvs_get_u8(h, "emerg_taps", &et) == ESP_OK && et >= APP_EMERGENCY_TAPS_LO && et <= APP_EMERGENCY_TAPS_HI) {
@@ -1120,15 +1119,13 @@ esp_err_t config_set_max_call_minutes(unsigned minutes)
 
 uint8_t config_lang(void)
 {
-    lock();
-    uint8_t l = s_cfg.lang;
-    unlock();
-    return l;
+    return PROMPT_LANG_EN;
 }
 
 esp_err_t config_set_lang(uint8_t lang)
 {
-    if (lang >= PROMPT_LANG_COUNT) {
+    /* English, and the retired Catalan/Spanish numbers, all store English. */
+    if (lang != PROMPT_LANG_EN && lang != PROMPT_LANG_CA && lang != PROMPT_LANG_ES) {
         return ESP_ERR_INVALID_ARG;
     }
     nvs_handle_t h;
@@ -1137,12 +1134,12 @@ esp_err_t config_set_lang(uint8_t lang)
         return err;
     }
     lock();
-    err = lang == PROMPT_LANG_EN ? erase_key(h, "lang") : nvs_set_u8(h, "lang", lang);
+    err = erase_key(h, "lang");
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
     if (err == ESP_OK) {
-        s_cfg.lang = lang;
+        s_cfg.lang = PROMPT_LANG_EN;
     }
     s_gen++;
     unlock();

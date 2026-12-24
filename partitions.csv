@@ -11,7 +11,7 @@
 # boot the phone copies those sounds to the new ringtones partition
 # (0xB60000). Do that copy before any OTA: app1 covers 0x800000.
 #
-# Each app slot is 0x5A0000 (5.625 MB). The image is about 4.8 MB.
+# Each app slot is 0x5A0000 (5.625 MB). The image is about 2.9 MB.
 # ringtones is subtype 0x40 (ring_store.c), not FAT or SPIFFS. It still
 # holds four 1 MB sounds. A later OTA writes only the inactive app slot.
 # NVS, phy_init and ringtones are not part of that write.

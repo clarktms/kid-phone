@@ -638,7 +638,8 @@ bool settings_backup_apply(const char *json, size_t len, char *err, size_t err_n
                 note(err, err_n, "The language in this file is not one this phone speaks.");
                 ok = false;
             } else {
-                next->lang = (uint8_t)lang;
+                /* "ca" and "es" are older backups. The phone speaks English. */
+                next->lang = PROMPT_LANG_EN;
                 do_lang = true;
             }
         }

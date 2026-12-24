@@ -340,15 +340,14 @@
 #define APP_TW_LEGACY_SIP_USER  "handset1"
 #define APP_TW_ENV_NAME         "prod"
 #define APP_TW_FN_NAME          "voice"
-/* Serverless Assets with the "They didn't answer the phone." clip, one per
- * prompt language: twilio/no_answer.wav as "no-answer", public at
- * https://<env domain>/no-answer.wav, and twilio/no_answer_<lang>.wav as
- * "no-answer-<lang>" at /no-answer-<lang>.wav. The paths must match
- * NO_ANSWER_ASSET in twilio/voice.js. */
+/* Serverless Asset with the "They didn't answer the phone." clip:
+ * twilio/no_answer.wav as "no-answer", public at
+ * https://<env domain>/no-answer.wav. The path must match twilio/voice.js. */
 #define APP_TW_ASSET_NAME       "no-answer"
-/* SIP header with the prompt language ("en", "ca", "es") on every INVITE.
- * Twilio hands X- headers to the Function as event["SipHeader_<name>"]; must
- * match LANG_HEADER in twilio/voice.js. */
+/* SIP header with the prompt language on every INVITE. This firmware sends
+ * "en". Older phones may still send "ca" or "es"; voice.js plays English
+ * either way. Twilio hands X- headers to the Function as
+ * event["SipHeader_<name>"]. */
 #define APP_SIP_LANG_HEADER     "X-Kidphone-Lang"
 /* What a full setup installs in Twilio (voice.js and its assets). Bump it
  * whenever twilio/voice.js or an asset changes: a phone whose stored value
@@ -372,8 +371,14 @@
  *      without ringing. Kid phones stay on A_<hex>.
  *   8  (2026-12-22, 0.9.21): outbound 911 is allowed for an authenticated
  *      phone. The phone itself still places that call only when 911 is
- *      turned on. Full phone is gaa. */
-#define APP_TW_PROGRAM_VERSION  8
+ *      turned on. Full phone is gaa.
+ *   9  (2026-12-24, 0.9.22): the no-answer clip and the fallback sentences
+ *      are US English. voice.js ignores X-Kidphone-Lang, including "ca" and
+ *      "es" from a phone that has not been updated, and plays
+ *      /no-answer.wav. A phone still on program 8 keeps the previous
+ *      Function until Run setup again; that Function still plays English
+ *      when the updated phone sends "en". */
+#define APP_TW_PROGRAM_VERSION  9
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the
  * shared caller-id number, which would light the wrong button. Must match

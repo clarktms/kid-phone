@@ -37,44 +37,16 @@
 // picked up, the calling phone's leg is still open, so the child hears
 // /no-answer.wav before Twilio hangs up.
 //
-// Language: X-Kidphone-Lang on the INVITE ("en", "ca", "es"), carried on as
-// ?lang= because the Dial action does not repeat SIP headers.
-const LANG_HEADER = 'X-Kidphone-Lang';
+// The sentence is US English. A phone may still send X-Kidphone-Lang
+// ("en", or "ca" / "es" from older firmware). That header is ignored.
 const FROM_HEADER = 'X-Kidphone-From';
-const LANGS = {
-  en: {
-    asset: '/no-answer.wav',
-    say: 'en-US',
-    noAnswer: "They didn't answer the phone.",
-    cantCall: "Sorry, this phone can't call that number.",
-  },
-  ca: {
-    asset: '/no-answer-ca.wav',
-    say: 'ca-ES',
-    noAnswer: 'No han agafat el telèfon.',
-    cantCall: 'Ho sento, aquest telèfon no pot trucar a aquest número.',
-  },
-  es: {
-    asset: '/no-answer-es.wav',
-    say: 'es-ES',
-    noAnswer: 'No han contestado al teléfono.',
-    cantCall: 'Lo siento, este teléfono no puede llamar a ese número.',
-  },
-};
+const NO_ANSWER_ASSET = '/no-answer.wav';
+const SAY_LANG = 'en-US';
+const NO_ANSWER_SAY = "They didn't answer the phone.";
+const CANT_CALL_SAY = "Sorry, this phone can't call that number.";
 // Silence after the clip, so the phone sees the call last longer than
 // APP_SHORT_CALL_MS (5 s) even when the callee declines at once.
 const NO_ANSWER_PAUSE_S = 4;
-
-function langOf(event) {
-  let code = event.lang;
-  if (!code) {
-    const want = ('SipHeader_' + LANG_HEADER).toLowerCase();
-    const key = Object.keys(event).find((k) => k.toLowerCase() === want);
-    code = key ? event[key] : '';
-  }
-  code = String(code || '').trim().toLowerCase();
-  return Object.prototype.hasOwnProperty.call(LANGS, code) ? code : 'en';
-}
 
 function listOf(s) {
   return String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -204,17 +176,15 @@ exports.handler = function (context, event, callback) {
     }
     return callback(null, twiml);
   }
-  const lang = langOf(event);
-  const L = LANGS[lang];
   const base = context.DOMAIN_NAME ? 'https://' + context.DOMAIN_NAME : '';
   if (event.DialCallStatus) {
     const st = event.DialCallStatus;
-    console.log('kid_phone dial ended', st, event.DialCallDuration || '', lang);
+    console.log('kid_phone dial ended', st, event.DialCallDuration || '');
     if (st === 'no-answer' || st === 'busy' || st === 'canceled') {
       if (base) {
-        twiml.play(base + L.asset);
+        twiml.play(base + NO_ANSWER_ASSET);
       } else {
-        twiml.say({ language: L.say }, L.noAnswer);
+        twiml.say({ language: SAY_LANG }, NO_ANSWER_SAY);
       }
       twiml.pause({ length: NO_ANSWER_PAUSE_S });
     }
@@ -242,13 +212,13 @@ exports.handler = function (context, event, callback) {
       const sipUser = canon(rawParam);
       if (!hexOf(sipUser)) {
         console.log('kid_phone reject sip identity: SipUsername is not kidphone-<6 hex>', rawParam);
-        twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
         twiml.hangup();
         return callback(null, twiml);
       }
       if (!fromUser || fromUser !== sipUser) {
         console.log('kid_phone reject sip identity: From does not match SipUsername', sipUser, fromUser || '(none)');
-        twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
         twiml.hangup();
         return callback(null, twiml);
       }
@@ -256,7 +226,7 @@ exports.handler = function (context, event, callback) {
       source = 'SipUsername';
     } else if (!hexOf(fromUser)) {
       console.log('kid_phone reject sip identity: no SipUsername and From is not kidphone-<6 hex>', event.From || '(none)');
-      twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
       twiml.hangup();
       return callback(null, twiml);
     } else {
@@ -268,25 +238,25 @@ exports.handler = function (context, event, callback) {
     const allowed = own === null ? listOf(context.ALLOWED) : own;
     const mode = phoneMode(context, authUser);
     const skipList = outAny(mode);
-    const action = base + '/voice' + (lang === 'en' ? '' : '?lang=' + lang);
+    const action = base + '/voice';
     const peer = sipUserOf(to);
     if (peer) {
-      console.log('kid_phone peer', authUser, '->', peer, lang);
+      console.log('kid_phone peer', authUser, '->', peer);
       if (!domain) {
         console.log('kid_phone reject peer: SIP domain is not set', authUser, peer);
-        twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
         twiml.hangup();
         return callback(null, twiml);
       }
       if (peer === authUser) {
         console.log('kid_phone reject peer: phone cannot call itself', authUser);
-        twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
         twiml.hangup();
         return callback(null, twiml);
       }
       if (!skipList && !listHas(allowed, peer)) {
         console.log('kid_phone reject peer: not on this phone allowlist', authUser, peer);
-        twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
         twiml.hangup();
         return callback(null, twiml);
       }
@@ -297,10 +267,10 @@ exports.handler = function (context, event, callback) {
       return callback(null, twiml);
     }
     const dest = canon(angleUser(to));
-    console.log('kid_phone call', authUser, '->', dest, lang);
+    console.log('kid_phone call', authUser, '->', dest);
     if (!dest || (dest !== '911' && !skipList && !listHas(allowed, dest))) {
       console.log('kid_phone reject pstn: number is not on this phone allowlist', authUser, dest || '(none)');
-      twiml.say({ language: L.say }, L.cantCall);
+        twiml.say({ language: SAY_LANG }, CANT_CALL_SAY);
       twiml.hangup();
       return callback(null, twiml);
     }

@@ -48,8 +48,9 @@
  *   sec_max_s                  u16, longest secret in seconds (missing = APP_SECRET_MAX_S_DEFAULT)
  *   sec_cap_hr                 u8, secrets allowed per hour (missing = APP_SECRET_CAP_DEFAULT)
  *   sec_bed                    u8, 1 = secrets allowed at bedtime (missing = no)
- *   lang                       u8, language of the spoken prompts (prompt_lang_t: 1 = Catalan,
- *                              2 = Spanish); missing = English (0 is erased, not written)
+ *   lang                       u8, spoken-prompt language. Missing or 0 = English. Older
+ *                              firmware stored 1 = Catalan and 2 = Spanish; those load as
+ *                              English. A save erases the key.
  *   emerg_taps                 u8, quick presses of one button that call past bedtime and the
  *                              schedule (APP_EMERGENCY_TAPS_LO..HI); missing = off (0 is erased)
  *   hook_gpio                  u8, hook-switch GPIO (internal pull-up, other side to GND).
@@ -206,7 +207,7 @@ typedef struct {
     cfg_bedtime_t bedtime;
     cfg_pins_t pins;
     cfg_secret_t secret;
-    uint8_t lang;          /* prompt_lang_t, PROMPT_LANG_EN if missing or unknown */
+    uint8_t lang;          /* always PROMPT_LANG_EN; retired NVS values load as English */
     uint8_t emerg_taps;    /* emergency override presses, 0 = off */
     uint8_t hook_gpio;     /* 0 = no hook switch */
     bool hook_nc;          /* NC wiring: on-hook reads high */
@@ -370,8 +371,9 @@ bool config_has_twilio_key(void);
 uint16_t config_max_call_minutes(void);
 esp_err_t config_set_max_call_minutes(unsigned minutes);
 
-/* Language of the spoken prompts (prompt_lang_t), and setting it
- * (ESP_ERR_INVALID_ARG if out of range). The caller also hands it to
+/* Spoken-prompt language. Always English. Setting accepts English and the
+ * retired Catalan/Spanish values, stores English, and returns
+ * ESP_ERR_INVALID_ARG for anything else. The caller also hands it to
  * prompt_set_lang(). */
 uint8_t config_lang(void);
 esp_err_t config_set_lang(uint8_t lang);

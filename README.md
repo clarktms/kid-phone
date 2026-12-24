@@ -612,7 +612,7 @@ and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
 
-0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is program 9 and plays the English no-answer clip, so **Run setup again** once after this update. Until that run, a phone still on the previous Function keeps working, and this firmware sends `X-Kidphone-Lang: en`.
+0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**. This firmware sends `X-Kidphone-Lang: en`, and `voice.js` plays `/no-answer.wav` for English and when the header is missing.
 
 0.9.21 reports the real firmware version on the setup page. The page had been showing the ESP-IDF image stamp from `CMakeLists.txt`, which was left at 0.9.16 while `APP_VERSION` moved on. That stamp is now taken from `APP_VERSION`. The Status Handset row no longer flips to "Not detected" while the handset is still plugged in. That check used to wait 20 ms for the audio lock and treat a timeout as an unplug. The audio task holds the lock while it writes the earpiece, including the silence it writes while the handset is hung up, so the Status poll could lose that race. An idle mic that delivers no samples is still a plugged-in handset. Each Calls button is a collapsed row with the button number and the saved name and number, or "Not used". Who can call radios line up with their labels. Full phone allows any incoming and outgoing call. 911 is an opt-in that works in every phone mode, including bedtime, and is off until you turn it on. Calls allowed lists the button numbers and keeps them, and any extra numbers, when the mode changes. Links and buttons that open a card on another setup-page tab, including **Run setup again** and **WiFi settings**, switch to that tab first. `voice.js` is program 8, so **Run setup again** once after this update.
 
@@ -917,8 +917,8 @@ once (it needs the Auth Token); changing numbers alone does not update it.
 prompts** card has **Play a sample**, which says "They didn't answer the
 phone." on the handset (handset plugged in, phone idle). A phone updated
 from a build that saved Catalan or Spanish keeps working; that saved choice
-is treated as English. After this update, press **Run setup again** once so
-Twilio installs the English call program.
+is treated as English. The Twilio call program is unchanged, so this update
+does not ask for **Run setup again**.
 
 Contact lights: on = can be called now, off = not set up, outside their
 hours, bedtime (all off), or the phone itself cannot call (no WiFi or Twilio
@@ -1341,13 +1341,14 @@ that stops later cannot leave the phone out of step with Twilio.
    `APP_TW_PROGRAM_VERSION` (NVS `tw_prog`). A phone whose saved value is
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
-   `twilio/voice.js` or an asset changes (9 since 0.9.22: the no-answer
-   clip and the fallback sentences are US English). A merged `ALLOWED`
-   that does not fit Twilio's 450 character limit is left unchanged and the
-   log says so. A rerun uploads a new function and asset version (the old
-   ones stay unused, like before). Older setups may still have the unused
-   `no-answer-ca` and `no-answer-es` assets; a new full run does not upload
-   them, and `voice.js` does not play them.
+   `twilio/voice.js` or an asset changes (8 since 0.9.21: outbound 911).
+   0.9.22 does not change `voice.js`, so the constant stays 8. A merged
+   `ALLOWED` that does not fit Twilio's 450 character limit is left
+   unchanged and the log says so. A rerun uploads a new function and asset
+   version (the old ones stay unused, like before). A full run uploads only
+   `no-answer`. `voice.js` plays `/no-answer.wav` when the phone sends
+   `en`, which this firmware always does. Older setups may still have
+   `no-answer-ca` and `no-answer-es` from a previous install.
 6. SIP domain `VoiceUrl = https://<env domain>/voice` (POST).
 7. `SipRegistration=true` on that domain, and the same credential list
    mapped under `Auth/Registrations/CredentialListMappings` (skipped if the
@@ -1809,12 +1810,10 @@ an inbound call, still needs a real handset to confirm (see Known issues).
   changes need a redeploy).
 - The phone sends `INVITE sip:<contact number>@<SIP domain>`, so the user
   part is the E.164 number. Every INVITE also carries
-  `X-Kidphone-Lang: en` (`APP_SIP_LANG_HEADER`). `voice.js` ignores that
-  header, including `ca` or `es` from a phone that has not been updated,
-  and plays `/no-answer.wav`. The fallback `<Say>` lines use `en-US`.
-  Echo test mode stays English. A call program older than 0.9.22 still
-  reads the header: this firmware sends `en`, so that older Function plays
-  the English clip until **Run setup again** installs program 9.
+  `X-Kidphone-Lang: en` (`APP_SIP_LANG_HEADER`). `voice.js` is the same
+  program 8 Function as 0.9.21. It reads that header and treats a missing
+  or unknown value as English, so it plays `/no-answer.wav`. The English
+  fallback `<Say>` lines use `en-US`. Echo test mode stays English.
 - All of the above except buying the number, KYC and geo permissions is now
   done by the phone itself (see Twilio provisioning).
 
@@ -2043,7 +2042,7 @@ src/prompts.c/.h      spoken prompt table, English only, and play requests (clip
 src/prompts/*.pcm     the spoken prompts, 16 kHz mono s16le, made by scripts/gen_prompts.py
 src/app_config.h      all tunables (assignable and default button and LED GPIOs, block size, volumes, buffers, SIP/RTP ports and timers)
 src/secrets.h         optional developer override (gitignored; template secrets.h.example)
-twilio/voice.js       Twilio Function behind the SIP domain and the phone number (per-phone allowlist, phone-to-phone, inbound PSTN with answerOnBridge, echo test, English no-answer sentence); embedded and uploaded by provisioning
+twilio/voice.js       Twilio Function behind the SIP domain and the phone number (per-phone allowlist, phone-to-phone, inbound PSTN with answerOnBridge, echo test, no-answer sentence; English when the INVITE says en or omits the language); embedded and uploaded by provisioning
 twilio/no_answer.wav  "They didn't answer the phone." for Twilio's <Play> (8 kHz mu-law, about 17 KB, made by scripts/gen_prompts.py); embedded and uploaded as a public asset
 scripts/gen_prompts.py regenerates src/prompts/*.pcm (and twilio/no_answer.wav) with Piper TTS (offline, developer only); pass clip names to regenerate only those
 web/                  browser flasher page + ESP Web Tools manifest (scripts/build_web_bin.sh, or install-new-phone.bat on Windows)

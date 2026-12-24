@@ -128,9 +128,10 @@ extern const char voice_js_end[] asm("_binary_voice_js_end");
 WAV(no_answer)
 
 /* The English no-answer clip: Serverless Asset friendly name, public path,
- * upload file name, data. Older setups also installed no-answer-ca and
- * no-answer-es; a new full run uploads only this clip. voice.js plays
- * /no-answer.wav. */
+ * upload file name, data. A full run uploads only this clip. voice.js plays
+ * /no-answer.wav when the phone sends X-Kidphone-Lang: en, and when that
+ * header is missing. Older setups may still have unused no-answer-ca and
+ * no-answer-es assets from a previous program. */
 typedef struct {
     const char *name, *path, *file;
     const char *start, *end;

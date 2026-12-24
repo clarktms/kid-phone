@@ -543,7 +543,10 @@ void IRAM_ATTR boot_diag_on_panic(panic_info_t *info)
     if (info && info->frame) {
         const XtExcFrame *xt = (const XtExcFrame *)info->frame;
         s_rtc.pc = xt->pc;
-        s_rtc.exc = xt->exccause;
+        /* A task-watchdog abort snapshots the task that happened to be
+         * running. That snapshot is not an exception frame, so EXCCAUSE is
+         * whatever word sat on the stack. Xtensa causes are 0..63. */
+        s_rtc.exc = xt->exccause < 64 ? xt->exccause : 0;
         esp_backtrace_frame_t fr = {
             .pc = xt->pc,
             .sp = xt->a1,

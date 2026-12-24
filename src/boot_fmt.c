@@ -30,7 +30,9 @@ const char *boot_exc_name(uint32_t exc)
 
 int boot_fmt_exc(char *dst, size_t cap, int used, uint32_t exc)
 {
-    if (!dst || cap == 0 || used < 0 || (size_t)used >= cap || exc == 0) {
+    /* Cause 0 is omitted, as before. A cause above 63 is not an Xtensa
+     * exception: a watchdog abort leaves a stack word in that field. */
+    if (!dst || cap == 0 || used < 0 || (size_t)used >= cap || exc == 0 || exc > 63) {
         return used;
     }
     const int n = snprintf(dst + used, cap - (size_t)used, " exc %u (%s)", (unsigned)exc, boot_exc_name(exc));

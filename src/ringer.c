@@ -44,6 +44,12 @@ static uint32_t s_applied_gen;
 static bool s_need_apply = true;
 static _Atomic int s_configured;
 static _Atomic int s_task_up;
+/* The button task asks the ringer task to drop I2S. The ringer task is the
+ * one that writes, so it is the one that closes the channel. */
+static _Atomic int s_release_req;
+static _Atomic int s_released;
+static bool s_dump_pending;
+static uint8_t s_dump_bclk, s_dump_ws, s_dump_dout;
 static _Atomic int s_preview_tone;
 static _Atomic uint32_t s_preview_until;
 static _Atomic uint32_t s_test_until;
@@ -348,7 +354,34 @@ static void apply_cfg(void)
     }
     atomic_store(&s_configured, 1);
     ESP_LOGI(TAG, "ringer I2S start %s", esp_err_to_name(en));
-    log_io(bclk, ws, dout);
+    /* Dump the pins after the lock is released. The dump writes the console,
+     * and the button task must not sit behind that on the watchdog. */
+    s_dump_bclk = bclk;
+    s_dump_ws = ws;
+    s_dump_dout = dout;
+    s_dump_pending = true;
+}
+
+static void dump_pins_if_pending(void)
+{
+    if (!s_dump_pending) {
+        return;
+    }
+    s_dump_pending = false;
+    log_io(s_dump_bclk, s_dump_ws, s_dump_dout);
+}
+
+/* Caller holds s_lock. */
+static void honor_release_locked(void)
+{
+    if (!atomic_load(&s_release_req)) {
+        return;
+    }
+    close_i2s();
+    s_need_apply = true;
+    s_dump_pending = false;
+    atomic_store(&s_release_req, 0);
+    atomic_store(&s_released, 1);
 }
 
 /* Open the amplifier if the task has not yet. Caller does not hold s_lock. */
@@ -358,11 +391,13 @@ static bool open_for_play(void)
         return false;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    honor_release_locked();
     if (!s_tx) {
         apply_cfg();
     }
     const bool ok = s_tx != NULL;
     xSemaphoreGive(s_lock);
+    dump_pins_if_pending();
     return ok;
 }
 
@@ -474,12 +509,18 @@ static void ringer_task(void *arg)
     int logged_low = -1;
     ring_hpf_reset(&hpf);
     while (1) {
+        /* Read the generation before the ringer lock. A save holds the
+         * config lock while it writes flash; waiting for that lock must
+         * not also hold the lock the button task needs. */
+        const uint32_t cfg_gen = config_generation();
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        if (s_need_apply || config_generation() != s_applied_gen) {
+        honor_release_locked();
+        if (s_need_apply || cfg_gen != s_applied_gen) {
             apply_cfg();
         }
         i2s_chan_handle_t tx = s_tx;
         xSemaphoreGive(s_lock);
+        dump_pins_if_pending();
 
         /* No amplifier and the earpiece monitor is off: nothing to play. */
         if (!tx && !atomic_load(&s_earpiece)) {
@@ -765,15 +806,23 @@ static void ringer_task(void *arg)
 
 void ringer_release(void)
 {
-    if (!s_lock) {
+    if (!s_lock || !atomic_load(&s_task_up)) {
         return;
     }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    close_i2s();
-    /* The task opens the pins again. Leaving the generation at 0 would
-     * match a fresh boot and skip that open. */
-    s_need_apply = true;
-    xSemaphoreGive(s_lock);
+    /* Do not close I2S on this task. i2s_channel_disable waits forever for
+     * a write to finish, and this caller is the button task, which has to
+     * keep checking in with the task watchdog. The ringer task closes the
+     * channel on its next pass, after the write it may be inside returns. */
+    atomic_store(&s_released, 0);
+    atomic_store(&s_release_req, 1);
+    const TickType_t start = xTaskGetTickCount();
+    while (!atomic_load(&s_released)) {
+        if ((TickType_t)(xTaskGetTickCount() - start) >= pdMS_TO_TICKS(2000)) {
+            ESP_LOGW(TAG, "ringer did not release the speaker pins in time");
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 bool ringer_is_configured(void)

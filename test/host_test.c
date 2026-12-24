@@ -558,6 +558,9 @@ int main(void)
     expect(used == 2 && strcmp(detail, "pc") == 0, "exc 0 is omitted");
     used = boot_fmt_exc(detail, sizeof(detail), 2, 29);
     expect(strstr(detail, "exc 29") && strstr(detail, "store prohibited"), "exc appended");
+    strcpy(detail, "pc");
+    used = boot_fmt_exc(detail, sizeof(detail), 2, 1070294832u);
+    expect(used == 2 && strcmp(detail, "pc") == 0, "watchdog stack word is not an exception cause");
     test_ringtones();
     if (g_fail) {
         fprintf(stderr, "%d failed\n", g_fail);

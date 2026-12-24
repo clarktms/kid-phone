@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.20. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.21. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.20 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.21 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.20.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.21.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -612,7 +612,7 @@ and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
 
-0.9.20 reports the real firmware version on the setup page. The page had been showing the ESP-IDF image stamp from `CMakeLists.txt`, which was left at 0.9.16 while `APP_VERSION` moved on. That stamp is now taken from `APP_VERSION`. The Status Handset row no longer flips to "Not detected" while the handset is still plugged in. That check used to wait 20 ms for the audio lock and treat a timeout as an unplug. The audio task holds the lock while it writes the earpiece, including the silence it writes while the handset is hung up, so the Status poll could lose that race. An idle mic that delivers no samples is still a plugged-in handset. Each Calls button is a collapsed row with the button number and the saved name and number, or "Not used". Who can call radios line up with their labels. Full phone allows any incoming and outgoing call. 911 is an opt-in that works in every phone mode, including bedtime, and is off until you turn it on. Calls allowed lists the button numbers and keeps them, and any extra numbers, when the mode changes. Links and buttons that open a card on another setup-page tab, including **Run setup again** and **WiFi settings**, switch to that tab first. `voice.js` is program 8, so **Run setup again** once after this update.
+0.9.21 reports the real firmware version on the setup page. The page had been showing the ESP-IDF image stamp from `CMakeLists.txt`, which was left at 0.9.16 while `APP_VERSION` moved on. That stamp is now taken from `APP_VERSION`. The Status Handset row no longer flips to "Not detected" while the handset is still plugged in. That check used to wait 20 ms for the audio lock and treat a timeout as an unplug. The audio task holds the lock while it writes the earpiece, including the silence it writes while the handset is hung up, so the Status poll could lose that race. An idle mic that delivers no samples is still a plugged-in handset. Each Calls button is a collapsed row with the button number and the saved name and number, or "Not used". Who can call radios line up with their labels. Full phone allows any incoming and outgoing call. 911 is an opt-in that works in every phone mode, including bedtime, and is off until you turn it on. Calls allowed lists the button numbers and keeps them, and any extra numbers, when the mode changes. Links and buttons that open a card on another setup-page tab, including **Run setup again** and **WiFi settings**, switch to that tab first. `voice.js` is program 8, so **Run setup again** once after this update.
 
 0.9.19 keeps a longer log from before a reboot (6144 bytes in RTC memory) and, after a task-watchdog restart, names the task that stopped checking in. The crash line also shows the saved exception cause when there is one. Hardware-test button and light actions are logged, and the last one is kept across the reboot. The setup page is split into Status, Calls, Sound, Hardware, and Setup. Who can call has three choices: Kid mode; Advanced: approved numbers are set on this page; and Advanced: approved numbers are set on this page, and the phone can add a number. The third choice plays "This number isn't on your approved list. Press 1 to add it, or 2 to just call." before an unlisted outgoing call. 1 adds the number and updates Twilio, then calls. 2, or about 5 seconds after the sentence, calls without adding it. Hanging up during the sentence does neither. A phone already saved as Kid mode, or as Grownup with a list or with any outgoing number, keeps that choice. `voice.js` is unchanged.
 

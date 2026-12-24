@@ -144,6 +144,7 @@ nav.tabs { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 0; z
 nav.tabs button { margin: 0; padding: 8px 12px; background: var(--card); color: var(--ink); border-color: var(--line); }
 nav.tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .pane-off { display: none; }
+main > section.card { scroll-margin-top: 64px; }
 </style>
 </head>
 <body>
@@ -1006,7 +1007,6 @@ function askToken(contacts, why) {
   pendingContacts = contacts;
   saveNote("Not saved yet. Enter your Auth Token in the box below to finish.", "bad");
   openTwilio("numbers", why);
-  $("c-tw").scrollIntoView({behavior: "smooth", block: "start"});
 }
 
 /* Follow the run started by Save or Connect until it ends. */
@@ -1393,13 +1393,10 @@ async function poll() {
 
 function kick() { clearTimeout(pollTimer); poll(); }
 
-/* Status card link: jump to the WiFi card (and open any collapsed part). */
+/* Status card link: jump to the WiFi card on the Setup tab. */
 $("l-wifi").addEventListener("click", (ev) => {
   ev.preventDefault();
-  const card = $("c-wifi");
-  if (card.tagName === "DETAILS") card.open = true;
-  card.scrollIntoView({behavior: "smooth", block: "start"});
-  history.replaceState(null, "", "#c-wifi");
+  jumpToCard("c-wifi");
 });
 
 /* ---------- actions ---------- */
@@ -1409,7 +1406,8 @@ function openTwilio(mode, why) {
   $("tw-why").textContent = why || "";
   show("tw-why", !!why);
   render();
-  $(st.twilio.account_sid ? "token" : "sid").focus();
+  jumpToCard("c-tw");
+  $(st.twilio.account_sid ? "token" : "sid").focus({preventScroll: true});
 }
 
 $("b-save").addEventListener("click", async () => {
@@ -1427,6 +1425,7 @@ $("b-save").addEventListener("click", async () => {
     pendingRun = {run: r.j.run, contacts: f.contacts, before, via: "key"};
     saveNote((r.j.message || "Telling Twilio about the new numbers...") + " Wait for \"Saved\" here before you try the buttons.");
     kick();
+    jumpToCard("c-progress");
   } else if (r.ok) {
     /* Saved on the phone right away (no Twilio change). Confirm from a
      * status read made after the save, not from an older poll. */
@@ -1488,6 +1487,7 @@ $("b-connect").addEventListener("click", async () => {
   twMode = null;
   pendingContacts = null;
   kick();
+  jumpToCard("c-progress");
 });
 
 $("maxmin").addEventListener("input", () => { mmDirty = true; $("maxmin-msg").textContent = ""; });
@@ -2255,8 +2255,7 @@ $("b-sec-test").addEventListener("click", async () => {
 });
 $("l-secret").addEventListener("click", (ev) => {
   ev.preventDefault();
-  $("c-secret").scrollIntoView({behavior: "smooth", block: "start"});
-  history.replaceState(null, "", "#c-secret");
+  jumpToCard("c-secret");
 });
 
 $("b-tw-cancel").addEventListener("click", () => {
@@ -2393,7 +2392,17 @@ const PANES = {
   hardware: ["c-pins", "c-hw"],
   setup: ["c-secret", "c-tw", "c-backup", "c-wifi", "c-adv"],
 };
-function showPane(name) {
+function paneForId(id) {
+  if (!id) return null;
+  if (PANES[id]) return id;
+  const cardHit = Object.keys(PANES).find((k) => PANES[k].includes(id));
+  if (cardHit) return cardHit;
+  const el = $(id);
+  const card = el && el.closest ? el.closest("section.card") : null;
+  if (card && card.id) return Object.keys(PANES).find((k) => PANES[k].includes(card.id)) || null;
+  return null;
+}
+function showPane(name, hashId) {
   if (!PANES[name]) name = "status";
   document.querySelectorAll("main > section.card").forEach((card) => {
     const id = card.id;
@@ -2401,17 +2410,40 @@ function showPane(name) {
     card.classList.toggle("pane-off", pane !== name);
   });
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.pane === name));
-  try { history.replaceState(null, "", "#" + name); } catch (e) {}
+  try { history.replaceState(null, "", "#" + (hashId || name)); } catch (e) {}
+}
+/* Switch to the tab that owns this card, unhide it, then scroll it into view.
+ * Cards on another tab are display:none, so scrolling alone does nothing. */
+function jumpToCard(id) {
+  const target = $(id);
+  if (!target) return;
+  if (id === "c-tw" && !twMode) {
+    twMode = st && st.twilio && !st.twilio.provisioned ? "setup" : "full";
+    if (st) render();
+  }
+  const pane = paneForId(id);
+  if (pane) showPane(pane, id);
+  const card = target.matches("section.card") ? target : (target.closest("section.card") || target);
+  if (card.id) show(card.id, true);
+  if (card.tagName === "DETAILS") card.open = true;
+  for (let node = target; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  const tabs = $("tabs");
+  const margin = tabs ? Math.ceil(tabs.getBoundingClientRect().height) + 8 : 64;
+  target.style.scrollMarginTop = margin + "px";
+  target.scrollIntoView({behavior: "smooth", block: "start"});
+}
+function applyHash() {
+  const id = (location.hash || "").replace(/^#/, "");
+  if (!id) { showPane("status"); return; }
+  if (PANES[id]) { showPane(id); return; }
+  if (paneForId(id) && $(id)) { jumpToCard(id); return; }
+  showPane("status");
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showPane(b.dataset.pane)));
-function paneForHash() {
-  const id = (location.hash || "").replace(/^#/, "");
-  if (PANES[id]) return id;
-  const hit = Object.keys(PANES).find((k) => PANES[k].includes(id));
-  return hit || "status";
-}
-window.addEventListener("hashchange", () => showPane(paneForHash()));
-showPane(paneForHash());
+window.addEventListener("hashchange", applyHash);
+applyHash();
 </script>
 </body>
 </html>

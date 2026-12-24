@@ -1,7 +1,8 @@
 /* Host checks for the pieces that do not need the phone.
- *   gcc -std=c11 -Wall -Wextra -Werror -I src -o /tmp/kidphone_host_test \
- *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c src/pin_choice.c src/boot_fmt.c -lm \
- *       && /tmp/kidphone_host_test
+ *   gcc -std=c11 -Wall -Wextra -Werror -I src -I components/g711/include \
+ *       -o /tmp/kidphone_host_test test/host_test.c src/call_allow.c src/ringtone.c \
+ *       src/ring_mp3.c src/pin_choice.c src/boot_fmt.c src/rtp_plc.c \
+ *       components/g711/g711.c -lm && /tmp/kidphone_host_test
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,9 +12,11 @@
 #include "boot_fmt.h"
 #include "call_allow.h"
 #include "pin_choice.h"
+#include "g711.h"
 #include "prompts.h"
 #include "ringtone.h"
 #include "ring_sine_mp3.h"
+#include "rtp_plc.h"
 
 static int g_fail;
 
@@ -542,11 +545,85 @@ static void test_ringtones(void)
     expect(!ring_mp3_probe((const uint8_t *)"not-audio", 9, &src2, &rate2, err, sizeof(err)), "random bytes are not an MP3");
 }
 
+static uint32_t mean_abs_ulaw(const uint8_t *ulaw, size_t n)
+{
+    uint32_t sum = 0;
+    for (size_t i = 0; i < n; i++) {
+        int16_t pcm = g711_ulaw_decode(ulaw[i]);
+        sum += (uint32_t)(pcm < 0 ? -pcm : pcm);
+    }
+    return n ? sum / (uint32_t)n : 0;
+}
+
+static void test_rtp_recovery(void)
+{
+    rtp_prime_t prime;
+    rtp_prime_reset(&prime);
+    expect(prime.prime == 3, "clean call primes at 3 frames");
+    rtp_prime_on_underrun(&prime);
+    expect(prime.prime == 4, "first underrun raises the prime target by one");
+    rtp_prime_on_underrun(&prime);
+    rtp_prime_on_underrun(&prime);
+    rtp_prime_on_underrun(&prime);
+    expect(prime.prime == APP_JB_PRIME_MAX_FRAMES, "prime target stops at the max");
+    for (int i = 0; i < APP_JB_PRIME_DECAY_FRAMES - 1; i++) {
+        rtp_prime_on_good_frame(&prime);
+    }
+    expect(prime.prime == APP_JB_PRIME_MAX_FRAMES, "prime stays up through a short clean stretch");
+    rtp_prime_on_good_frame(&prime);
+    expect(prime.prime == APP_JB_PRIME_MAX_FRAMES - 1, "prime decays one frame after a clean stretch");
+    rtp_prime_reset(&prime);
+    expect(prime.prime == 3, "a new call resets the prime target");
+
+    uint8_t loud[RTP_PLC_FRAME];
+    uint8_t quiet[RTP_PLC_FRAME];
+    int16_t pcm[RTP_PLC_FRAME];
+    for (int i = 0; i < RTP_PLC_FRAME; i++) {
+        pcm[i] = (i & 1) ? 8000 : -8000;
+    }
+    g711_ulaw_encode_buf(pcm, loud, RTP_PLC_FRAME);
+    memset(quiet, 0xff, sizeof(quiet));
+    expect(!rtp_frame_quiet(loud, RTP_PLC_FRAME), "speech-level frame is not quiet");
+    expect(rtp_frame_quiet(quiet, RTP_PLC_FRAME), "silence frame is quiet");
+
+    rtp_plc_t plc;
+    rtp_plc_reset(&plc);
+    expect(!rtp_plc_begin_conceal(&plc), "no concealment before a good frame");
+    rtp_plc_note_good(&plc, loud);
+    expect(rtp_plc_begin_conceal(&plc), "first missing frame is concealed");
+    uint8_t faded1[RTP_PLC_FRAME];
+    rtp_plc_fade(plc.last, 0, 0, faded1, RTP_PLC_FRAME);
+    expect(rtp_plc_begin_conceal(&plc), "second missing frame is concealed");
+    uint8_t faded2[RTP_PLC_FRAME];
+    rtp_plc_fade(plc.last, 1, 0, faded2, RTP_PLC_FRAME);
+    expect(!rtp_plc_begin_conceal(&plc), "concealment stops after two frames");
+    uint32_t loud_e = mean_abs_ulaw(loud, RTP_PLC_FRAME);
+    uint32_t e1 = mean_abs_ulaw(faded1, RTP_PLC_FRAME);
+    uint32_t e2 = mean_abs_ulaw(faded2, RTP_PLC_FRAME);
+    expect(e1 < loud_e && e1 > 0, "first concealed frame is a faded repeat");
+    expect(e2 < e1, "second concealed frame fades further");
+    rtp_plc_note_good(&plc, loud);
+    expect(rtp_plc_begin_conceal(&plc), "a good frame restarts the conceal cap");
+
+    rtp_catchup_t catchup;
+    rtp_catchup_reset(&catchup);
+    expect(!rtp_catchup_should_skip(&catchup, 4, 3, true), "near the prime target, even a pause is kept");
+    expect(!rtp_catchup_should_skip(&catchup, 12, 3, false), "a loud frame is kept while waiting for a pause");
+    expect(rtp_catchup_should_skip(&catchup, 12, 3, true), "a quiet frame is skipped to drain latency");
+    rtp_catchup_reset(&catchup);
+    bool forced = false;
+    for (int i = 0; i < APP_JB_CATCHUP_WAIT; i++) {
+        forced = rtp_catchup_should_skip(&catchup, 12, 3, false);
+    }
+    expect(forced, "continuous speech still drops a frame so latency drains");
+}
+
 int main(void)
 {
     expect(APP_JB_PRIME_FRAMES == 3, "playout still primes at 60 ms");
     expect(APP_JB_MAX_FRAMES >= 15, "jitter buffer holds a 300 ms burst");
     expect(APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRAMES, "prime fits in the jitter buffer");
+    test_rtp_recovery();
     test_targets();
     test_match();
     test_merge();

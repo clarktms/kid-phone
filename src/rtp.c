@@ -16,6 +16,7 @@
 
 #include "app_config.h"
 #include "call_allow.h"
+#include "rtp_plc.h"
 #include "stun.h"
 
 static const char *TAG = "rtp";
@@ -24,15 +25,14 @@ static const char *TAG = "rtp";
 #define ULAW_SILENCE    0xFF
 #define JB_SLOTS        32   /* power of two, > APP_JB_MAX_FRAMES */
 #define TX_SB_BYTES     (RTP_FRAME_BYTES * 4)
-/* After a burst, skip one queued frame every this many played frames until
- * depth is back near the prime level. Slow enough that speech stays intact. */
-#define JB_CATCHUP_DEPTH  (APP_JB_PRIME_FRAMES + 4)
-#define JB_CATCHUP_EVERY  8
+#define RTP_TOS_EF      0xB8 /* DSCP EF, Wi-Fi WMM voice queue */
 
 _Static_assert(APP_JB_MAX_FRAMES < JB_SLOTS, "APP_JB_MAX_FRAMES must be < JB_SLOTS");
 _Static_assert((JB_SLOTS & (JB_SLOTS - 1)) == 0, "JB_SLOTS must be a power of two");
-_Static_assert(APP_JB_PRIME_FRAMES >= 1 && APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRAMES, "bad jitter buffer prime");
+_Static_assert(APP_JB_PRIME_FRAMES >= 1 && APP_JB_PRIME_FRAMES <= APP_JB_PRIME_MAX_FRAMES, "bad jitter buffer prime");
+_Static_assert(APP_JB_PRIME_MAX_FRAMES <= APP_JB_MAX_FRAMES, "prime max exceeds jitter buffer");
 _Static_assert(APP_JB_MAX_FRAMES >= 15, "jitter buffer must hold a 300 ms burst");
+_Static_assert(RTP_FRAME_BYTES == RTP_PLC_FRAME, "PLC frame size must match RTP");
 
 static int s_sock = -1;
 static StreamBufferHandle_t s_tx_sb;
@@ -83,7 +83,13 @@ static struct {
     uint32_t ssrc;
     /* stats, reset every period */
     uint32_t rx, late, dup, lost, underruns, dropped;
-    uint8_t catchup;    /* frames played since the last latency walk-back skip */
+    rtp_prime_t prime;
+    rtp_plc_t plc;
+    rtp_catchup_t catchup;
+    bool concealing;    /* emitting a faded repeat, not a queued frame */
+    size_t conceal_off; /* bytes of the current concealed frame already pulled */
+    bool dry_counted;   /* this dry spell already raised the prime target */
+    bool loss_plc;      /* current missing frame is being concealed */
 } J;
 
 static void jb_reset_locked(void)
@@ -94,7 +100,13 @@ static void jb_reset_locked(void)
     J.have_base = false;
     J.playing = false;
     J.offset = 0;
-    J.catchup = 0;
+    J.concealing = false;
+    J.conceal_off = 0;
+    J.dry_counted = false;
+    J.loss_plc = false;
+    rtp_prime_reset(&J.prime);
+    rtp_plc_reset(&J.plc);
+    rtp_catchup_reset(&J.catchup);
 }
 
 /* Frames buffered from play_seq up to the newest received (0 if none ahead). */
@@ -160,37 +172,86 @@ static void jb_push(uint32_t ssrc, uint16_t seq, const uint8_t *p, size_t n)
 
 void rtp_audio_rx_pull(uint8_t *out, size_t n)
 {
+    /* Fade spans are applied after the spinlock is released. A pull is one
+     * 10 ms audio block or one adapter frame, so a handful of spans is enough. */
+    struct {
+        size_t out_i;
+        size_t frame_i;
+        int idx;
+        size_t n;
+    } fade[4];
+    int nf = 0;
+    uint8_t conceal_src[RTP_FRAME_BYTES];
+    bool have_conceal_src = false;
+    uint8_t *const out0 = out;
+    size_t filled = 0;
+
     taskENTER_CRITICAL(&s_jb_mux);
     while (n > 0) {
+        if (J.concealing) {
+            size_t c = RTP_FRAME_BYTES - J.conceal_off;
+            if (c > n) {
+                c = n;
+            }
+            if (!have_conceal_src) {
+                memcpy(conceal_src, J.plc.last, RTP_FRAME_BYTES);
+                have_conceal_src = true;
+            }
+            memcpy(out, conceal_src + J.conceal_off, c);
+            if (nf < 4) {
+                fade[nf].out_i = filled;
+                fade[nf].frame_i = J.conceal_off;
+                fade[nf].idx = J.plc.conceal_n - 1;
+                fade[nf].n = c;
+                nf++;
+            }
+            out += c;
+            n -= c;
+            filled += c;
+            J.conceal_off += c;
+            if (J.conceal_off >= RTP_FRAME_BYTES) {
+                J.concealing = false;
+                J.conceal_off = 0;
+            }
+            continue;
+        }
         if (!J.playing) {
-            if (jb_depth_locked() >= APP_JB_PRIME_FRAMES) {
+            if (jb_depth_locked() >= J.prime.prime) {
                 J.playing = true;
+                J.dry_counted = false;
             } else {
                 memset(out, ULAW_SILENCE, n);
                 break;
             }
         }
         if (J.offset == 0 && jb_depth_locked() == 0) {
-            /* Nothing ahead at a frame boundary: re-prime. */
+            /* Nothing ahead: conceal up to 40 ms, then re-prime. */
+            if (!J.dry_counted) {
+                J.underruns++;
+                rtp_prime_on_underrun(&J.prime);
+                J.dry_counted = true;
+                rtp_catchup_reset(&J.catchup);
+            }
+            if (rtp_plc_begin_conceal(&J.plc)) {
+                J.concealing = true;
+                J.conceal_off = 0;
+                continue;
+            }
             J.playing = false;
-            J.underruns++;
-            J.catchup = 0;
             continue;
         }
-        /* A burst leaves the buffer deep. Walk latency back toward the prime
-         * level so the next Wi-Fi stall still has headroom, without dumping
-         * a block of frames the way the old 120 ms cap did. */
-        if (J.offset == 0 && jb_depth_locked() > JB_CATCHUP_DEPTH) {
-            if (++J.catchup >= JB_CATCHUP_EVERY) {
-                J.catchup = 0;
-                J.slot[J.play_seq % JB_SLOTS].valid = false;
+        /* A burst leaves the buffer deep. Prefer skipping a pause; if speech
+         * stays loud, still drop a frame so latency drains. */
+        if (J.offset == 0) {
+            jb_slot_t *next = &J.slot[J.play_seq % JB_SLOTS];
+            bool have = next->valid && next->seq == J.play_seq;
+            bool quiet = !have || rtp_frame_quiet(next->data, RTP_FRAME_BYTES);
+            if (rtp_catchup_should_skip(&J.catchup, jb_depth_locked(), J.prime.prime, quiet)) {
+                next->valid = false;
                 J.play_seq++;
-                if (jb_depth_locked() == 0) {
-                    continue;
-                }
+                continue;
             }
-        } else if (J.offset == 0) {
-            J.catchup = 0;
+            J.loss_plc = !have && rtp_plc_begin_conceal(&J.plc);
         }
         jb_slot_t *s = &J.slot[J.play_seq % JB_SLOTS];
         bool ok = s->valid && s->seq == J.play_seq;
@@ -200,19 +261,38 @@ void rtp_audio_rx_pull(uint8_t *out, size_t n)
         }
         if (ok) {
             memcpy(out, s->data + J.offset, c);
+        } else if (J.loss_plc) {
+            if (!have_conceal_src) {
+                memcpy(conceal_src, J.plc.last, RTP_FRAME_BYTES);
+                have_conceal_src = true;
+            }
+            memcpy(out, conceal_src + J.offset, c);
+            if (nf < 4) {
+                fade[nf].out_i = filled;
+                fade[nf].frame_i = J.offset;
+                fade[nf].idx = J.plc.conceal_n - 1;
+                fade[nf].n = c;
+                nf++;
+            }
         } else {
-            memset(out, ULAW_SILENCE, c); /* missing packet: conceal with silence */
+            memset(out, ULAW_SILENCE, c);
         }
         out += c;
         n -= c;
+        filled += c;
         J.offset += c;
         if (J.offset >= RTP_FRAME_BYTES) {
-            if (!ok) {
+            if (ok) {
+                rtp_plc_note_good(&J.plc, s->data);
+                rtp_prime_on_good_frame(&J.prime);
+                J.dry_counted = false;
+            } else {
                 J.lost++;
             }
             s->valid = false;
             J.play_seq++;
             J.offset = 0;
+            J.loss_plc = false;
             /* A burst may have arrived while this frame was playing. */
             while (jb_depth_locked() > APP_JB_MAX_FRAMES) {
                 J.slot[J.play_seq % JB_SLOTS].valid = false;
@@ -222,6 +302,10 @@ void rtp_audio_rx_pull(uint8_t *out, size_t n)
         }
     }
     taskEXIT_CRITICAL(&s_jb_mux);
+
+    for (int i = 0; i < nf; i++) {
+        rtp_plc_fade(conceal_src, fade[i].idx, fade[i].frame_i, out0 + fade[i].out_i, fade[i].n);
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -638,6 +722,10 @@ bool rtp_start(void)
     setsockopt(s_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     int snd = 8 * 1024;
     setsockopt(s_sock, SOL_SOCKET, SO_SNDBUF, &snd, sizeof(snd));
+    int tos = RTP_TOS_EF;
+    if (setsockopt(s_sock, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) != 0) {
+        ESP_LOGW(TAG, "IP_TOS 0x%02x not set: errno %d", RTP_TOS_EF, errno);
+    }
 
     xTaskCreatePinnedToCore(tx_task, "rtp_tx", 4096, NULL, 7, NULL, 0);
     xTaskCreatePinnedToCore(rx_task, "rtp_rx", 4096, NULL, 7, NULL, 0);

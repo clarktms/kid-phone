@@ -276,13 +276,21 @@
 #define APP_RTP_LOCAL_PORT      10000
 
 /* Receive jitter buffer, in 20 ms PCMU frames. Playout starts once PRIME
- * frames are buffered (and again after an underrun), so normal latency stays
- * about 60 ms. MAX is the burst headroom: a 150-300 ms Wi-Fi stall delivers
- * that many frames at once, and a 120 ms cap dropped the oldest of them.
- * After a burst the buffer walks back toward PRIME so the next stall still
- * has room. MAX must stay below JB_SLOTS in rtp.c. */
+ * frames are buffered, so a clean call stays about 60 ms. Each underrun
+ * raises that target by one frame, up to PRIME_MAX, and a clean stretch
+ * walks it back down. MAX is the burst headroom: a 150-300 ms Wi-Fi stall
+ * delivers that many frames at once. After a burst the buffer skips a quiet
+ * frame when it can, and a loud frame if none appears soon, so latency
+ * drains without chopping speech on every skip. MAX must stay below
+ * JB_SLOTS in rtp.c. */
 #define APP_JB_PRIME_FRAMES     3
+#define APP_JB_PRIME_MAX_FRAMES 6
+#define APP_JB_PRIME_DECAY_FRAMES 600 /* 12 s of clean 20 ms frames */
 #define APP_JB_MAX_FRAMES       16
+#define APP_JB_PLC_MAX_FRAMES   2    /* conceal at most 40 ms, then silence */
+#define APP_JB_CATCHUP_SLACK    2    /* drain once depth is above prime+slack */
+#define APP_JB_CATCHUP_WAIT     12   /* drop a loud frame if no pause in ~240 ms */
+#define APP_JB_QUIET_MEAN_ABS   400  /* mean |sample| below this is a pause */
 
 /* If the audio task supplies nothing for this long during a call (no
  * handset), the RTP sender emits a silence frame so the NAT pinhole stays open. */

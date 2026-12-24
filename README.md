@@ -612,7 +612,7 @@ and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
 
-0.9.23 lets a number save start the Twilio update even when internal RAM is fragmented. Saving numbers used to create a 16 KB provisioning task in internal RAM at the moment of the save. After Wi-Fi, the setup page, and a previous setup run, the largest free internal block could be smaller than that, so the task never started: the Numbers page said the update could not start, and Status said Twilio was not updated with no reason. The provisioning task now keeps its stack in PSRAM and stays running between saves, and its NVS writes go through a small internal helper. A start failure records the reason, and the log prints the internal free, minimum, and largest block. The receive jitter buffer also holds a 150–300 ms Wi-Fi burst: playout still starts after 60 ms, and the buffer can keep 320 ms instead of dropping the oldest frames once 120 ms was queued. After a burst it walks latency back toward 60 ms so the next stall still has room. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**.
+0.9.23 lets a number save start the Twilio update even when internal RAM is fragmented. Saving numbers used to create a 16 KB provisioning task in internal RAM at the moment of the save. After Wi-Fi, the setup page, and a previous setup run, the largest free internal block could be smaller than that, so the task never started: the Numbers page said the update could not start, and Status said Twilio was not updated with no reason. The provisioning task now keeps its stack in PSRAM and stays running between saves, and its NVS writes go through a small internal helper. A start failure records the reason, and the log prints the internal free, minimum, and largest block. The receive jitter buffer also holds a 150–300 ms Wi-Fi burst: playout still starts after 60 ms, and the buffer can keep 320 ms instead of dropping the oldest frames once 120 ms was queued. After a burst it skips a quiet frame when it can, so latency drains without chopping the middle of a word. Repeated underruns raise the playout target from 60 ms toward 120 ms, and a clean stretch walks it back. A missing frame or brief underrun repeats the last good frame with a short fade, then goes silent. The RTP socket asks for voice priority (`IP_TOS` 0xB8). `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**.
 
 0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**. This firmware sends `X-Kidphone-Lang: en`, and `voice.js` plays `/no-answer.wav` for English and when the header is missing.
 
@@ -1896,9 +1896,9 @@ destination number is masked. Retransmissions log one line with
 
 RTP stats every 5 s during a call: `tx` should be about 250 (50 packets/s),
 `rx` the same once media flows, `lost` / `late` near 0, `jb depth` around 3
-(the prime level, 60 ms) in steady state, and higher for a moment after a
-Wi-Fi burst. The buffer holds up to 16 frames (320 ms). `underruns` 0 in
-steady state.
+(the prime level, 60 ms) on a clean call, and higher for a moment after a
+Wi-Fi burst or a stretch of underruns. The buffer holds up to 16 frames
+(320 ms). `underruns` 0 in steady state.
 
 Audio stats every 5 s (all states):
 
@@ -2040,6 +2040,7 @@ src/status_led.c/.h   onboard WS2812 status light
 src/wifi.c/.h         WiFi manager: up to 5 saved networks, strongest visible first, backoff, scan, Improv try
 src/sip.c/.h          minimal SIP UA over UDP: REGISTER, inbound INVITE, outbound INVITE + digest auth, CANCEL, BYE, NAT handling, call state
 src/rtp.c/.h          PCMU RTP sender/receiver tasks, jitter buffer, stream buffer to the audio task
+src/rtp_plc.c/.h      adaptive playout target, short fade-out concealment, quiet-frame catch-up
 src/usb_audio.c/.h    USB host + UAC driver: hot-plug, descriptor log, format choice, volume/mute
 src/audio_engine.c/.h audio task (core 1): mic jitter ring, modes A-D and CALL, prompt playback, emergency tone, stats
 src/prompts.c/.h      spoken prompt table, English only, and play requests (clips embedded from src/prompts/)

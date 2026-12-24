@@ -72,6 +72,9 @@
  *                              the same as missing.
  *   boot_why                   str, short token for the next boot's "last restart" line
  *                              (ota, offline, factory). Read once and erased.
+ *   pmode, outany, inany,      call policy: kid/grownup, outgoing any, incoming any
+ *   approve, extras, blocked   approve 1..4, extra allow list, rejected incoming
+ *   allow_911                  u8, 1 = 911 calls on. Missing = off.
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -277,15 +280,20 @@ bool config_call_out_ok(const char *target);
 bool config_call_listed(const char *target);
 /* 1 Kid mode. 2 Advanced, approved numbers set on this page. 3 Advanced,
  * approved numbers set on this page, and the phone can add a number.
+ * 4 Full phone: any incoming and outgoing number.
  * Missing key: kid stays 1, grownup with a saved outgoing list is 2,
  * grownup with outgoing-any stays outgoing-any (reported as level 2 with
- * out_any still set, so an old choice is not changed). */
+ * out_any still set, so an old choice is not changed). Grownup with both
+ * directions any is reported as 4. */
 int config_approve_level(void);
 bool config_add_by_prompt(void);
 esp_err_t config_set_approve_level(int level);
 bool config_call_in_ok(const char *caller);
 /* M_<hex> value: "k", "gaa", "gal", "gla" or "gll". out is 4 bytes. */
 void config_call_policy_code(char out[4]);
+/* 911 calls. Missing = off. Works in every phone mode when on. */
+bool config_allow_911(void);
+esp_err_t config_set_allow_911(bool on);
 
 /* Bumps on every saved change (contacts, schedules, Twilio, WiFi). */
 uint32_t config_generation(void);

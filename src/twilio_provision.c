@@ -1029,7 +1029,15 @@ static void allowed_list(const prov_t *p, char *out, size_t len)
     }
     /* Grownup publishes the extra approved numbers too, so a listed outgoing
      * call is allowed by Twilio. Kid mode leaves them out: a kid phone's A_
-     * stays the buttons only. */
+     * stays the buttons only. 911 is published when that opt-in is on. */
+    if (config_allow_911()) {
+        if (strlen(out) + 3 + (out[0] ? 1 : 0) <= 450) {
+            if (out[0]) {
+                strlcat(out, ",", len);
+            }
+            strlcat(out, "911", len);
+        }
+    }
     if (!config_is_grownup()) {
         return;
     }

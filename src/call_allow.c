@@ -86,6 +86,37 @@ static bool parse_pstn(const char *p, char *out, size_t out_len)
     return true;
 }
 
+/* 911, 9-1-1, or +1911. Stored as "911". */
+static bool parse_911(const char *p, char *out, size_t out_len)
+{
+    char digits[8];
+    size_t n = 0;
+    if (*p == '+') {
+        p++;
+    }
+    for (; *p; p++) {
+        if (isdigit((unsigned char)*p)) {
+            if (n >= sizeof(digits) - 1) {
+                return false;
+            }
+            digits[n++] = *p;
+        } else if (!strchr(" -.()/", *p)) {
+            return false;
+        }
+    }
+    digits[n] = '\0';
+    if (n == 4 && digits[0] == '1' && digits[1] == '9' && digits[2] == '1' && digits[3] == '1') {
+        /* +1911 or 1911 */
+    } else if (!(n == 3 && digits[0] == '9' && digits[1] == '1' && digits[2] == '1')) {
+        return false;
+    }
+    if (out_len < 4) {
+        return false;
+    }
+    memcpy(out, "911", 4);
+    return true;
+}
+
 bool call_sip_uri_user(const char *header, char *out, size_t out_len)
 {
     if (out_len) {
@@ -161,10 +192,19 @@ call_target_kind_t call_target_parse(const char *in, char *out, size_t out_len)
     if (parse_peer(p, out, out_len)) {
         return CALL_TARGET_PEER;
     }
+    if (parse_911(p, out, out_len)) {
+        return CALL_TARGET_EMERGENCY;
+    }
     if (parse_pstn(p, out, out_len)) {
         return CALL_TARGET_PSTN;
     }
     return CALL_TARGET_BAD;
+}
+
+bool call_is_911(const char *target)
+{
+    char canon[20];
+    return call_target_parse(target ? target : "", canon, sizeof(canon)) == CALL_TARGET_EMERGENCY;
 }
 
 bool call_target_is_self(const char *target, const char *sip_user)
@@ -183,7 +223,7 @@ int call_allow_match(const char *caller, const char (*numbers)[20], int nslots)
 {
     char want[20];
     call_target_kind_t k = call_target_parse(caller, want, sizeof(want));
-    if (k != CALL_TARGET_PSTN && k != CALL_TARGET_PEER) {
+    if (k != CALL_TARGET_PSTN && k != CALL_TARGET_PEER && k != CALL_TARGET_EMERGENCY) {
         return -1;
     }
     if (!numbers || nslots < 0) {
@@ -207,7 +247,7 @@ bool call_allow_caller(const char *x_from, const char *pai, const char *from_hdr
     for (int i = 0; i < 3; i++) {
         char tmp[32];
         call_target_kind_t k = call_target_parse(cands[i], tmp, sizeof(tmp));
-        if (k == CALL_TARGET_PSTN || k == CALL_TARGET_PEER) {
+        if (k == CALL_TARGET_PSTN || k == CALL_TARGET_PEER || k == CALL_TARGET_EMERGENCY) {
             copy_out(out, out_len, tmp);
             return true;
         }
@@ -380,10 +420,13 @@ bool call_rtp_source_ok(const uint8_t offer[4], const uint8_t source[4])
 }
 
 bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const char (*contacts)[20], int ncontacts,
-                        const char (*extras)[20], int nextras)
+                        const char (*extras)[20], int nextras, bool allow_911)
 {
     char canon[20];
     const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
+    if (kind == CALL_TARGET_EMERGENCY) {
+        return allow_911;
+    }
     if (kind != CALL_TARGET_PSTN && kind != CALL_TARGET_PEER) {
         return false;
     }
@@ -407,14 +450,63 @@ bool call_approve_needs_prompt(int level, bool listed, const char *target)
 }
 
 bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *target, const char (*contacts)[20],
-                         int ncontacts, const char (*extras)[20], int nextras)
+                         int ncontacts, const char (*extras)[20], int nextras, bool allow_911)
 {
+    if (call_is_911(target)) {
+        return allow_911;
+    }
+    if (level == 4) {
+        grownup = true;
+        out_any = true;
+    }
     if (level == 3 && grownup) {
         char canon[20];
         const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
         return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
     }
-    return call_policy_out_ok(grownup, out_any, target, contacts, ncontacts, extras, nextras);
+    return call_policy_out_ok(grownup, out_any, target, contacts, ncontacts, extras, nextras, allow_911);
+}
+
+static bool already_listed(char (*out)[20], int n, const char *canon)
+{
+    for (int i = 0; i < n; i++) {
+        if (strcmp(out[i], canon) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int call_allowed_collect(const char (*contacts)[20], int ncontacts, const char (*extras)[20], int nextras,
+                         char (*out)[20], int max)
+{
+    int n = 0;
+    if (!out || max <= 0) {
+        return -1;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        const char (*src)[20] = pass == 0 ? contacts : extras;
+        int ns = pass == 0 ? ncontacts : nextras;
+        if (!src || ns <= 0) {
+            continue;
+        }
+        for (int i = 0; i < ns; i++) {
+            char canon[20];
+            const call_target_kind_t kind = call_target_parse(src[i], canon, sizeof(canon));
+            if (kind != CALL_TARGET_PSTN && kind != CALL_TARGET_PEER && kind != CALL_TARGET_EMERGENCY) {
+                continue;
+            }
+            if (already_listed(out, n, canon)) {
+                continue;
+            }
+            if (n >= max) {
+                return -1;
+            }
+            memcpy(out[n], canon, sizeof(out[0]));
+            n++;
+        }
+    }
+    return n;
 }
 
 bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char (*contacts)[20], int ncontacts,

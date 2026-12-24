@@ -39,7 +39,9 @@ void usb_audio_unlock(void);
 /* Only valid while locked. */
 ua_state_t *usb_audio_state(void);
 
-/* True while the handset's earpiece or mic stream is running. */
+/* True while the handset's earpiece or mic stream is running. Safe to call
+ * from the HTTP task: it does not take the audio lock. An idle mic that
+ * delivers no samples is still connected. */
 bool usb_audio_handset_connected(void);
 
 /* The mic delivered samples. Clears the silent-stream restart limit. */

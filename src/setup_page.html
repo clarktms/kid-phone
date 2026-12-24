@@ -38,6 +38,7 @@ label { display: block; font-weight: 600; margin: 14px 0 4px; }
 .small { color: var(--muted); font-size: 13px; }
 input, select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--bg); color: var(--ink); }
+input[type="radio"], input[type="checkbox"] { width: auto; padding: 0; }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--accent);
   background: var(--accent); color: var(--accent-ink); cursor: pointer; margin: 14px 8px 0 0; }
@@ -54,11 +55,29 @@ ol { padding-left: 20px; margin: 8px 0; }
 .alert { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; margin: 12px 0 0; }
 .alert b { display: block; }
 .note { background: var(--chip); border-radius: 8px; padding: 10px 12px; margin: 12px 0 0; }
-.hidden { display: none; }
+.hidden { display: none !important; }
 .ring-slot { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
-.contact { border-top: 1px solid var(--line); padding: 14px 0 6px; }
+.contact { border-top: 1px solid var(--line); padding: 8px 0 6px; }
 .contact:first-of-type { border-top: 0; padding-top: 0; }
+details.contact > summary { font-size: 16px; font-weight: 600; cursor: pointer; list-style: none;
+  display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 4px 8px; padding: 6px 0; }
+details.contact > summary::-webkit-details-marker { display: none; }
+details.contact > summary::before { content: "▸"; color: var(--muted); }
+details.contact[open] > summary::before { content: "▾"; }
+details.contact[open] > summary { margin: 0 0 8px; }
+details.contact > summary > span { min-width: 0; }
+.contact-sum { color: var(--muted); font-weight: 500; }
+@media (max-width: 480px) {
+  details.contact > summary { grid-template-columns: auto 1fr; }
+  details.contact > summary .chip { grid-column: 2; justify-self: start; }
+}
 .chead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.choice { display: flex; align-items: flex-start; gap: 10px; font-weight: 500; margin: 10px 0 0; cursor: pointer; }
+.choice input { margin: 3px 0 0; flex: 0 0 auto; width: 18px; height: 18px; }
+.choice span { display: block; }
+.choice small { display: block; font-weight: 400; color: var(--muted); margin-top: 2px; }
+#c-calling h3 { margin: 18px 0 8px; }
+#ask-hint { margin: 10px 0 4px; }
 .chip { font-size: 13px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); }
 .chip.on { color: var(--ok); font-weight: 600; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -125,6 +144,7 @@ nav.tabs { display: flex; flex-wrap: wrap; gap: 6px; position: sticky; top: 0; z
 nav.tabs button { margin: 0; padding: 8px 12px; background: var(--card); color: var(--ink); border-color: var(--line); }
 nav.tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .pane-off { display: none; }
+main > section.card { scroll-margin-top: 64px; }
 </style>
 </head>
 <body>
@@ -177,35 +197,40 @@ nav.tabs button.on { background: var(--accent); color: var(--accent-ink); border
 
   <section class="card" id="c-calling">
     <h2>Who can call</h2>
-    <p>Kid mode only calls the people on the buttons. The two Advanced choices use the approved list on this page. The third choice can also add a number from the handset. Incoming calls can still be any number, or only listed numbers.</p>
-    <label><input type="radio" name="call-mode" id="mode-kid" value="kid"> Kid mode</label>
-    <label><input type="radio" name="call-mode" id="mode-list" value="list"> Advanced: approved numbers are set on this page</label>
-    <label><input type="radio" name="call-mode" id="mode-ask" value="ask"> Advanced: approved numbers are set on this page, and the phone can add a number</label>
-    <label class="hidden" id="mode-any-row"><input type="radio" name="call-mode" id="mode-grown" value="grown"> Grownup mode, any outgoing number (saved earlier)</label>
+    <p>Kid mode only calls the people on the buttons. The two Advanced choices use Calls allowed. Full phone can call any number and receive any call. Incoming on the Advanced choices can still be any number, or only listed numbers.</p>
+    <label class="choice"><input type="radio" name="call-mode" id="mode-kid" value="kid"><span>Kid mode<small>Only the people on the buttons.</small></span></label>
+    <label class="choice"><input type="radio" name="call-mode" id="mode-list" value="list"><span>Advanced: approved numbers are set on this page<small>Buttons and Calls allowed.</small></span></label>
+    <label class="choice"><input type="radio" name="call-mode" id="mode-ask" value="ask"><span>Advanced: approved numbers are set on this page, and the phone can add a number<small>An unlisted outgoing call asks first.</small></span></label>
+    <label class="choice"><input type="radio" name="call-mode" id="mode-full" value="full"><span>Full phone<small>Any incoming and outgoing calls.</small></span></label>
+    <label class="choice hidden" id="mode-any-row"><input type="radio" name="call-mode" id="mode-grown" value="grown"><span>Grownup mode, any outgoing number (saved earlier)</span></label>
     <p class="hint" id="ask-hint">On the third choice, a number that is not already approved is not called yet. The handset says "This number isn't on your approved list. Press 1 to add it, or 2 to just call." 1 adds it and calls. 2, or about 5 seconds after the sentence with no choice, calls without adding it. Hanging up during the sentence does neither. A number already on a button or on the list below is called with no question. Kid mode is unchanged.</p>
     <div id="ask-now" class="note hidden">
       <span id="ask-num"></span>
       <button type="button" class="secondary mini" id="b-ask-1">1 Add and call</button>
       <button type="button" class="secondary mini" id="b-ask-2">2 Just call</button>
     </div>
+    <label class="choice"><input type="checkbox" id="allow-911"><span>Allow 911 calls<small>Off unless you turn it on. When it is on, 911 can be called in Kid mode, both Advanced choices, and Full phone. A 911 button also works at bedtime and outside someone's hours. Twilio may need an emergency address on the account.</small></span></label>
     <div id="grown-opts" class="hidden">
       <div id="out-legacy" class="hidden">
         <p class="hint">Outgoing</p>
-        <label><input type="radio" name="out-pol" id="out-any" value="any"> Any number</label>
-        <label><input type="radio" name="out-pol" id="out-list" value="list"> Only listed numbers</label>
+        <label class="choice"><input type="radio" name="out-pol" id="out-any" value="any"><span>Any number</span></label>
+        <label class="choice"><input type="radio" name="out-pol" id="out-list" value="list"><span>Only listed numbers</span></label>
       </div>
-      <p class="hint">Incoming</p>
-      <label><input type="radio" name="in-pol" id="in-any" value="any"> Any number</label>
-      <label><input type="radio" name="in-pol" id="in-list" value="list"> Only listed numbers</label>
-      <p class="hint">A number that is not allowed does not ring this phone. It is declined, and listed under blocked calls. There is no voicemail.</p>
+      <div id="in-opts">
+        <p class="hint">Incoming</p>
+        <label class="choice"><input type="radio" name="in-pol" id="in-any" value="any"><span>Any number</span></label>
+        <label class="choice"><input type="radio" name="in-pol" id="in-list" value="list"><span>Only listed numbers</span></label>
+        <p class="hint">A number that is not allowed does not ring this phone. It is declined, and listed under blocked calls. There is no voicemail.</p>
+      </div>
       <div id="dial-box">
         <label for="dial-num">Call a number</label>
         <input id="dial-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
         <button type="button" class="secondary mini" id="b-dial">Call</button>
       </div>
     </div>
-    <h3>Also allowed</h3>
-    <p class="hint">These count as listed, in Grownup mode, for whichever direction is set to only listed numbers. The buttons always count.</p>
+    <h3>Calls allowed</h3>
+    <p class="hint">The numbers on the buttons stay on this list in every mode, including Kid mode. Extra numbers below count in Advanced and Full phone. Switching modes does not remove either list.</p>
+    <div id="speed-allowed"></div>
     <div id="extra-list"></div>
     <label for="allow-name">Name (optional)</label>
     <input id="allow-name" type="text" autocomplete="off" maxlength="23" style="max-width: 220px">
@@ -730,13 +755,34 @@ function zoneSelect(sched) {
   return sel;
 }
 
+function contactSummary(i, c) {
+  const name = (c.name || "").trim();
+  const num = (c.number || "").trim();
+  if (c.secret === "dedicated") return "Button " + (i + 1) + " · " + (name || "Secret button");
+  if (!num) return "Button " + (i + 1) + " · Not used";
+  return "Button " + (i + 1) + " · " + (name || "No name") + " · " + num;
+}
+
+function refreshContactSummary(box) {
+  const i = Number(box.dataset.slot);
+  const secret = (box.querySelector(".f-secret") || {}).value || "off";
+  const c = {
+    name: (box.querySelector(".f-name") || {}).value || "",
+    number: secret === "dedicated" ? "" : ((box.querySelector(".f-num") || {}).value || ""),
+    secret,
+  };
+  const sum = box.querySelector(".contact-sum");
+  if (sum) sum.textContent = contactSummary(i, c).replace(/^Button \d+ · /, "");
+}
+
 function contactBlock(i, c) {
   const sched = c.schedule || {enabled: false, windows: []};
-  const box = el("div", {className: "contact"});
+  const box = el("details", {className: "contact"});
   box.dataset.slot = i;
   const chip = el("span", {className: "chip"});
   chip.id = "chip-" + i;
-  box.append(el("div", {className: "chead"}, el("h3", {textContent: "Button " + (i + 1)}), chip));
+  const sum = el("span", {className: "contact-sum", textContent: contactSummary(i, c).replace(/^Button \d+ · /, "")});
+  box.append(el("summary", {}, el("span", {}, "Button " + (i + 1) + " · ", sum), chip));
 
   const name = el("input", {maxLength: 31, placeholder: i === 0 ? "Grandma" : "Name", value: c.name || ""});
   const num = el("input", {placeholder: "+1 555 123 4567 or kidphone-a1b2c3", value: c.number || "",
@@ -810,8 +856,10 @@ function contactBlock(i, c) {
     refreshAddButtons();
   };
   tog.addEventListener("change", sync);
-  sec.addEventListener("change", sync);
+  sec.addEventListener("change", () => { sync(); refreshContactSummary(box); });
+  box.addEventListener("input", () => refreshContactSummary(box));
   sync();
+  refreshContactSummary(box);
   return box;
 }
 
@@ -959,7 +1007,6 @@ function askToken(contacts, why) {
   pendingContacts = contacts;
   saveNote("Not saved yet. Enter your Auth Token in the box below to finish.", "bad");
   openTwilio("numbers", why);
-  $("c-tw").scrollIntoView({behavior: "smooth", block: "start"});
 }
 
 /* Follow the run started by Save or Connect until it ends. */
@@ -1346,13 +1393,10 @@ async function poll() {
 
 function kick() { clearTimeout(pollTimer); poll(); }
 
-/* Status card link: jump to the WiFi card (and open any collapsed part). */
+/* Status card link: jump to the WiFi card on the Setup tab. */
 $("l-wifi").addEventListener("click", (ev) => {
   ev.preventDefault();
-  const card = $("c-wifi");
-  if (card.tagName === "DETAILS") card.open = true;
-  card.scrollIntoView({behavior: "smooth", block: "start"});
-  history.replaceState(null, "", "#c-wifi");
+  jumpToCard("c-wifi");
 });
 
 /* ---------- actions ---------- */
@@ -1362,7 +1406,8 @@ function openTwilio(mode, why) {
   $("tw-why").textContent = why || "";
   show("tw-why", !!why);
   render();
-  $(st.twilio.account_sid ? "token" : "sid").focus();
+  jumpToCard("c-tw");
+  $(st.twilio.account_sid ? "token" : "sid").focus({preventScroll: true});
 }
 
 $("b-save").addEventListener("click", async () => {
@@ -1380,6 +1425,7 @@ $("b-save").addEventListener("click", async () => {
     pendingRun = {run: r.j.run, contacts: f.contacts, before, via: "key"};
     saveNote((r.j.message || "Telling Twilio about the new numbers...") + " Wait for \"Saved\" here before you try the buttons.");
     kick();
+    jumpToCard("c-progress");
   } else if (r.ok) {
     /* Saved on the phone right away (no Twilio change). Confirm from a
      * status read made after the save, not from an older poll. */
@@ -1441,6 +1487,7 @@ $("b-connect").addEventListener("click", async () => {
   twMode = null;
   pendingContacts = null;
   kick();
+  jumpToCard("c-progress");
 });
 
 $("maxmin").addEventListener("input", () => { mmDirty = true; $("maxmin-msg").textContent = ""; });
@@ -1536,23 +1583,40 @@ function renderCalling() {
   if (callingBusy) return;
   const grown = !!c.grownup;
   const level = c.approve || (grown ? 2 : 1);
-  const legacyAny = grown && !!c.out_any && level !== 3;
+  const full = level === 4 || (grown && !!c.out_any && !!c.in_any);
+  const legacyAny = grown && !!c.out_any && !full && level !== 3;
   $("mode-kid").checked = !grown;
-  $("mode-list").checked = grown && !legacyAny && level !== 3;
-  $("mode-ask").checked = grown && level === 3;
+  $("mode-list").checked = grown && !legacyAny && !full && level !== 3;
+  $("mode-ask").checked = grown && level === 3 && !full;
+  $("mode-full").checked = full;
   $("mode-grown").checked = legacyAny;
   show("mode-any-row", legacyAny);
-  show("grown-opts", grown);
+  show("grown-opts", grown || !!c.allow_911);
   show("out-legacy", legacyAny);
+  show("in-opts", grown && !full);
+  show("dial-box", grown || !!c.allow_911);
   show("ask-now", !!c.asking);
   if (c.asking) $("ask-num").textContent = "The handset is asking about " + c.asking + ".";
   $("out-any").checked = !!c.out_any;
   $("out-list").checked = !c.out_any;
-  $("in-any").checked = !!c.in_any;
-  $("in-list").checked = !c.in_any;
-  const sig = JSON.stringify({e: c.extra || [], b: c.blocked || []});
+  $("in-any").checked = !!c.in_any || full;
+  $("in-list").checked = !c.in_any && !full;
+  if (document.activeElement !== $("allow-911")) $("allow-911").checked = !!c.allow_911;
+  const contacts = ((st.twilio || {}).contacts) || [];
+  const sig = JSON.stringify({e: c.extra || [], b: c.blocked || [], s: contacts.map((x) => [x.name, x.number]), n: !!c.allow_911});
   if (sig === callingSig) return;
   callingSig = sig;
+  const speed = $("speed-allowed");
+  speed.replaceChildren();
+  let nspeed = 0;
+  contacts.forEach((ct, i) => {
+    if (!ct || !ct.number) return;
+    nspeed++;
+    speed.append(el("div", {className: "row"},
+      el("span", {}, "Button " + (i + 1) + (ct.name ? " · " + ct.name : "")),
+      el("span", {}, ct.number)));
+  });
+  if (!nspeed) speed.append(el("p", {className: "hint"}, "No speed dial numbers yet. Fill in Who the phone calls."));
   const elist = $("extra-list");
   elist.replaceChildren();
   (c.extra || []).forEach((e) => {
@@ -1560,7 +1624,7 @@ function renderCalling() {
     b.addEventListener("click", () => callingOp({op: "remove", number: e.number}));
     elist.append(el("div", {className: "row"}, el("span", {}, (e.name ? e.name + " · " : "") + e.number), b));
   });
-  if (!(c.extra || []).length) elist.append(el("p", {className: "hint"}, "None yet. The buttons are still allowed."));
+  if (!(c.extra || []).length) elist.append(el("p", {className: "hint"}, "No extra numbers. The buttons above stay allowed."));
   const bl = $("blocked-list");
   bl.replaceChildren();
   (c.blocked || []).forEach((e) => {
@@ -1588,12 +1652,13 @@ async function callingOp(body) {
 }
 
 async function saveCallPolicy() {
+  const full = $("mode-full").checked;
   await callingOp({
     op: "policy",
     grownup: !$("mode-kid").checked,
-    out_any: $("mode-grown").checked && $("out-any").checked,
-    in_any: $("in-any").checked,
-    approve: $("mode-kid").checked ? 1 : $("mode-ask").checked ? 3 : $("mode-grown").checked ? 0 : 2,
+    out_any: full || ($("mode-grown").checked && $("out-any").checked),
+    in_any: full || $("in-any").checked,
+    approve: $("mode-kid").checked ? 1 : $("mode-ask").checked ? 3 : full ? 4 : $("mode-grown").checked ? 0 : 2,
   });
 }
 
@@ -2190,8 +2255,7 @@ $("b-sec-test").addEventListener("click", async () => {
 });
 $("l-secret").addEventListener("click", (ev) => {
   ev.preventDefault();
-  $("c-secret").scrollIntoView({behavior: "smooth", block: "start"});
-  history.replaceState(null, "", "#c-secret");
+  jumpToCard("c-secret");
 });
 
 $("b-tw-cancel").addEventListener("click", () => {
@@ -2306,9 +2370,10 @@ async function testCall(i) {
 }
 $("b-hang").addEventListener("click", async () => { await api("/api/hangup", {}); kick(); });
 
-["mode-kid", "mode-list", "mode-ask", "mode-grown", "out-any", "out-list", "in-any", "in-list"].forEach((id) => {
+["mode-kid", "mode-list", "mode-ask", "mode-full", "mode-grown", "out-any", "out-list", "in-any", "in-list"].forEach((id) => {
   $(id).addEventListener("change", () => saveCallPolicy());
 });
+$("allow-911").addEventListener("change", () => callingOp({op: "e911", on: $("allow-911").checked}));
 $("b-ask-1").addEventListener("click", () => callingOp({op: "choice", digit: "1"}));
 $("b-ask-2").addEventListener("click", () => callingOp({op: "choice", digit: "2"}));
 $("b-allow").addEventListener("click", () => {
@@ -2327,7 +2392,17 @@ const PANES = {
   hardware: ["c-pins", "c-hw"],
   setup: ["c-secret", "c-tw", "c-backup", "c-wifi", "c-adv"],
 };
-function showPane(name) {
+function paneForId(id) {
+  if (!id) return null;
+  if (PANES[id]) return id;
+  const cardHit = Object.keys(PANES).find((k) => PANES[k].includes(id));
+  if (cardHit) return cardHit;
+  const el = $(id);
+  const card = el && el.closest ? el.closest("section.card") : null;
+  if (card && card.id) return Object.keys(PANES).find((k) => PANES[k].includes(card.id)) || null;
+  return null;
+}
+function showPane(name, hashId) {
   if (!PANES[name]) name = "status";
   document.querySelectorAll("main > section.card").forEach((card) => {
     const id = card.id;
@@ -2335,17 +2410,40 @@ function showPane(name) {
     card.classList.toggle("pane-off", pane !== name);
   });
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.pane === name));
-  try { history.replaceState(null, "", "#" + name); } catch (e) {}
+  try { history.replaceState(null, "", "#" + (hashId || name)); } catch (e) {}
+}
+/* Switch to the tab that owns this card, unhide it, then scroll it into view.
+ * Cards on another tab are display:none, so scrolling alone does nothing. */
+function jumpToCard(id) {
+  const target = $(id);
+  if (!target) return;
+  if (id === "c-tw" && !twMode) {
+    twMode = st && st.twilio && !st.twilio.provisioned ? "setup" : "full";
+    if (st) render();
+  }
+  const pane = paneForId(id);
+  if (pane) showPane(pane, id);
+  const card = target.matches("section.card") ? target : (target.closest("section.card") || target);
+  if (card.id) show(card.id, true);
+  if (card.tagName === "DETAILS") card.open = true;
+  for (let node = target; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  const tabs = $("tabs");
+  const margin = tabs ? Math.ceil(tabs.getBoundingClientRect().height) + 8 : 64;
+  target.style.scrollMarginTop = margin + "px";
+  target.scrollIntoView({behavior: "smooth", block: "start"});
+}
+function applyHash() {
+  const id = (location.hash || "").replace(/^#/, "");
+  if (!id) { showPane("status"); return; }
+  if (PANES[id]) { showPane(id); return; }
+  if (paneForId(id) && $(id)) { jumpToCard(id); return; }
+  showPane("status");
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showPane(b.dataset.pane)));
-function paneForHash() {
-  const id = (location.hash || "").replace(/^#/, "");
-  if (PANES[id]) return id;
-  const hit = Object.keys(PANES).find((k) => PANES[k].includes(id));
-  return hit || "status";
-}
-window.addEventListener("hashchange", () => showPane(paneForHash()));
-showPane(paneForHash());
+window.addEventListener("hashchange", applyHash);
+applyHash();
 </script>
 </body>
 </html>

@@ -49,6 +49,12 @@ static void test_targets(void)
     expect(call_target_parse("sip:%2B15551230000@dom", out, sizeof(out)) == CALL_TARGET_PSTN, "encoded plus");
     expect(strcmp(out, "+15551230000") == 0, "encoded plus canon");
     expect(call_target_parse("15551234567", out, sizeof(out)) == CALL_TARGET_BAD, "bare digits refused");
+    expect(call_target_parse("911", out, sizeof(out)) == CALL_TARGET_EMERGENCY, "911 kind");
+    expect(strcmp(out, "911") == 0, "911 canon");
+    expect(call_target_parse("9-1-1", out, sizeof(out)) == CALL_TARGET_EMERGENCY, "dashed 911");
+    expect(call_target_parse("+1911", out, sizeof(out)) == CALL_TARGET_EMERGENCY, "plus 1911");
+    expect(call_is_911("911"), "is 911");
+    expect(!call_is_911("+15551234567"), "number is not 911");
     expect(call_target_parse("\"Mom sip:kidphone-aabbcc\" <sip:+15551110000@dom>", out, sizeof(out)) == CALL_TARGET_PSTN,
            "display name ignored");
     expect(strcmp(out, "+15551110000") == 0, "bracket user wins");
@@ -290,13 +296,23 @@ static void test_policy(void)
 {
     const char contacts[][20] = {"+15551110000", ""};
     const char extras[][20] = {"+15552220000"};
-    expect(call_policy_out_ok(false, true, "+15551110000", contacts, 2, extras, 1), "kid calls a contact");
-    expect(!call_policy_out_ok(false, true, "+15552220000", contacts, 2, extras, 1), "kid ignores any and extras");
-    expect(!call_policy_out_ok(false, false, "555", contacts, 2, extras, 1), "kid rejects a bad number");
-    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1), "grownup any");
-    expect(!call_policy_out_ok(true, false, "+15559990000", contacts, 2, extras, 1), "grownup list rejects");
-    expect(call_policy_out_ok(true, false, "+15552220000", contacts, 2, extras, 1), "grownup list allows an extra");
-    expect(call_policy_out_ok(true, false, "+15551110000", contacts, 2, extras, 1), "grownup list allows a contact");
+    expect(call_policy_out_ok(false, true, "+15551110000", contacts, 2, extras, 1, false), "kid calls a contact");
+    expect(!call_policy_out_ok(false, true, "+15552220000", contacts, 2, extras, 1, false), "kid ignores any and extras");
+    expect(!call_policy_out_ok(false, false, "555", contacts, 2, extras, 1, false), "kid rejects a bad number");
+    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1, false), "grownup any");
+    expect(!call_policy_out_ok(true, false, "+15559990000", contacts, 2, extras, 1, false), "grownup list rejects");
+    expect(call_policy_out_ok(true, false, "+15552220000", contacts, 2, extras, 1, false), "grownup list allows an extra");
+    expect(call_policy_out_ok(true, false, "+15551110000", contacts, 2, extras, 1, false), "grownup list allows a contact");
+    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1, false), "full phone outgoing any");
+    expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1), "full phone incoming any");
+    expect(!call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, false), "911 off in kid");
+    expect(call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, true), "911 on in kid");
+    expect(call_policy_out_ok(true, false, "911", contacts, 2, extras, 1, true), "911 on in advanced list");
+    expect(call_approve_out_ok(3, true, false, "911", contacts, 2, extras, 1, true), "911 on in advanced prompt");
+    expect(call_approve_out_ok(4, true, true, "911", contacts, 2, extras, 1, true), "911 on in full phone");
+    expect(!call_approve_out_ok(4, true, true, "911", contacts, 2, extras, 1, false), "911 off in full phone");
+    expect(!call_approve_needs_prompt(3, false, "911"), "911 never prompts");
+    expect(call_approve_out_ok(4, true, true, "+15559990000", contacts, 2, extras, 1, false), "level 4 outgoing any");
     expect(call_policy_in_ok(false, true, "+15551110000", contacts, 2, extras, 1), "kid incoming contact");
     expect(!call_policy_in_ok(false, true, "+15552220000", contacts, 2, extras, 1), "kid incoming ignores extras");
     expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1), "grownup incoming any");
@@ -319,12 +335,23 @@ static void test_policy(void)
     expect(!call_approve_needs_prompt(3, true, "+15559990000"), "listed number skips the prompt");
     expect(call_approve_needs_prompt(3, false, "+15559990000"), "level 3 prompts for a new number");
     expect(!call_approve_needs_prompt(3, false, "555"), "bad number is not prompted");
-    expect(!call_approve_out_ok(2, true, false, "+15559990000", contacts, 2, extras, 1), "level 2 rejects unlisted");
-    expect(call_approve_out_ok(2, true, true, "+15559990000", contacts, 2, extras, 1), "saved outgoing-any still calls");
-    expect(call_approve_out_ok(3, true, false, "+15552220000", contacts, 2, extras, 1), "level 3 still calls a listed extra");
-    expect(call_approve_out_ok(3, true, false, "+15559990000", contacts, 2, extras, 1), "level 3 allows the prompt path");
-    expect(!call_approve_out_ok(3, true, false, "555", contacts, 2, extras, 1), "level 3 still rejects a bad number");
-    expect(!call_approve_out_ok(1, false, false, "+15552220000", contacts, 2, extras, 1), "kid still rejects extras");
+    expect(!call_approve_out_ok(2, true, false, "+15559990000", contacts, 2, extras, 1, false), "level 2 rejects unlisted");
+    expect(call_approve_out_ok(2, true, true, "+15559990000", contacts, 2, extras, 1, false), "saved outgoing-any still calls");
+    expect(call_approve_out_ok(3, true, false, "+15552220000", contacts, 2, extras, 1, false), "level 3 still calls a listed extra");
+    expect(call_approve_out_ok(3, true, false, "+15559990000", contacts, 2, extras, 1, false), "level 3 allows the prompt path");
+    expect(!call_approve_out_ok(3, true, false, "555", contacts, 2, extras, 1, false), "level 3 still rejects a bad number");
+    expect(!call_approve_out_ok(1, false, false, "+15552220000", contacts, 2, extras, 1, false), "kid still rejects extras");
+    char allowed[8][20];
+    int n = call_allowed_collect(contacts, 2, extras, 1, allowed, 8);
+    expect(n == 2, "allowed list keeps the speed dial and the extra");
+    expect(strcmp(allowed[0], "+15551110000") == 0, "speed dial stays first");
+    expect(strcmp(allowed[1], "+15552220000") == 0, "extra stays after the speed dial");
+    n = call_allowed_collect(contacts, 2, extras, 0, allowed, 8);
+    expect(n == 1 && strcmp(allowed[0], "+15551110000") == 0, "speed dial stays when extras are empty");
+    const char kid_contacts[][20] = {"+15551110000", "+15553330000"};
+    n = call_allowed_collect(kid_contacts, 2, extras, 1, allowed, 8);
+    expect(n == 3, "kid speed dials stay listed with extras");
+    expect(strcmp(allowed[0], "+15551110000") == 0 && strcmp(allowed[1], "+15553330000") == 0, "both kid speed dials retained");
 }
 
 static void test_ringtones(void)

@@ -35,6 +35,9 @@
  * VoiceApplicationSid. stir_allow_c: inbound PSTN with attestation C, or
  * with no attestation, may ring. Both are ignored on a numbers-only run
  * that does not fall through to the full setup. */
+/* Create the provisioning worker (PSRAM stack). Call once at boot. */
+void twilio_provision_init(void);
+
 bool twilio_provision_start(const char *account_sid, const char *auth_token, const cfg_contact_t *contacts,
                             bool numbers_only, bool dedicated, bool stir_allow_c);
 
@@ -50,6 +53,9 @@ uint32_t twilio_provision_run_id(void);
 void twilio_sip_username(char *out, size_t len);
 
 bool twilio_provision_running(void);
+
+/* Last start or run error, or "" if none. */
+void twilio_provision_last_error(char *out, size_t len);
 
 /* Add the progress of the current or last run to obj:
  *   "state": "idle" | "running" | "done" | "failed"

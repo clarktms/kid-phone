@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.22"
+#define APP_VERSION             "0.9.23"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -313,8 +313,13 @@
  * schedules and secret emails) is about 14 KB. */
 #define APP_HTTP_MAX_BODY       20480
 
-/* Twilio provisioning task. TLS + JSON parsing need a big stack. */
+/* Twilio provisioning task. TLS + JSON parsing need a big stack. The stack
+ * lives in PSRAM: NVS writes from that task run on the internal nvsio helper
+ * (config_store), because a flash write turns the cache off. */
 #define APP_PROV_STACK          16384
+/* Internal-RAM helper that performs NVS writes for tasks whose stack is in
+ * PSRAM. Same size as the HTTP server stack, which already saves contacts. */
+#define APP_NVS_STACK           8192
 #define APP_PROV_HTTP_TIMEOUT_MS 20000
 /* Twilio requests that fail in transport, or get 429 / 5xx, are tried up to
  * this many times in all, waiting APP_PROV_RETRY_MS, 2x, 4x between tries
@@ -373,7 +378,8 @@
  *   8  (2026-12-22, 0.9.21): outbound 911 is allowed for an authenticated
  *      phone. The phone itself still places that call only when 911 is
  *      turned on. Full phone is gaa.
- *      0.9.22 does not change voice.js, so this stays 8. */
+ *      0.9.22 does not change voice.js, so this stays 8.
+ *      0.9.23 does not change voice.js, so this stays 8. */
 #define APP_TW_PROGRAM_VERSION  8
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the

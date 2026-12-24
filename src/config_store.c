@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -13,6 +14,7 @@
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "app_task.h"
 #include "call_allow.h"
 #include "ringtone.h"
 #include "pins.h"
@@ -34,7 +36,52 @@ static _Atomic bool s_policy_dirty;
 static uint32_t s_gen;
 
 /* Call policy. RAM is what the SIP task reads. NVS is written from the HTTP
- * task or from s_flush, never from the SIP task (its stack is in PSRAM). */
+ * task or from s_flush, never from the SIP task (its stack is in PSRAM).
+ * Provisioning also runs with a PSRAM stack: its NVS writes go through nvsio. */
+typedef esp_err_t (*cfg_nvs_fn)(void *arg);
+static SemaphoreHandle_t s_nvs_mu;
+static SemaphoreHandle_t s_nvs_done;
+static TaskHandle_t s_nvs_task;
+static cfg_nvs_fn s_nvs_fn;
+static void *s_nvs_arg;
+static esp_err_t s_nvs_ret;
+
+static bool caller_stack_internal(void)
+{
+    volatile char marker[4];
+    return esp_ptr_internal((void *)&marker[0]);
+}
+
+static void nvs_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        s_nvs_ret = s_nvs_fn(s_nvs_arg);
+        xSemaphoreGive(s_nvs_done);
+    }
+}
+
+/* Run an NVS writer on an internal stack when the caller stack is in PSRAM. */
+static esp_err_t nvs_call(cfg_nvs_fn fn, void *arg)
+{
+    if (caller_stack_internal()) {
+        return fn(arg);
+    }
+    if (!s_nvs_task || !s_nvs_mu || !s_nvs_done) {
+        ESP_LOGE(TAG, "NVS helper is not running");
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_nvs_mu, portMAX_DELAY);
+    s_nvs_fn = fn;
+    s_nvs_arg = arg;
+    xTaskNotifyGive(s_nvs_task);
+    xSemaphoreTake(s_nvs_done, portMAX_DELAY);
+    const esp_err_t r = s_nvs_ret;
+    xSemaphoreGive(s_nvs_mu);
+    return r;
+}
+
 static bool s_grownup;
 static bool s_out_any;
 static bool s_in_any;
@@ -822,6 +869,13 @@ void config_store_init(void)
         ESP_LOGE(TAG, "call-policy flush task failed");
         s_flush = NULL;
     }
+    s_nvs_mu = xSemaphoreCreateMutex();
+    s_nvs_done = xSemaphoreCreateBinary();
+    assert(s_nvs_mu && s_nvs_done);
+    if (app_task_create(nvs_worker, "nvsio", APP_NVS_STACK, NULL, 5, &s_nvs_task, 0, APP_TASK_INTERNAL) != pdPASS) {
+        ESP_LOGE(TAG, "NVS helper task failed (out of internal RAM)");
+        s_nvs_task = NULL;
+    }
     char code[4];
     config_call_policy_code(code);
     ESP_LOGI(TAG, "calls: %s", s_grownup ? code : "kid");
@@ -871,21 +925,30 @@ bool config_get_contact(int idx, cfg_contact_t *out)
     return out->number[0] != '\0';
 }
 
-esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, const char *sip_user,
-                            const char *sip_pass, const char *caller_id, const cfg_contact_t *contacts)
+typedef struct {
+    const char *account_sid;
+    const char *sip_domain;
+    const char *sip_user;
+    const char *sip_pass;
+    const char *caller_id;
+    const cfg_contact_t *contacts;
+} set_twilio_args_t;
+
+static esp_err_t config_set_twilio_nvs(void *v)
 {
+    const set_twilio_args_t *a = v;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         return err;
     }
     lock();
-    copy_str(s_cfg.account_sid, sizeof(s_cfg.account_sid), account_sid);
-    copy_str(s_cfg.sip_domain, sizeof(s_cfg.sip_domain), sip_domain);
-    copy_str(s_cfg.sip_user, sizeof(s_cfg.sip_user), sip_user);
-    copy_str(s_cfg.sip_pass, sizeof(s_cfg.sip_pass), sip_pass);
-    copy_str(s_cfg.caller_id, sizeof(s_cfg.caller_id), caller_id);
-    memcpy(s_cfg.contacts, contacts, sizeof(s_cfg.contacts));
+    copy_str(s_cfg.account_sid, sizeof(s_cfg.account_sid), a->account_sid);
+    copy_str(s_cfg.sip_domain, sizeof(s_cfg.sip_domain), a->sip_domain);
+    copy_str(s_cfg.sip_user, sizeof(s_cfg.sip_user), a->sip_user);
+    copy_str(s_cfg.sip_pass, sizeof(s_cfg.sip_pass), a->sip_pass);
+    copy_str(s_cfg.caller_id, sizeof(s_cfg.caller_id), a->caller_id);
+    memcpy(s_cfg.contacts, a->contacts, sizeof(s_cfg.contacts));
     err |= nvs_set_str(h, "tw_sid", s_cfg.account_sid);
     err |= nvs_set_str(h, "sip_domain", s_cfg.sip_domain);
     err |= nvs_set_str(h, "sip_user", s_cfg.sip_user);
@@ -907,16 +970,29 @@ esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, con
     return ESP_OK;
 }
 
-esp_err_t config_set_sip_login(const char *sip_user, const char *sip_pass)
+esp_err_t config_set_twilio(const char *account_sid, const char *sip_domain, const char *sip_user,
+                            const char *sip_pass, const char *caller_id, const cfg_contact_t *contacts)
 {
+    set_twilio_args_t a = {account_sid, sip_domain, sip_user, sip_pass, caller_id, contacts};
+    return nvs_call(config_set_twilio_nvs, &a);
+}
+
+typedef struct {
+    const char *sip_user;
+    const char *sip_pass;
+} set_sip_login_args_t;
+
+static esp_err_t config_set_sip_login_nvs(void *v)
+{
+    const set_sip_login_args_t *a = v;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         return err;
     }
     lock();
-    copy_str(s_cfg.sip_user, sizeof(s_cfg.sip_user), sip_user);
-    copy_str(s_cfg.sip_pass, sizeof(s_cfg.sip_pass), sip_pass);
+    copy_str(s_cfg.sip_user, sizeof(s_cfg.sip_user), a->sip_user);
+    copy_str(s_cfg.sip_pass, sizeof(s_cfg.sip_pass), a->sip_pass);
     err |= nvs_set_str(h, "sip_user", s_cfg.sip_user);
     err |= nvs_set_str(h, "sip_pass", s_cfg.sip_pass);
     if (err == ESP_OK) {
@@ -932,8 +1008,15 @@ esp_err_t config_set_sip_login(const char *sip_user, const char *sip_pass)
     return ESP_OK;
 }
 
-esp_err_t config_set_contacts(const cfg_contact_t *contacts)
+esp_err_t config_set_sip_login(const char *sip_user, const char *sip_pass)
 {
+    set_sip_login_args_t a = {sip_user, sip_pass};
+    return nvs_call(config_set_sip_login_nvs, &a);
+}
+
+static esp_err_t config_set_contacts_nvs(void *v)
+{
+    const cfg_contact_t *contacts = v;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
@@ -954,6 +1037,11 @@ esp_err_t config_set_contacts(const cfg_contact_t *contacts)
         return ESP_FAIL;
     }
     return ESP_OK;
+}
+
+esp_err_t config_set_contacts(const cfg_contact_t *contacts)
+{
+    return nvs_call(config_set_contacts_nvs, (void *)contacts);
 }
 
 /* Set (non-empty) or erase (empty) one string key. */
@@ -1002,19 +1090,26 @@ esp_err_t config_set_account(const char *account_sid, const char *sip_domain, co
     return ESP_OK;
 }
 
-esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, const char *svc_sid,
-                                const char *env_sid)
+typedef struct {
+    const char *key_sid;
+    const char *key_secret;
+    const char *svc_sid;
+    const char *env_sid;
+} set_twilio_key_args_t;
+
+static esp_err_t config_set_twilio_key_nvs(void *v)
 {
+    const set_twilio_key_args_t *a = v;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         return err;
     }
     lock();
-    copy_str(s_cfg.key_sid, sizeof(s_cfg.key_sid), key_sid);
-    copy_str(s_cfg.key_secret, sizeof(s_cfg.key_secret), key_secret);
-    copy_str(s_cfg.svc_sid, sizeof(s_cfg.svc_sid), svc_sid);
-    copy_str(s_cfg.env_sid, sizeof(s_cfg.env_sid), env_sid);
+    copy_str(s_cfg.key_sid, sizeof(s_cfg.key_sid), a->key_sid);
+    copy_str(s_cfg.key_secret, sizeof(s_cfg.key_secret), a->key_secret);
+    copy_str(s_cfg.svc_sid, sizeof(s_cfg.svc_sid), a->svc_sid);
+    copy_str(s_cfg.env_sid, sizeof(s_cfg.env_sid), a->env_sid);
     err |= put_str(h, "tw_key_sid", s_cfg.key_sid);
     err |= put_str(h, "tw_key_sec", s_cfg.key_secret);
     err |= put_str(h, "tw_svc", s_cfg.svc_sid);
@@ -1032,8 +1127,16 @@ esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, con
     return ESP_OK;
 }
 
-esp_err_t config_set_call_program(uint8_t version)
+esp_err_t config_set_twilio_key(const char *key_sid, const char *key_secret, const char *svc_sid,
+                                const char *env_sid)
 {
+    set_twilio_key_args_t a = {key_sid, key_secret, svc_sid, env_sid};
+    return nvs_call(config_set_twilio_key_nvs, &a);
+}
+
+static esp_err_t config_set_call_program_nvs(void *v)
+{
+    const uint8_t version = *(const uint8_t *)v;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
@@ -1056,22 +1159,33 @@ esp_err_t config_set_call_program(uint8_t version)
     return err;
 }
 
-esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c)
+esp_err_t config_set_call_program(uint8_t version)
 {
+    return nvs_call(config_set_call_program_nvs, &version);
+}
+
+typedef struct {
+    bool dedicated;
+    bool stir_allow_c;
+} set_call_policy_args_t;
+
+static esp_err_t config_set_call_policy_nvs(void *v)
+{
+    const set_call_policy_args_t *a = v;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         return err;
     }
     lock();
-    err = nvs_set_u8(h, "tw_ded", dedicated ? 1 : 0);
-    err |= nvs_set_u8(h, "stir_c", stir_allow_c ? 1 : 0);
+    err = nvs_set_u8(h, "tw_ded", a->dedicated ? 1 : 0);
+    err |= nvs_set_u8(h, "stir_c", a->stir_allow_c ? 1 : 0);
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
     if (err == ESP_OK) {
-        s_cfg.tw_dedicated = dedicated;
-        s_cfg.stir_allow_c = stir_allow_c;
+        s_cfg.tw_dedicated = a->dedicated;
+        s_cfg.stir_allow_c = a->stir_allow_c;
     }
     s_gen++;
     unlock();
@@ -1080,6 +1194,12 @@ esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c)
         ESP_LOGE(TAG, "saving the call policy failed: %s", esp_err_to_name(err));
     }
     return err;
+}
+
+esp_err_t config_set_call_policy(bool dedicated, bool stir_allow_c)
+{
+    set_call_policy_args_t a = {dedicated, stir_allow_c};
+    return nvs_call(config_set_call_policy_nvs, &a);
 }
 
 uint16_t config_max_call_minutes(void)

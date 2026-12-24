@@ -138,7 +138,9 @@ void approve_call_poll(void)
                     memcpy(ct, c->contacts, sizeof(c->contacts));
                     config_wipe(c);
                     if (!twilio_provision_start_with_key(ct)) {
-                        ESP_LOGW(TAG, "Twilio list update did not start");
+                        char why[200];
+                        twilio_provision_last_error(why, sizeof(why));
+                        ESP_LOGW(TAG, "Twilio list update did not start%s%s", why[0] ? ": " : "", why);
                         free(ct);
                         free(c);
                         place_now();

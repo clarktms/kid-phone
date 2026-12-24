@@ -1,6 +1,7 @@
 #include "setup_server.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -123,7 +124,11 @@ static char *read_body(httpd_req_t *req)
     if (req->content_len == 0 || req->content_len > APP_HTTP_MAX_BODY) {
         return NULL;
     }
-    char *b = calloc(1, req->content_len + 1);
+    /* Prefer PSRAM so a POST does not split the internal heap. */
+    char *b = heap_caps_calloc(1, (size_t)req->content_len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!b) {
+        b = calloc(1, req->content_len + 1);
+    }
     if (!b) {
         return NULL;
     }
@@ -881,7 +886,9 @@ static esp_err_t h_provision(httpd_req_t *req)
         return send_msg(req, "400 Bad Request", false, err);
     }
     if (!started) {
-        return send_msg(req, "409 Conflict", false, "Setup could not start (already running?).");
+        char why[200];
+        twilio_provision_last_error(why, sizeof(why));
+        return send_msg(req, "409 Conflict", false, why[0] ? why : "Setup could not start (already running?).");
     }
     ESP_LOGI(TAG, "%s started from the web page", quick ? "number update" : "setup");
     /* The run id lets the page tell this run's outcome from older ones. */
@@ -948,7 +955,9 @@ static esp_err_t h_contacts(httpd_req_t *req)
             return send_msg(req, "409 Conflict", false, "The phone is not on WiFi.");
         }
         if (!started) {
-            return send_msg(req, "409 Conflict", false, "The update could not start. Try again.");
+            char why[200];
+            twilio_provision_last_error(why, sizeof(why));
+            return send_msg(req, "409 Conflict", false, why[0] ? why : "The update could not start. Try again.");
         }
         ESP_LOGI(TAG, "number update with the stored key started from the web page");
         cJSON *o = cJSON_CreateObject();
@@ -1317,6 +1326,13 @@ static esp_err_t reply_twilio_lists(httpd_req_t *req, const char *saved)
     const bool started = twilio_provision_start_with_key(ct);
     free(ct);
     if (!started) {
+        char why[200];
+        twilio_provision_last_error(why, sizeof(why));
+        if (why[0]) {
+            char msg[240];
+            snprintf(msg, sizeof(msg), "Saved on this phone. %s", why);
+            return send_msg(req, "200 OK", true, msg);
+        }
         return send_msg(req, "200 OK", true, "Saved on this phone. Twilio was not updated. Try again.");
     }
     cJSON *o = cJSON_CreateObject();

@@ -83,6 +83,8 @@
  * The Twilio Auth Token is never stored. An optional src/secrets.h (developer
  * override) seeds empty NVS at boot so a bench board keeps working.
  * All getters copy out of a RAM cache under a mutex; any task may call them.
+ * NVS writers used by provisioning run on an internal-RAM helper when the
+ * caller stack is in PSRAM, so a flash write cannot fault that stack.
  */
 #pragma once
 

@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.22. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.23. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.22 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.23 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.22.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.23.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.23 lets a number save start the Twilio update even when internal RAM is fragmented. Saving numbers used to create a 16 KB provisioning task in internal RAM at the moment of the save. After Wi-Fi, the setup page, and a previous setup run, the largest free internal block could be smaller than that, so the task never started: the Numbers page said the update could not start, and Status said Twilio was not updated with no reason. The provisioning task now keeps its stack in PSRAM and stays running between saves, and its NVS writes go through a small internal helper. A start failure records the reason, and the log prints the internal free, minimum, and largest block. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**.
 
 0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**. This firmware sends `X-Kidphone-Lang: en`, and `voice.js` plays `/no-answer.wav` for English and when the header is missing.
 
@@ -1342,7 +1344,7 @@ that stops later cannot leave the phone out of step with Twilio.
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
    `twilio/voice.js` or an asset changes (8 since 0.9.21: outbound 911).
-   0.9.22 does not change `voice.js`, so the constant stays 8. A merged
+   0.9.22 and 0.9.23 do not change `voice.js`, so the constant stays 8. A merged
    `ALLOWED` that does not fit Twilio's 450 character limit is left
    unchanged and the log says so. A rerun uploads a new function and asset
    version (the old ones stay unused, like before). A full run uploads only

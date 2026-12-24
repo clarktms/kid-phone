@@ -85,6 +85,7 @@
 #include <string.h>
 
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -158,6 +159,7 @@ static char s_error[200];
 static char s_hint[240];
 static bool s_needs_token; /* key run failed in a way only the Auth Token can fix */
 static uint32_t s_run;     /* bumps on every start, so the page can tell runs apart */
+static TaskHandle_t s_prov_task;
 
 static void ensure_lock(void)
 {
@@ -188,6 +190,37 @@ static void step(const char *fmt, ...)
 bool twilio_provision_running(void)
 {
     return s_state == ST_RUNNING;
+}
+
+void twilio_provision_last_error(char *out, size_t len)
+{
+    if (!out || len == 0) {
+        return;
+    }
+    ensure_lock();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    strlcpy(out, s_error, len);
+    xSemaphoreGive(s_lock);
+}
+
+static void log_start_heap(const char *why)
+{
+    ESP_LOGE(TAG, "%s (internal free %u min %u largest %u, psram free %u)", why,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+/* Record a start failure so the setup page is not left with an empty reason. */
+static void start_failed(const char *error, const char *hint)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_state = ST_FAILED;
+    strlcpy(s_error, error, sizeof(s_error));
+    strlcpy(s_hint, hint ? hint : "", sizeof(s_hint));
+    xSemaphoreGive(s_lock);
+    log_start_heap(error);
 }
 
 void twilio_provision_status_json(cJSON *obj)
@@ -252,6 +285,8 @@ typedef struct {
     char url[256];
     char body[1024];           /* fits ALLOWED with every slot used, form-encoded */
 } prov_t;
+
+static prov_t *s_job;
 
 /* Thrown by a failing step: user-facing message + hint. */
 static bool fail(prov_t *p, const char *error, const char *hint)
@@ -1996,9 +2031,8 @@ static bool full_setup(prov_t *p)
     return true;
 }
 
-static void prov_task(void *arg)
+static void run_prov(prov_t *p)
 {
-    prov_t *p = arg;
     bool ok;
     if (p->with_key) {
         ok = key_numbers(p);
@@ -2020,8 +2054,36 @@ static void prov_task(void *arg)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_state = ok ? ST_DONE : ST_FAILED;
     xSemaphoreGive(s_lock);
-    ESP_LOGI(TAG, "provisioning %s, free heap %u", ok ? "done" : "failed", (unsigned)esp_get_free_heap_size());
-    vTaskDelete(NULL);
+    ESP_LOGI(TAG, "provisioning %s, free heap %u, stack free %u", ok ? "done" : "failed",
+             (unsigned)esp_get_free_heap_size(), (unsigned)uxTaskGetStackHighWaterMark(NULL));
+}
+
+static void prov_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        prov_t *p = s_job;
+        s_job = NULL;
+        if (p) {
+            run_prov(p);
+        }
+    }
+}
+
+void twilio_provision_init(void)
+{
+    ensure_lock();
+    if (s_prov_task) {
+        return;
+    }
+    /* PSRAM stack: TLS and JSON live here. NVS writes go through nvsio. */
+    if (app_task_create(prov_task, "provision", APP_PROV_STACK, NULL, 4, &s_prov_task, 0, APP_TASK_PSRAM) != pdPASS) {
+        s_prov_task = NULL;
+        log_start_heap("provision task failed (out of PSRAM)");
+        return;
+    }
+    ESP_LOGI(TAG, "provision task started");
 }
 
 /* Claim the single run slot and allocate its context. NULL if busy / OOM. */
@@ -2041,7 +2103,8 @@ static prov_t *begin_run(void)
 
     prov_t *p = calloc(1, sizeof(prov_t));
     if (!p) {
-        s_state = ST_FAILED;
+        start_failed("The phone ran out of memory starting the Twilio update.",
+                     "Restart the phone and try again.");
     }
     return p;
 }
@@ -2062,13 +2125,14 @@ static void set_basic_auth(prov_t *p, const char *user, const char *pass)
 static bool launch(prov_t *p)
 {
     twilio_sip_username(p->sip_user, sizeof(p->sip_user));
-    /* Internal stack: the run writes NVS. */
-    if (app_task_create(prov_task, "provision", APP_PROV_STACK, p, 4, NULL, 0, APP_TASK_INTERNAL) != pdPASS) {
+    if (!s_prov_task) {
         mbedtls_platform_zeroize(p, sizeof(*p));
         free(p);
-        s_state = ST_FAILED;
+        start_failed("The Twilio update task is not running.", "Restart the phone and try again.");
         return false;
     }
+    s_job = p;
+    xTaskNotifyGive(s_prov_task);
     return true;
 }
 
@@ -2104,8 +2168,10 @@ bool twilio_provision_start_with_key(const cfg_contact_t *contacts)
     }
     app_cfg_t *c = malloc(sizeof(app_cfg_t));
     if (!c) {
+        mbedtls_platform_zeroize(p, sizeof(*p));
         free(p);
-        s_state = ST_FAILED;
+        start_failed("The phone ran out of memory starting the Twilio update.",
+                     "Restart the phone and try again.");
         return false;
     }
     config_get(c);

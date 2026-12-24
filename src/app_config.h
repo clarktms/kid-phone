@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.21"
+#define APP_VERSION             "0.9.22"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -340,15 +340,15 @@
 #define APP_TW_LEGACY_SIP_USER  "handset1"
 #define APP_TW_ENV_NAME         "prod"
 #define APP_TW_FN_NAME          "voice"
-/* Serverless Assets with the "They didn't answer the phone." clip, one per
- * prompt language: twilio/no_answer.wav as "no-answer", public at
- * https://<env domain>/no-answer.wav, and twilio/no_answer_<lang>.wav as
- * "no-answer-<lang>" at /no-answer-<lang>.wav. The paths must match
- * NO_ANSWER_ASSET in twilio/voice.js. */
+/* Serverless Asset with the "They didn't answer the phone." clip:
+ * twilio/no_answer.wav as "no-answer", public at
+ * https://<env domain>/no-answer.wav. voice.js plays that path when the
+ * INVITE says English, and when the language header is missing. */
 #define APP_TW_ASSET_NAME       "no-answer"
-/* SIP header with the prompt language ("en", "ca", "es") on every INVITE.
- * Twilio hands X- headers to the Function as event["SipHeader_<name>"]; must
- * match LANG_HEADER in twilio/voice.js. */
+/* SIP header with the prompt language on every INVITE. This firmware sends
+ * "en". voice.js treats a missing or unknown value as English and plays
+ * /no-answer.wav. Twilio hands X- headers to the Function as
+ * event["SipHeader_<name>"]; must match LANG_HEADER in twilio/voice.js. */
 #define APP_SIP_LANG_HEADER     "X-Kidphone-Lang"
 /* What a full setup installs in Twilio (voice.js and its assets). Bump it
  * whenever twilio/voice.js or an asset changes: a phone whose stored value
@@ -372,7 +372,8 @@
  *      without ringing. Kid phones stay on A_<hex>.
  *   8  (2026-12-22, 0.9.21): outbound 911 is allowed for an authenticated
  *      phone. The phone itself still places that call only when 911 is
- *      turned on. Full phone is gaa. */
+ *      turned on. Full phone is gaa.
+ *      0.9.22 does not change voice.js, so this stays 8. */
 #define APP_TW_PROGRAM_VERSION  8
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the

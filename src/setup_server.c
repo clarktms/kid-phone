@@ -1011,7 +1011,10 @@ static esp_err_t h_settings(httpd_req_t *req)
         return send_msg(req, "400 Bad Request", false, e);
     }
     if (l && lang == PROMPT_LANG_COUNT) {
-        return send_msg(req, "400 Bad Request", false, "Pick English, Catalan or Spanish.");
+        return send_msg(req, "400 Bad Request", false, "The phone speaks English.");
+    }
+    if (l) {
+        lang = PROMPT_LANG_EN;
     }
     if (e && (!e_ok || et != (double)(int)et ||
               (et != 0 && (et < APP_EMERGENCY_TAPS_LO || et > APP_EMERGENCY_TAPS_HI)))) {
@@ -1031,7 +1034,7 @@ static esp_err_t h_settings(httpd_req_t *req)
             return send_msg(req, "500 Internal Server Error", false, "Could not save. Try again.");
         }
         prompt_set_lang(lang);
-        ESP_LOGI(TAG, "prompt language set to %s from the web page", prompt_lang_code(lang));
+        ESP_LOGI(TAG, "prompt language set to English from the web page");
     }
     if (e) {
         if (config_set_emergency_taps((unsigned)et) != ESP_OK) {
@@ -1043,7 +1046,7 @@ static esp_err_t h_settings(httpd_req_t *req)
 }
 
 /* POST /api/prompt/sample {}: play one prompt ("They didn't answer the
- * phone.") on the handset in the saved language. Only while idle with the
+ * phone.") on the handset. Only while idle with the
  * handset plugged in: a prompt would end a secret recording's audio. */
 static esp_err_t h_prompt_sample(httpd_req_t *req)
 {

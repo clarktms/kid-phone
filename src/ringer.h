@@ -19,9 +19,10 @@ void ringer_start(void);
 /* True once pins are saved and the amplifier was opened. */
 bool ringer_is_configured(void);
 
-/* Drop the I2S channel so those GPIOs can be reused (the button task calls
- * this before it applies a new pin set). The ringer task opens the new pins
- * on its own afterwards. Safe to call before ringer_start(). */
+/* Ask the ringer task to drop the I2S channel so those GPIOs can be reused
+ * (the button task calls this before it applies a new pin set). The ringer
+ * task opens the pins again afterwards. The wait is bounded, so the button
+ * task can keep feeding the task watchdog. Safe to call before ringer_start(). */
 void ringer_release(void);
 
 /* Play tone on the speaker for a few seconds. 0 = started, -1 = no speaker

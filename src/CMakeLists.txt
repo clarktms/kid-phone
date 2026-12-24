@@ -18,30 +18,21 @@ endif()
 # (one source of truth: twilio/voice.js). prompts/*.pcm are the spoken
 # prompts (16 kHz mono s16le, made by scripts/gen_prompts.py), see prompts.c.
 # The adapter image leaves them out: two OTA slots have to fit in 8 MB.
-# twilio/no_answer*.wav are the same voices for Twilio to play on the call
-# (8 kHz mu-law), uploaded as Serverless Assets during provisioning.
+# twilio/no_answer.wav is the same voice for Twilio to play on the call
+# (8 kHz mu-law), uploaded as a Serverless Asset during provisioning.
 # Both lists must match board_build.embed_* in platformio.ini for this env.
 set(APP_EMBED_TXT "setup_page.html" "log_page.html" "hwtest_page.html"
                   "${CMAKE_SOURCE_DIR}/twilio/voice.js")
-set(APP_EMBED_BIN "${CMAKE_SOURCE_DIR}/twilio/no_answer.wav"
-                  "${CMAKE_SOURCE_DIR}/twilio/no_answer_ca.wav"
-                  "${CMAKE_SOURCE_DIR}/twilio/no_answer_es.wav")
+set(APP_EMBED_BIN "${CMAKE_SOURCE_DIR}/twilio/no_answer.wav")
 if(APP_HW_ADAPTER)
-  list(APPEND APP_EMBED_BIN
-       "prompts/approve.pcm" "prompts/approve_ca.pcm" "prompts/approve_es.pcm")
+  list(APPEND APP_EMBED_BIN "prompts/approve.pcm")
 endif()
 if(NOT APP_HW_ADAPTER)
   list(APPEND APP_EMBED_BIN
-       "prompts/approve.pcm" "prompts/approve_ca.pcm" "prompts/approve_es.pcm"
+       "prompts/approve.pcm"
        "prompts/time_up.pcm" "prompts/unavailable.pcm" "prompts/no_answer.pcm"
        "prompts/no_wifi.pcm" "prompts/not_ready.pcm" "prompts/cant_call.pcm"
-       "prompts/sleep_time.pcm" "prompts/secret_start.pcm" "prompts/secret_sent.pcm"
-       "prompts/time_up_ca.pcm" "prompts/unavailable_ca.pcm" "prompts/no_answer_ca.pcm"
-       "prompts/no_wifi_ca.pcm" "prompts/not_ready_ca.pcm" "prompts/cant_call_ca.pcm"
-       "prompts/sleep_time_ca.pcm" "prompts/secret_start_ca.pcm" "prompts/secret_sent_ca.pcm"
-       "prompts/time_up_es.pcm" "prompts/unavailable_es.pcm" "prompts/no_answer_es.pcm"
-       "prompts/no_wifi_es.pcm" "prompts/not_ready_es.pcm" "prompts/cant_call_es.pcm"
-       "prompts/sleep_time_es.pcm" "prompts/secret_start_es.pcm" "prompts/secret_sent_es.pcm")
+       "prompts/sleep_time.pcm" "prompts/secret_start.pcm" "prompts/secret_sent.pcm")
 endif()
 
 idf_component_register(SRCS ${app_sources}

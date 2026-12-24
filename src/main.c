@@ -839,6 +839,10 @@ static uint64_t hardware_keep(void)
 /* Hook GPIO: input, internal pull-up, other side to GND. nc selects which
  * contact the resting handset closes. gpio 0 removes the switch. */
 static bool s_hook_nc;
+/* Last hook and speaker pins the button task saw. A contact save bumps the
+ * config generation without changing these, and must not drop the amplifier. */
+static uint8_t s_hook_gpio;
+static uint8_t s_ring_bclk, s_ring_ws, s_ring_dout;
 
 int hook_state(void)
 {
@@ -967,6 +971,11 @@ static void button_task(void *arg)
     int gen_poll = 0;
     button_t hook = {.gpio = -1, .stable = 1, .last_raw = 1};
     hook_configure(&hook);
+    {
+        bool nc = false;
+        config_get_hook(&s_hook_gpio, &nc);
+        config_get_ringer(&s_ring_bclk, &s_ring_ws, &s_ring_dout);
+    }
     /* BOOT: input only, never driven. The board has its own pull-up; the
      * internal one is the same direction and harmless. */
     const gpio_config_t boot_cfg = {
@@ -993,9 +1002,24 @@ static void button_task(void *arg)
                 config_get_pins(&want);
                 pins_applied(&live);
                 const bool dial_now = config_dial_common_3v3();
-                /* Drop the amplifier before a pin it uses can become a button. */
-                ringer_release();
-                if (memcmp(&want, &live, sizeof(want)) != 0 || dial_now != dial_3v3) {
+                uint8_t hook_gpio = 0, bclk = 0, ws = 0, dout = 0;
+                bool hook_nc = false;
+                config_get_hook(&hook_gpio, &hook_nc);
+                config_get_ringer(&bclk, &ws, &dout);
+                const bool pins_changed = memcmp(&want, &live, sizeof(want)) != 0 || dial_now != dial_3v3;
+                /* A contact or schedule save bumps the generation too. Drop
+                 * the amplifier only when a pin it uses, or a pin about to
+                 * be reconfigured, actually changed. */
+                if (pins_changed || hook_gpio != s_hook_gpio || hook_nc != s_hook_nc || bclk != s_ring_bclk ||
+                    ws != s_ring_ws || dout != s_ring_dout) {
+                    ringer_release();
+                    health_feed();
+                }
+                s_hook_gpio = hook_gpio;
+                s_ring_bclk = bclk;
+                s_ring_ws = ws;
+                s_ring_dout = dout;
+                if (pins_changed) {
                     ESP_LOGI(TAG, "pins changed on the setup page: applying");
                     uint32_t changed = pins_apply(&want, hardware_keep());
                     if (dial_now != dial_3v3) {

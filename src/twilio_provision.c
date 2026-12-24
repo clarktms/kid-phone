@@ -15,11 +15,10 @@
  *      another list mapped on the domain holds the same username (Twilio may
  *      then check the wrong password and answer 403).
  *   5. Serverless service "kid-phone", environment "prod", function "voice"
- *      and assets "no-answer", "no-answer-ca", "no-answer-es": upload
+ *      and asset "no-answer": upload
  *      twilio/voice.js (embedded at build time) as /voice (protected) and
- *      twilio/no_answer*.wav as /no-answer.wav, /no-answer-ca.wav,
- *      /no-answer-es.wav (public, the "They didn't answer the phone." clip
- *      voice.js plays, in the language the phone's INVITE names), build
+ *      twilio/no_answer.wav as /no-answer.wav (public, the English
+ *      "They didn't answer the phone." clip voice.js plays), build
  *      them all into one build, wait for it, set CALLER_ID, this phone's
  *      A_<hex> allowlist, the merged ALLOWED list, PHONES and SIP_DOMAIN,
  *      deploy, record APP_TW_PROGRAM_VERSION in NVS
@@ -122,27 +121,23 @@ static const char *TAG = "provision";
 /* twilio/voice.js, embedded by src/CMakeLists.txt (EMBED_TXTFILES adds a NUL). */
 extern const char voice_js_start[] asm("_binary_voice_js_start");
 extern const char voice_js_end[] asm("_binary_voice_js_end");
-/* twilio/no_answer*.wav (8 kHz mu-law, scripts/gen_prompts.py), EMBED_FILES (no NUL). */
+/* twilio/no_answer.wav (8 kHz mu-law, scripts/gen_prompts.py), EMBED_FILES (no NUL). */
 #define WAV(name)                                                         \
     extern const char name##_wav_start[] asm("_binary_" #name "_wav_start"); \
     extern const char name##_wav_end[] asm("_binary_" #name "_wav_end");
 WAV(no_answer)
-WAV(no_answer_ca)
-WAV(no_answer_es)
 
-/* The no-answer clip per prompt language: Serverless Asset friendly name,
- * public path (NO_ANSWER_ASSET in twilio/voice.js), upload file name, data.
- * Uploaded one at a time (each upload_version buffer is the clip + 1 KB). */
+/* The English no-answer clip: Serverless Asset friendly name, public path,
+ * upload file name, data. A full run uploads only this clip. voice.js plays
+ * /no-answer.wav when the phone sends X-Kidphone-Lang: en, and when that
+ * header is missing. Older setups may still have unused no-answer-ca and
+ * no-answer-es assets from a previous program. */
 typedef struct {
     const char *name, *path, *file;
     const char *start, *end;
 } tw_asset_t;
 static const tw_asset_t k_assets[] = {
     {APP_TW_ASSET_NAME, "/" APP_TW_ASSET_NAME ".wav", "no_answer.wav", no_answer_wav_start, no_answer_wav_end},
-    {APP_TW_ASSET_NAME "-ca", "/" APP_TW_ASSET_NAME "-ca.wav", "no_answer_ca.wav", no_answer_ca_wav_start,
-     no_answer_ca_wav_end},
-    {APP_TW_ASSET_NAME "-es", "/" APP_TW_ASSET_NAME "-es.wav", "no_answer_es.wav", no_answer_es_wav_start,
-     no_answer_es_wav_end},
 };
 #define N_ASSETS (sizeof(k_assets) / sizeof(k_assets[0]))
 

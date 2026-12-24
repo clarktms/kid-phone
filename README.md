@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.21. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.22. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -307,7 +307,7 @@ pricing pages. Other countries differ. Nothing here adds a second company.
 A trial account still only completes calls to and from verified numbers.
 
 Later changes: names, which button calls whom, available times and phone
-numbers are saved with **Save**. Bedtime, call length, language, emergency
+numbers are saved with **Save**. Bedtime, call length, emergency
 presses, the hook and the ringer are saved on their own cards and do not
 need the token.
 
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.21 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.22 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.21.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.22.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -511,7 +511,7 @@ What is still there after that flash, because it lives in NVS namespace
   pins.
 - The phone ringtone, the volume, and each button's ringtone (including
   Default).
-- Bedtime, home time zone, call length, spoken language, and the emergency
+- Bedtime, home time zone, call length, and the emergency
   press count.
 - The mail account used for secret messages.
 - The "already set up" flag, and which call program was last installed in
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**. This firmware sends `X-Kidphone-Lang: en`, and `voice.js` plays `/no-answer.wav` for English and when the header is missing.
 
 0.9.21 reports the real firmware version on the setup page. The page had been showing the ESP-IDF image stamp from `CMakeLists.txt`, which was left at 0.9.16 while `APP_VERSION` moved on. That stamp is now taken from `APP_VERSION`. The Status Handset row no longer flips to "Not detected" while the handset is still plugged in. That check used to wait 20 ms for the audio lock and treat a timeout as an unplug. The audio task holds the lock while it writes the earpiece, including the silence it writes while the handset is hung up, so the Status poll could lose that race. An idle mic that delivers no samples is still a plugged-in handset. Each Calls button is a collapsed row with the button number and the saved name and number, or "Not used". Who can call radios line up with their labels. Full phone allows any incoming and outgoing call. 911 is an opt-in that works in every phone mode, including bedtime, and is off until you turn it on. Calls allowed lists the button numbers and keeps them, and any extra numbers, when the mode changes. Links and buttons that open a card on another setup-page tab, including **Run setup again** and **WiFi settings**, switch to that tab first. `voice.js` is program 8, so **Run setup again** once after this update.
 
@@ -836,7 +838,7 @@ reset**. Or hold the **BOOT** button for 10 seconds (the light blinks amber
 from 1.5 s on; let go before 10 s and nothing is erased). The phone forgets
 WiFi, the Twilio login, the people and their times, the pins, the hook and
 the ringer, each button's ringtone, uploaded sounds, bedtime, call length,
-language, emergency presses and the secret-message mail account, then
+emergency presses and the secret-message mail account, then
 restarts ready for step 1. Nothing in the
 Twilio account is deleted. The contact buttons cannot reset the phone:
 holding them does nothing.
@@ -911,15 +913,12 @@ After a firmware update the Status box may say the Twilio account still
 has the call program from older phone software. Press **Run setup again**
 once (it needs the Auth Token); changing numbers alone does not update it.
 
-**Voice language** (since 0.7.0): the setup page's **Voice language** card
-picks English (the default), Catalan (Català) or Spanish (Español) for every
-sentence in the table above. **Save** applies it at once, no token needed;
-**Play a sample** says "They didn't answer the phone." on the handset in the
-saved language (handset plugged in, phone idle). The phone tells Twilio its
-language on every call, so Twilio's own no-answer sentence follows a change
-right away too, once the account has the 0.7.0 call program (**Run setup
-again** once after updating from 0.6.x or older; until then Twilio keeps
-saying it in English).
+**Spoken prompts**: the phone speaks US English. The setup page's **Spoken
+prompts** card has **Play a sample**, which says "They didn't answer the
+phone." on the handset (handset plugged in, phone idle). A phone updated
+from a build that saved Catalan or Spanish keeps working; that saved choice
+is treated as English. The Twilio call program is unchanged, so this update
+does not ask for **Run setup again**.
 
 Contact lights: on = can be called now, off = not set up, outside their
 hours, bedtime (all off), or the phone itself cannot call (no WiFi or Twilio
@@ -1062,7 +1061,7 @@ Partitions (`partitions.csv`): `nvs` 0x9000 (24 KB) and `phy_init` 0xf000
 have not moved since before 0.7.0, so `pio run -t upload` from 0.6.x
 keeps every NVS setting. 0.9.0 adds `otadata` at 0x10000 (8 KB), `app0`
 at 0x20000 and `app1` at 0x5C0000, each 0x5A0000 (5.625 MB; the image is
-about 4.8 MB with three prompt languages). `ringtones` (subtype 0x40)
+about 2.9 MB with the US English prompts). `ringtones` (subtype 0x40)
 is at 0xB60000 and fills the rest of the 16 MB flash, still four 1 MB
 slots. app0 ends at 0x5C0000, before the 0.8.x ringtone bytes at
 0x800000, so the one USB flash that installs this table does not erase
@@ -1117,7 +1116,7 @@ All runtime config lives in NVS, namespace `kidphone` (`src/config_store.c`):
 | `smtp_user`, `smtp_pass` | str | same; login (a full email address, also the sender) and app password. The password is never returned by any endpoint and never logged |
 | `smtp_from`, `kid_name` | str | same; sender name on the email (missing = "Kid Phone") and the child's name for the subject (missing = none); erased when empty |
 | `sec_max_s`, `sec_cap_hr`, `sec_bed` | u16, u8, u8 | same; longest secret 10..120 s (missing = 60), secrets per hour 1..20 (missing = 5), 1 = allowed at bedtime (missing = no; erased when off) |
-| `lang` | u8 | `POST /api/settings`; language of the spoken prompts (`prompt_lang_t`): 1 = Catalan, 2 = Spanish. Missing (also every phone before 0.7.0) = English; erased when set back to English |
+| `lang` | u8 | spoken-prompt language. Missing = English. Older firmware stored 1 = Catalan and 2 = Spanish; those values load as English. A language save erases the key |
 | `emerg_taps` | u8 | `POST /api/settings`; emergency override, quick presses of one button that call past bedtime and the schedule, 5..50. Missing (also every phone before 0.7.3) or out of range = off; erased when turned off |
 | `hook_gpio`, `hook_nc` | u8 | `POST /api/hardware`; hook-switch GPIO (internal pull-up, other side to GND). Missing or 0 = no hook. `hook_nc` 1 = COM/NC (on-hook reads high); missing = COM/NO (on-hook reads low). Erased when the hook is turned off |
 | `ring_bclk`, `ring_ws`, `ring_dout` | u8 | same; MAX98357A I2S pins. All three set, or all erased (no ringer). GPIO 0 is never a real pin (it is BOOT) |
@@ -1256,11 +1255,11 @@ phone only has the station interface, so it is only reachable on the home LAN.
 | Endpoint | What |
 |---|---|
 | `GET /` | setup page |
-| `GET /api/status` | `secret` {`configured` (host, login and password saved), `smtp_host`, `smtp_port`, `smtp_security` ("tls" or "starttls"), `smtp_user`, `has_password` (never the password), `from_name`, `kid_name`, `max_seconds`, `hourly_cap`, `bedtime_ok` and the bounds, `last` {`seq`, `state` (none, recording, queued, sending, retrying, sent, failed, discarded), `message`, `slot`, `seconds`, `ago_s`, `utc` when recorded}, `test` {`seq`, `state`, `message`}, `last_hour`, `waiting`, `recording`}, each contact's `secret` ("off", "hold", "dedicated") and `email`, `settings` {`max_call_minutes` and its bounds, `lang` ("en", "ca", "es"), `emergency_taps` (0 = off) and its bounds, `emergency_gap_ms`, `emergency_last` {`slot`, `ago_s`} once an override was used since boot}, `bedtime` {`enabled`, `start`, `end` ("HH:MM", home time), `tz`, `tz_name`, `scheduled` = on with a valid home time zone, `active` = asleep now}, WiFi, Twilio (provisioned, caller ID, account SID, SIP user, `login_current`, `numbers_key` = a restricted key is stored), one contact slot per wired button with schedule, `available`, `next` {day, time} in their time zone, `time_synced`, handset, call state and contact, last call result (`code`, `kind`, `message`), setup progress (`state`, `run`, `steps`, on failure `error`, `hint`, `needs_token`) |
+| `GET /api/status` | `secret` {`configured` (host, login and password saved), `smtp_host`, `smtp_port`, `smtp_security` ("tls" or "starttls"), `smtp_user`, `has_password` (never the password), `from_name`, `kid_name`, `max_seconds`, `hourly_cap`, `bedtime_ok` and the bounds, `last` {`seq`, `state` (none, recording, queued, sending, retrying, sent, failed, discarded), `message`, `slot`, `seconds`, `ago_s`, `utc` when recorded}, `test` {`seq`, `state`, `message`}, `last_hour`, `waiting`, `recording`}, each contact's `secret` ("off", "hold", "dedicated") and `email`, `settings` {`max_call_minutes` and its bounds, `lang` ("en"), `emergency_taps` (0 = off) and its bounds, `emergency_gap_ms`, `emergency_last` {`slot`, `ago_s`} once an override was used since boot}, `bedtime` {`enabled`, `start`, `end` ("HH:MM", home time), `tz`, `tz_name`, `scheduled` = on with a valid home time zone, `active` = asleep now}, WiFi, Twilio (provisioned, caller ID, account SID, SIP user, `login_current`, `numbers_key` = a restricted key is stored), one contact slot per wired button with schedule, `available`, `next` {day, time} in their time zone, `time_synced`, handset, call state and contact, last call result (`code`, `kind`, `message`), setup progress (`state`, `run`, `steps`, on failure `error`, `hint`, `needs_token`) |
 | `POST /api/contacts` | `{contacts:[{name, number, schedule:{enabled, tz, tz_name, windows:[{days, start, end}]}, secret, email} x up to 24]}` (a number or a secret mode on a slot with no button pin: 400; `secret` "hold" needs a number, "dedicated" must have none, either needs a plain `email`). A phone not set up with Twilio can save secret buttons only (no numbers at all) here; saves names, button order and schedules without a token. If the set of numbers differs from what Twilio allows and a numbers key is stored: 202 `{updating: true, run}`, the key run starts (progress in `/api/status`; if Twilio rejects the key it fails with `needs_token`). No key: 409 `{needs_token: true}` |
 | `POST /api/provision` | `{account_sid, auth_token, contacts, full}` (202 `{ok, message, run}`). Already set up with its own login, same account, `full` not true: numbers-only update. Otherwise the full setup. `account_sid` may be omitted once stored. Old `contact_name`/`contact_number` still accepted |
-| `POST /api/settings` | `{max_call_minutes, lang, emergency_taps}`, any may be left out (400 if all are): a whole number 1..120, "en", "ca" or "es", and 0 or null (off) or a whole number 5..50 (400 otherwise; nothing is saved if any is bad). A new `lang` applies to the next prompt and the next call's INVITE, a new `emergency_taps` to the next press. No token |
-| `POST /api/prompt/sample` | `{}`: play "They didn't answer the phone." on the handset in the saved language. 409 without a handset, during a call or while a secret is going |
+| `POST /api/settings` | `{max_call_minutes, lang, emergency_taps}`, any may be left out (400 if all are): a whole number 1..120, "en" (older pages may still send "ca" or "es", which are stored as English), and 0 or null (off) or a whole number 5..50 (400 otherwise; nothing is saved if any is bad). A new `emergency_taps` applies to the next press. No token |
+| `POST /api/prompt/sample` | `{}`: play "They didn't answer the phone." on the handset. 409 without a handset, during a call or while a secret is going |
 | `POST /api/secret` | `{smtp_host, smtp_port, smtp_security, smtp_user, smtp_pass, from_name, kid_name, max_seconds, hourly_cap, bedtime_ok}`: secret message email account and limits. `smtp_pass` missing or empty keeps the saved one (spaces are removed, as app passwords are shown in groups), `clear_password: true` erases it. 400 on a bad host, port, login (must be an email address) or out-of-range limit. Device only, no token |
 | `POST /api/secret/test` | `{}`: a text-only test email to the login's own address with the saved settings; 202, the outcome in `/api/status` `secret.test` (409 if not set up, no WiFi, or an email is already being sent) |
 | `POST /api/bedtime` | `{enabled, start, end, tz, tz_name}`: times as "HH:MM" or minutes of the day (home time), `tz` a POSIX TZ rule. 400 if a time is missing or out of range, if on with equal times, or if `tz` does not parse (required when on). Device only, no token |
@@ -1326,16 +1325,13 @@ that stops later cannot leave the phone out of step with Twilio.
    progress log shows a warning: Twilio may then check the wrong password and
    answer 403 after a correct-looking login (what happened on 2026-10-10).
 5. Serverless service `kid-phone`, environment `prod`, function `voice`,
-   assets `no-answer`, `no-answer-ca`, `no-answer-es` (each looked up by
-   name before it is created); upload `twilio/voice.js` (embedded at build
-   time, one source of truth) as `/voice`, protected, and
-   `twilio/no_answer.wav`, `no_answer_ca.wav`, `no_answer_es.wav` as
-   `/no-answer.wav`, `/no-answer-ca.wav`, `/no-answer-es.wav`, public (the
-   spoken "They didn't answer the phone." in each prompt language for the
-   Function's `<Play>`; only that sentence, nothing about the family),
-   uploaded one at a time (each about 17 KB, one buffer of the clip plus
-   1 KB); one build with the function version, all three asset versions and
-   `APP_PROV_FN_DEPS`; poll until completed (2 min
+   asset `no-answer` (looked up by name before it is created); upload
+   `twilio/voice.js` (embedded at build time, one source of truth) as
+   `/voice`, protected, and `twilio/no_answer.wav` as `/no-answer.wav`,
+   public (the spoken "They didn't answer the phone." for the Function's
+   `<Play>`; only that sentence, nothing about the family), about 17 KB,
+   one buffer of the clip plus 1 KB; one build with the function version,
+   the asset version and `APP_PROV_FN_DEPS`; poll until completed (2 min
    timeout); set `CALLER_ID`, this phone's `A_<6 hex>` allowlist (its own
    contacts, replaced outright), the merged `ALLOWED` list (the shared
    union, with numbers this phone used to publish and no longer does taken
@@ -1345,12 +1341,14 @@ that stops later cannot leave the phone out of step with Twilio.
    `APP_TW_PROGRAM_VERSION` (NVS `tw_prog`). A phone whose saved value is
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
-   `twilio/voice.js` or an asset changes (6 since 0.9.5: the From user
-   authorizes a SIP call when Twilio omits `SipUsername`). A merged `ALLOWED`
-   that does not fit Twilio's 450 character limit is left unchanged and the
-   log says so. A rerun uploads a new function and asset versions (the old ones
-   stay unused, like before). All three clips are always installed, so a
-   language change on the phone needs no Twilio run.
+   `twilio/voice.js` or an asset changes (8 since 0.9.21: outbound 911).
+   0.9.22 does not change `voice.js`, so the constant stays 8. A merged
+   `ALLOWED` that does not fit Twilio's 450 character limit is left
+   unchanged and the log says so. A rerun uploads a new function and asset
+   version (the old ones stay unused, like before). A full run uploads only
+   `no-answer`. `voice.js` plays `/no-answer.wav` when the phone sends
+   `en`, which this firmware always does. Older setups may still have
+   `no-answer-ca` and `no-answer-es` from a previous install.
 6. SIP domain `VoiceUrl = https://<env domain>/voice` (POST).
 7. `SipRegistration=true` on that domain, and the same credential list
    mapped under `Auth/Registrations/CredentialListMappings` (skipped if the
@@ -1638,74 +1636,40 @@ at idle as above. Mode C is the only way to hear the dial tone by default.
 
 ### Spoken prompts
 
-The phone speaks nine short sentences (table in Setup), in English, Catalan
-or Spanish (NVS `lang`, the setup page's **Voice language** card). They are
-made offline by `scripts/gen_prompts.py` and committed as raw 16 kHz mono
-16-bit little-endian PCM in `src/prompts/`: `<name>.pcm` English,
-`<name>_ca.pcm` Catalan, `<name>_es.pcm` Spanish (about 1 MB per language,
+The phone speaks nine short sentences (table in Setup), in US English. They
+are made offline by `scripts/gen_prompts.py` and committed as raw 16 kHz mono
+16-bit little-endian PCM in `src/prompts/`: `<name>.pcm` (about 1.2 MB,
 embedded with `EMBED_FILES` in `src/CMakeLists.txt` and
-`board_build.embed_files` in `platformio.ini`; the two lists must match). The
-names stay flat so every embedded symbol is unique
-(`_binary_time_up_ca_pcm_start`). `prompts.c` keeps one clip table per
-language; `prompt_set_lang()` (at boot from NVS, and on every save) picks the
-table, and the audio task looks the clip up when a prompt starts, so one that
-is playing finishes in its own language. The phone never synthesizes
-speech and never fetches audio. The audio task plays a prompt through its own
-FIR interpolator (16 kHz to the earpiece rate, 3x for the 48 kHz handset,
-copied to both channels), one 10 ms block per pass like every other mode, so
-it cannot stall or underrun the earpiece. A prompt starting a call is
-dropped; a handset whose rate is not a multiple of 16 kHz gets tones only.
+`board_build.embed_files` in `platformio.ini`; the two lists must match).
+`prompts.c` keeps one clip table; the audio task looks the clip up when a
+prompt starts. The phone never synthesizes speech and never fetches audio.
+The audio task plays a prompt through its own FIR interpolator (16 kHz to
+the earpiece rate, 3x for the 48 kHz handset, copied to both channels), one
+10 ms block per pass like every other mode, so it cannot stall or underrun
+the earpiece. A prompt starting a call is dropped; a handset whose rate is
+not a multiple of 16 kHz gets tones only.
 
-Voices (each pinned to a revision and sha256 in the script, and each
-trained from scratch on openly licensed recordings, so the generated clips
-can be redistributed with this repo):
-
-| Language | Voice | Training data | Clip license |
-|---|---|---|---|
-| English | [Piper](https://github.com/rhasspy/piper) `en_US-ljspeech-high` | LJ Speech, public domain | public domain |
-| Spanish | Piper `es_ES-carlfm-x_low` | [carlfm01 Spanish speech](https://github.com/carlfm01/my-speech-datasets), public domain | public domain |
-| Catalan | [Matxa-TTS v2 central Catalan](https://huggingface.co/BSC-LT/matxa-tts-v2-ca-central-graphemes) (GPL-3.0) with the WaveNext vocoder (Apache-2.0), speaker "ona" | Catalan Common Voice (CC0), then Festcat (CC BY-SA 3.0 ES) and OpenSLR 69 (CC BY-SA 4.0) | CC BY-SA 3.0 ES |
-
-The Catalan clips (`src/prompts/*_ca.pcm`, `twilio/no_answer_ca.wav`) use
-the Festcat voice "Ona" and are licensed CC BY-SA 3.0 ES, not Apache-2.0:
-voice from the Festcat corpus, Universitat Politecnica de Catalunya
-(https://festcat.talp.cat); speech model Matxa-TTS by the Barcelona
-Supercomputing Center, Projecte Aina and ILENIA. Reuse them under the same
-license, with that credit.
-
-Why these voices: the higher-quality Piper Catalan and Spanish voices are
-fine-tuned from `lessac` (Blizzard research license), and the Aina
-multi-accent Catalan voices (LaFrescat) and the alVoCat vocoder are
-non-commercial only. Do not switch to a voice fine-tuned from `lessac` or
-trained on non-commercial data without checking its model card first. The
-Catalan model has no number or abbreviation expansion: spell those out in
-the phrases.
+The English voice is [Piper](https://github.com/rhasspy/piper)
+`en_US-ljspeech-high`, trained on LJ Speech (public domain). The script pins
+the model revision and sha256. Do not switch to a voice fine-tuned from
+`lessac` (Blizzard research license) without checking its model card first.
 
 Levels: active speech at about -23 dBFS RMS with peaks held at or below
 -7 dBFS, a little under the dial tone (-20 dBFS RMS, -14 dBFS peak) and
 about level with the status tones. The earpiece runs at 100 % volume against
 a child's ear, so keep it there. Speech is slowed a little (length scale
-1.2 English, 1.15 Spanish, 1.1 Catalan) and high-passed at 120 Hz for the small earpiece.
+1.2) and high-passed at 120 Hz for the small earpiece.
 
-To change a sentence, edit its language's `prompts` in `LANGS` in the script
+To change a sentence, edit its `prompts` in `LANGS` in the script
 and run it with only the clips that changed (TTS output varies slightly between runs, so the others
 would change too; listen to the result):
 
 ```
 python3.12 -m venv ~/.venv-piper && ~/.venv-piper/bin/pip install piper-tts
 ~/.venv-piper/bin/python scripts/gen_prompts.py no_answer   # needs ffmpeg on PATH; no names = all
-~/.venv-piper/bin/python scripts/gen_prompts.py --lang ca secret_start
 ```
 
-Another language: add its clips with `scripts/gen_prompts.py`, a
-`PROMPT_LANG_*` value (append, the number is stored in NVS), a table row in
-`prompts.c`, the files to both embed lists, an entry in `LANGS` in
-`twilio/voice.js` and `k_assets` in `twilio_provision.c`, an option on the
-setup page, and a bump of `APP_TW_PROGRAM_VERSION`. Each language costs about
-1 MB of the 8 MB app partition, so about three more fit.
-
-`no_answer` also writes `twilio/no_answer.wav` (and `no_answer_ca.wav`,
-`no_answer_es.wav` for the other languages), the same mastered clip as
+`no_answer` also writes `twilio/no_answer.wav`, the same mastered clip as
 8 kHz mono mu-law WAV (the call's codec, so Twilio does not transcode it),
 which Twilio plays on the call when nobody picks up. Call audio reaches the
 earpiece with no extra gain, so it is as loud as the phone's own copy.
@@ -1826,8 +1790,7 @@ an inbound call, still needs a real handset to confirm (see Known issues).
   `action`, so Twilio asks it again when the dial ends, with
   `DialCallStatus`, while the phone's leg is still up:
   - `no-answer` or `busy` (declined): `<Play>` the public asset
-    `https://<env domain>/no-answer.wav` (or `-ca` / `-es`, see the language
-    header below; "They didn't answer the phone.",
+    `https://<env domain>/no-answer.wav` ("They didn't answer the phone.",
     the phone's own Piper voice, 8 kHz mu-law WAV made by
     `scripts/gen_prompts.py`), `<Pause length="4">`, `<Hangup>`. The pause
     keeps the call past `APP_SHORT_CALL_MS` (5 s) so the phone does not add
@@ -1847,16 +1810,10 @@ an inbound call, still needs a real handset to confirm (see Known issues).
   changes need a redeploy).
 - The phone sends `INVITE sip:<contact number>@<SIP domain>`, so the user
   part is the E.164 number. Every INVITE also carries
-  `X-Kidphone-Lang: en|ca|es` (the prompt language, `APP_SIP_LANG_HEADER`).
-  Twilio hands custom `X-` headers to the Function as
-  `event['SipHeader_X-Kidphone-Lang']`; `voice.js` looks it up without
-  regard to case and treats a missing or unknown value as English. The
-  `<Dial>` action request does not repeat SIP headers, so the action URL
-  carries the language on as `/voice?lang=ca` (Functions merge query
-  parameters into `event`). The language picks the no-answer asset
-  (`/no-answer-ca.wav`, `/no-answer-es.wav`) and the `<Say>` text and
-  `language` (`ca-ES`, `es-ES`) of the fallback lines; echo test mode stays
-  English. A call program older than 0.7.0 ignores the header (English).
+  `X-Kidphone-Lang: en` (`APP_SIP_LANG_HEADER`). `voice.js` is the same
+  program 8 Function as 0.9.21. It reads that header and treats a missing
+  or unknown value as English, so it plays `/no-answer.wav`. The English
+  fallback `<Say>` lines use `en-US`. Echo test mode stays English.
 - All of the above except buying the number, KYC and geo permissions is now
   done by the phone itself (see Twilio provisioning).
 
@@ -2081,12 +2038,12 @@ src/sip.c/.h          minimal SIP UA over UDP: REGISTER, inbound INVITE, outboun
 src/rtp.c/.h          PCMU RTP sender/receiver tasks, jitter buffer, stream buffer to the audio task
 src/usb_audio.c/.h    USB host + UAC driver: hot-plug, descriptor log, format choice, volume/mute
 src/audio_engine.c/.h audio task (core 1): mic jitter ring, modes A-D and CALL, prompt playback, emergency tone, stats
-src/prompts.c/.h      spoken prompt tables (one per language), language setting and play requests (clips embedded from src/prompts/)
-src/prompts/*.pcm     the spoken prompts, 16 kHz mono s16le, made by scripts/gen_prompts.py (<name>.pcm English, <name>_ca.pcm, <name>_es.pcm)
+src/prompts.c/.h      spoken prompt table, English only, and play requests (clips embedded from src/prompts/)
+src/prompts/*.pcm     the spoken prompts, 16 kHz mono s16le, made by scripts/gen_prompts.py
 src/app_config.h      all tunables (assignable and default button and LED GPIOs, block size, volumes, buffers, SIP/RTP ports and timers)
 src/secrets.h         optional developer override (gitignored; template secrets.h.example)
-twilio/voice.js       Twilio Function behind the SIP domain and the phone number (per-phone allowlist, phone-to-phone, inbound PSTN with answerOnBridge, echo test, no-answer sentence in the INVITE's language); embedded and uploaded by provisioning
-twilio/no_answer*.wav "They didn't answer the phone." for Twilio's <Play> in English, Catalan (_ca) and Spanish (_es) (8 kHz mu-law, about 17 KB each, made by scripts/gen_prompts.py); embedded and uploaded as public assets
+twilio/voice.js       Twilio Function behind the SIP domain and the phone number (per-phone allowlist, phone-to-phone, inbound PSTN with answerOnBridge, echo test, no-answer sentence; English when the INVITE says en or omits the language); embedded and uploaded by provisioning
+twilio/no_answer.wav  "They didn't answer the phone." for Twilio's <Play> (8 kHz mu-law, about 17 KB, made by scripts/gen_prompts.py); embedded and uploaded as a public asset
 scripts/gen_prompts.py regenerates src/prompts/*.pcm (and twilio/no_answer.wav) with Piper TTS (offline, developer only); pass clip names to regenerate only those
 web/                  browser flasher page + ESP Web Tools manifest (scripts/build_web_bin.sh, or install-new-phone.bat on Windows)
 install-new-phone.bat/.ps1  Windows: build the browser image, open http://localhost:8000, or USB-flash a COM port

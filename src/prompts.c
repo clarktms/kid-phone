@@ -9,30 +9,27 @@
 static const char *TAG = "prompt";
 
 #if !APP_HW_ADAPTER
-/* src/prompts/<name>.pcm (English) and <name>_ca.pcm / <name>_es.pcm,
- * embedded by src/CMakeLists.txt (EMBED_FILES, no NUL). The adapter build
- * has no room for the clips and does not play them. */
+/* src/prompts/<name>.pcm, embedded by src/CMakeLists.txt (EMBED_FILES, no
+ * NUL). The adapter build has no room for the clips and does not play them. */
 #define CLIP(name)                                                        \
     extern const uint8_t name##_start[] asm("_binary_" #name "_pcm_start"); \
     extern const uint8_t name##_end[] asm("_binary_" #name "_pcm_end");
-#define CLIPS(name) CLIP(name) CLIP(name##_ca) CLIP(name##_es)
-CLIPS(time_up)
-CLIPS(unavailable)
-CLIPS(no_answer)
-CLIPS(no_wifi)
-CLIPS(not_ready)
-CLIPS(cant_call)
-CLIPS(sleep_time)
-CLIPS(secret_start)
-CLIPS(secret_sent)
+CLIP(time_up)
+CLIP(unavailable)
+CLIP(no_answer)
+CLIP(no_wifi)
+CLIP(not_ready)
+CLIP(cant_call)
+CLIP(sleep_time)
+CLIP(secret_start)
+CLIP(secret_sent)
 #endif
 /* The adapter embeds only this clip. The other prompts are left out so the
  * 8 MB flash still holds two OTA slots. */
 #define CLIP(name)                                                        \
     extern const uint8_t name##_start[] asm("_binary_" #name "_pcm_start"); \
     extern const uint8_t name##_end[] asm("_binary_" #name "_pcm_end");
-#define CLIPS(name) CLIP(name) CLIP(name##_ca) CLIP(name##_es)
-CLIPS(approve)
+CLIP(approve)
 #if !APP_HW_ADAPTER
 
 typedef struct {
@@ -40,69 +37,40 @@ typedef struct {
     const uint8_t *start, *end;
 } clip_t;
 
-/* One row per language; sfx is the file suffix (empty for English). */
-#define ROW(id, name, sfx) [id] = {#name, name##sfx##_start, name##sfx##_end}
-#define LANG_CLIPS(sfx)                                         \
-    {                                                           \
-        [PROMPT_NONE] = {"none", NULL, NULL},                   \
-        ROW(PROMPT_TIME_UP, time_up, sfx),                      \
-        ROW(PROMPT_UNAVAILABLE, unavailable, sfx),              \
-        ROW(PROMPT_NO_ANSWER, no_answer, sfx),                  \
-        ROW(PROMPT_NO_WIFI, no_wifi, sfx),                      \
-        ROW(PROMPT_NOT_READY, not_ready, sfx),                  \
-        ROW(PROMPT_CANT_CALL, cant_call, sfx),                  \
-        ROW(PROMPT_SLEEP_TIME, sleep_time, sfx),                \
-        ROW(PROMPT_SECRET_START, secret_start, sfx),            \
-        ROW(PROMPT_SECRET_SENT, secret_sent, sfx),              \
-        ROW(PROMPT_APPROVE, approve, sfx),                      \
-    }
+#define ROW(id, name) [id] = {#name, name##_start, name##_end}
 
-static const clip_t k_clips[PROMPT_LANG_COUNT][PROMPT_COUNT] = {
-    [PROMPT_LANG_EN] = LANG_CLIPS(),
-    [PROMPT_LANG_CA] = LANG_CLIPS(_ca),
-    [PROMPT_LANG_ES] = LANG_CLIPS(_es),
+static const clip_t k_clips[PROMPT_COUNT] = {
+    [PROMPT_NONE] = {"none", NULL, NULL},
+    ROW(PROMPT_TIME_UP, time_up),
+    ROW(PROMPT_UNAVAILABLE, unavailable),
+    ROW(PROMPT_NO_ANSWER, no_answer),
+    ROW(PROMPT_NO_WIFI, no_wifi),
+    ROW(PROMPT_NOT_READY, not_ready),
+    ROW(PROMPT_CANT_CALL, cant_call),
+    ROW(PROMPT_SLEEP_TIME, sleep_time),
+    ROW(PROMPT_SECRET_START, secret_start),
+    ROW(PROMPT_SECRET_SENT, secret_sent),
+    ROW(PROMPT_APPROVE, approve),
 };
 #endif
 
-static const char *const k_lang_codes[PROMPT_LANG_COUNT] = {
-    [PROMPT_LANG_EN] = "en",
-    [PROMPT_LANG_CA] = "ca",
-    [PROMPT_LANG_ES] = "es",
-};
-
 /* Set by the setup server or at boot, read by the audio task when a prompt
- * starts: one atomic int, no lock. */
+ * starts: one atomic int, no lock. The phone speaks English only. */
 static _Atomic int s_lang = PROMPT_LANG_EN;
 
 void prompt_set_lang(prompt_lang_t lang)
 {
-    if ((unsigned)lang >= PROMPT_LANG_COUNT) {
-        lang = PROMPT_LANG_EN;
-    }
-    if (atomic_exchange(&s_lang, lang) != (int)lang) {
-        ESP_LOGI(TAG, "language %s", k_lang_codes[lang]);
+    /* Catalan and Spanish were NVS values 1 and 2. The clips are gone, so
+     * every prompt stays English. */
+    (void)lang;
+    if (atomic_exchange(&s_lang, PROMPT_LANG_EN) != PROMPT_LANG_EN) {
+        ESP_LOGI(TAG, "language en");
     }
 }
 
 prompt_lang_t prompt_lang(void)
 {
-    int l = atomic_load(&s_lang);
-    return (unsigned)l < PROMPT_LANG_COUNT ? (prompt_lang_t)l : PROMPT_LANG_EN;
-}
-
-const char *prompt_lang_code(prompt_lang_t lang)
-{
-    return (unsigned)lang < PROMPT_LANG_COUNT ? k_lang_codes[lang] : k_lang_codes[PROMPT_LANG_EN];
-}
-
-prompt_lang_t prompt_lang_from_code(const char *code)
-{
-    for (int i = 0; code && i < PROMPT_LANG_COUNT; i++) {
-        if (strcmp(code, k_lang_codes[i]) == 0) {
-            return (prompt_lang_t)i;
-        }
-    }
-    return PROMPT_LANG_COUNT;
+    return PROMPT_LANG_EN;
 }
 
 /* Requests are numbered; the prompt is active until the audio task reports
@@ -120,8 +88,7 @@ void prompt_play(prompt_id_t id)
     if (id <= PROMPT_NONE || id >= PROMPT_COUNT) {
         return;
     }
-    ESP_LOGI(TAG, "prompt %s, %s (%" PRIu32 " ms)", k_clips[PROMPT_LANG_EN][id].name, prompt_lang_code(prompt_lang()),
-             prompt_duration_ms(id));
+    ESP_LOGI(TAG, "prompt %s, en (%" PRIu32 " ms)", k_clips[id].name, prompt_duration_ms(id));
     atomic_store(&s_req_id, id);
     atomic_fetch_add(&s_req_seq, 1);
 #endif
@@ -159,7 +126,7 @@ const char *prompt_name(prompt_id_t id)
     };
     return (unsigned)id < PROMPT_COUNT ? names[id] : "?";
 #else
-    return (unsigned)id < PROMPT_COUNT ? k_clips[PROMPT_LANG_EN][id].name : "?";
+    return (unsigned)id < PROMPT_COUNT ? k_clips[id].name : "?";
 #endif
 }
 
@@ -183,13 +150,6 @@ const uint8_t *prompt_clip(prompt_id_t id, size_t *n)
 #if APP_HW_ADAPTER
     const uint8_t *start = approve_start;
     const uint8_t *end = approve_end;
-    if (prompt_lang() == PROMPT_LANG_CA) {
-        start = approve_ca_start;
-        end = approve_ca_end;
-    } else if (prompt_lang() == PROMPT_LANG_ES) {
-        start = approve_es_start;
-        end = approve_es_end;
-    }
     if (id != PROMPT_APPROVE || end <= start) {
         *n = 0;
         return NULL;
@@ -201,7 +161,7 @@ const uint8_t *prompt_clip(prompt_id_t id, size_t *n)
         *n = 0;
         return NULL;
     }
-    const clip_t *c = &k_clips[prompt_lang()][id];
+    const clip_t *c = &k_clips[id];
     *n = (size_t)(c->end - c->start) / 2;
     return c->start;
 #endif

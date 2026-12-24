@@ -11,6 +11,7 @@
 #include "boot_fmt.h"
 #include "call_allow.h"
 #include "pin_choice.h"
+#include "prompts.h"
 #include "ringtone.h"
 #include "ring_sine_mp3.h"
 
@@ -558,6 +559,15 @@ int main(void)
     expect(used == 2 && strcmp(detail, "pc") == 0, "exc 0 is omitted");
     used = boot_fmt_exc(detail, sizeof(detail), 2, 29);
     expect(strstr(detail, "exc 29") && strstr(detail, "store prohibited"), "exc appended");
+    strcpy(detail, "pc");
+    used = boot_fmt_exc(detail, sizeof(detail), 2, 1070294832u);
+    expect(used == 2 && strcmp(detail, "pc") == 0, "watchdog stack word is not an exception cause");
+    expect(prompt_lang_from_code("en") == PROMPT_LANG_EN, "English language code");
+    expect(prompt_lang_from_code("ca") == PROMPT_LANG_EN, "saved Catalan loads as English");
+    expect(prompt_lang_from_code("es") == PROMPT_LANG_EN, "saved Spanish loads as English");
+    expect(prompt_lang_from_code("fr") == PROMPT_LANG_COUNT, "unknown language is rejected");
+    expect(prompt_lang_from_code(NULL) == PROMPT_LANG_COUNT, "missing language is rejected");
+    expect(strcmp(prompt_lang_code(PROMPT_LANG_CA), "en") == 0, "retired language is reported as English");
     test_ringtones();
     if (g_fail) {
         fprintf(stderr, "%d failed\n", g_fail);

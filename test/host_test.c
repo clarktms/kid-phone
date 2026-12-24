@@ -544,6 +544,9 @@ static void test_ringtones(void)
 
 int main(void)
 {
+    expect(APP_JB_PRIME_FRAMES == 3, "playout still primes at 60 ms");
+    expect(APP_JB_MAX_FRAMES >= 15, "jitter buffer holds a 300 ms burst");
+    expect(APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRAMES, "prime fits in the jitter buffer");
     test_targets();
     test_match();
     test_merge();

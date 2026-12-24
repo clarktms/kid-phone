@@ -22,11 +22,17 @@ static const char *TAG = "rtp";
 
 #define PT_PCMU         0
 #define ULAW_SILENCE    0xFF
-#define JB_SLOTS        16   /* power of two, > APP_JB_MAX_FRAMES */
+#define JB_SLOTS        32   /* power of two, > APP_JB_MAX_FRAMES */
 #define TX_SB_BYTES     (RTP_FRAME_BYTES * 4)
+/* After a burst, skip one queued frame every this many played frames until
+ * depth is back near the prime level. Slow enough that speech stays intact. */
+#define JB_CATCHUP_DEPTH  (APP_JB_PRIME_FRAMES + 4)
+#define JB_CATCHUP_EVERY  8
 
-_Static_assert(APP_JB_MAX_FRAMES < JB_SLOTS, "APP_JB_MAX_FRAMES must be < 16");
+_Static_assert(APP_JB_MAX_FRAMES < JB_SLOTS, "APP_JB_MAX_FRAMES must be < JB_SLOTS");
+_Static_assert((JB_SLOTS & (JB_SLOTS - 1)) == 0, "JB_SLOTS must be a power of two");
 _Static_assert(APP_JB_PRIME_FRAMES >= 1 && APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRAMES, "bad jitter buffer prime");
+_Static_assert(APP_JB_MAX_FRAMES >= 15, "jitter buffer must hold a 300 ms burst");
 
 static int s_sock = -1;
 static StreamBufferHandle_t s_tx_sb;
@@ -77,6 +83,7 @@ static struct {
     uint32_t ssrc;
     /* stats, reset every period */
     uint32_t rx, late, dup, lost, underruns, dropped;
+    uint8_t catchup;    /* frames played since the last latency walk-back skip */
 } J;
 
 static void jb_reset_locked(void)
@@ -87,6 +94,7 @@ static void jb_reset_locked(void)
     J.have_base = false;
     J.playing = false;
     J.offset = 0;
+    J.catchup = 0;
 }
 
 /* Frames buffered from play_seq up to the newest received (0 if none ahead). */
@@ -127,11 +135,11 @@ static void jb_push(uint32_t ssrc, uint16_t seq, const uint8_t *p, size_t n)
     if ((int16_t)(uint16_t)(seq - J.max_seq) > 0) {
         J.max_seq = seq;
     }
-    /* Too deep: drop the oldest frames so latency stays bounded. */
-    while (jb_depth_locked() > APP_JB_MAX_FRAMES) {
+    /* Too deep: drop the oldest frames so latency stays bounded. Leave the
+     * frame the audio task is in the middle of; the next pull finishes it. */
+    while (jb_depth_locked() > APP_JB_MAX_FRAMES && J.offset == 0) {
         J.slot[J.play_seq % JB_SLOTS].valid = false;
         J.play_seq++;
-        J.offset = 0;
         J.dropped++;
     }
     if ((int16_t)(uint16_t)(seq - J.play_seq) >= 0) {
@@ -166,7 +174,23 @@ void rtp_audio_rx_pull(uint8_t *out, size_t n)
             /* Nothing ahead at a frame boundary: re-prime. */
             J.playing = false;
             J.underruns++;
+            J.catchup = 0;
             continue;
+        }
+        /* A burst leaves the buffer deep. Walk latency back toward the prime
+         * level so the next Wi-Fi stall still has headroom, without dumping
+         * a block of frames the way the old 120 ms cap did. */
+        if (J.offset == 0 && jb_depth_locked() > JB_CATCHUP_DEPTH) {
+            if (++J.catchup >= JB_CATCHUP_EVERY) {
+                J.catchup = 0;
+                J.slot[J.play_seq % JB_SLOTS].valid = false;
+                J.play_seq++;
+                if (jb_depth_locked() == 0) {
+                    continue;
+                }
+            }
+        } else if (J.offset == 0) {
+            J.catchup = 0;
         }
         jb_slot_t *s = &J.slot[J.play_seq % JB_SLOTS];
         bool ok = s->valid && s->seq == J.play_seq;
@@ -189,6 +213,12 @@ void rtp_audio_rx_pull(uint8_t *out, size_t n)
             s->valid = false;
             J.play_seq++;
             J.offset = 0;
+            /* A burst may have arrived while this frame was playing. */
+            while (jb_depth_locked() > APP_JB_MAX_FRAMES) {
+                J.slot[J.play_seq % JB_SLOTS].valid = false;
+                J.play_seq++;
+                J.dropped++;
+            }
         }
     }
     taskEXIT_CRITICAL(&s_jb_mux);

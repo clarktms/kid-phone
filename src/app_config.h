@@ -276,10 +276,13 @@
 #define APP_RTP_LOCAL_PORT      10000
 
 /* Receive jitter buffer, in 20 ms PCMU frames. Playout starts once PRIME
- * frames are buffered (and again after an underrun); above MAX the oldest
- * frames are dropped to keep latency bounded. Must be < 16. */
+ * frames are buffered (and again after an underrun), so normal latency stays
+ * about 60 ms. MAX is the burst headroom: a 150-300 ms Wi-Fi stall delivers
+ * that many frames at once, and a 120 ms cap dropped the oldest of them.
+ * After a burst the buffer walks back toward PRIME so the next stall still
+ * has room. MAX must stay below JB_SLOTS in rtp.c. */
 #define APP_JB_PRIME_FRAMES     3
-#define APP_JB_MAX_FRAMES       6
+#define APP_JB_MAX_FRAMES       16
 
 /* If the audio task supplies nothing for this long during a call (no
  * handset), the RTP sender emits a silence frame so the NAT pinhole stays open. */

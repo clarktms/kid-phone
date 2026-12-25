@@ -2,6 +2,8 @@
 
 ![Finished pink 10-button Kid Phone on a desk, with glowing illuminated buttons and a matching pink handset](docs/assets/hero.jpg)
 
+**[3D Print Files (MakerWorld)](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610)** · **[Live guide](https://kidphone.clarktms.com)**
+
 A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated buttons. Pick up the handset, press a lit button, and the phone calls that person through **your own Twilio account**. There is no cell plan, no screen, and no app for the child. Parents set who can call, when the phone is awake, and how long a call can last.
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
@@ -29,7 +31,7 @@ Firmware on this branch is **0.9.23**. License: [Apache 2.0](LICENSE).
 
 **Print files:** [MakerWorld listing](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610)
 
-**PLA filament:** [Amazon](https://link.amazon/B0cs2iALX)
+**PLA filament:** [Amazon](https://link.amazon/B0gTLHvIe)
 
 **Translucent PLA filament (for illuminated button caps/light pipes):** [Amazon](https://link.amazon/B0c67GP6j)
 
@@ -57,10 +59,10 @@ Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That f
 | Hook limit switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon](https://link.amazon/B0a8yXJSr) |
 | Dial PCB (optional) | 2-layer ring board, Gerbers in [`hardware/dial-board/fab/`](hardware/dial-board/fab/). Series resistors are 100 Ω on the board. | Order from the Gerbers, or skip the PCB and wire buttons by hand |
 | USB-C panel extender | Panel-mount USB-C if the case uses extenders. | [Amazon](https://link.amazon/B02cOikKm) |
-| M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B0cs2iALX) |
+| M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B0fo6tgY9) |
 | Metric screw kit | Assorted metric machine screws for the case and board. | [Amazon](https://link.amazon/B0btDpgG5) |
 | Heat-set insert kit | Case inserts. Match the insert size in the MakerWorld print files. | [Amazon](https://link.amazon/B0bMQIluI) |
-| PLA filament | For the optional printed 10-button case. | [Amazon](https://link.amazon/B0cs2iALX) |
+| PLA filament | For the optional printed 10-button case. | [Amazon](https://link.amazon/B0gTLHvIe) |
 | Translucent PLA filament (for illuminated button caps/light pipes) | Lets the button LEDs show through printed caps or light pipes. | [Amazon](https://link.amazon/B0c67GP6j) |
 | JST-XH 4-pin connectors (button wires) | Button wiring. | [Amazon](https://link.amazon/B05sJdv42) |
 | JST-XH 2-pin connectors (ground wires) | Ground wiring. | [Amazon](https://link.amazon/B0a8hJBfH) |
@@ -82,7 +84,7 @@ A first build can start with four buttons and no hook or speaker. Lights are opt
 | Flux | Helps solder flow on pads and leads. | [Amazon](https://link.amazon/B0gacixH0) |
 | Solder wick | Cleanup for bridges and extra solder. | [Amazon](https://link.amazon/B0dN3O5gT) |
 | Tip tinner | Keeps the iron tip tinned. | [Amazon](https://link.amazon/B0236cPW9) |
-| Heat-set insert tips | Iron tips for installing heat-set inserts. | [Amazon](https://www.amazon.com/dp/B0FD6Q18KJ) |
+| Heat-set insert tips | Iron tips for installing heat-set inserts. | [Amazon](https://link.amazon/B0dVYL8dG) |
 
 ### Vintage phone VoIP adapter (`voip-adapter`)
 

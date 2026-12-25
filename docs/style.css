@@ -642,11 +642,17 @@ details.panel .details-body {
   flex: 1;
 }
 
+.installer-card > esp-web-install-button,
+.installer-card > .installer-btn {
+  margin-top: auto;
+}
+
 .installer-btn {
   width: 100%;
-  margin-top: 6px;
   cursor: pointer;
   font: inherit;
+  min-height: 84px;
+  text-align: center;
 }
 
 .installer-btn-update {

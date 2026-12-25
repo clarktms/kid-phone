@@ -41,6 +41,11 @@
  *                          password); the current connection is kept
  *   POST /api/wifi/remove  {ssid, confirm}: forget one; the network the phone
  *                          is on needs confirm: true, the last one is refused
+ *   GET  /api/ota/check    fetch the public firmware manifest; {current_version,
+ *                          latest_version, update_available, bin_url}
+ *   POST /api/ota/install  start a Wi-Fi download into the inactive OTA slot
+ *   GET  /api/ota/status   {state, progress_pct, bytes_written, total_bytes,
+ *                          error, current_version}
  *
  *   GET  /log              recent firmware log (same lines as the serial port)
  *   GET  /api/log?since=   {"seq", "gap", "text"} bytes after since

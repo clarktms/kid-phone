@@ -2,7 +2,7 @@
  *   gcc -std=c11 -Wall -Wextra -Werror -I src -I components/g711/include \
  *       -o /tmp/kidphone_host_test test/host_test.c src/call_allow.c src/ringtone.c \
  *       src/ring_mp3.c src/pin_choice.c src/boot_fmt.c src/rtp_plc.c \
- *       components/g711/g711.c -lm && /tmp/kidphone_host_test
+ *       src/fw_version.c components/g711/g711.c -lm && /tmp/kidphone_host_test
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +11,7 @@
 #include "app_config.h"
 #include "boot_fmt.h"
 #include "call_allow.h"
+#include "fw_version.h"
 #include "pin_choice.h"
 #include "g711.h"
 #include "prompts.h"
@@ -678,6 +679,15 @@ int main(void)
     expect(prompt_lang_from_code(NULL) == PROMPT_LANG_COUNT, "missing language is rejected");
     expect(strcmp(prompt_lang_code(PROMPT_LANG_CA), "en") == 0, "retired language is reported as English");
     test_ringtones();
+    expect(fw_version_cmp("0.9.24", "0.9.23") > 0, "0.9.24 newer than 0.9.23");
+    expect(fw_version_cmp("0.9.10", "0.9.9") > 0, "0.9.10 newer than 0.9.9");
+    expect(fw_version_cmp("0.9.24", "0.9.24") == 0, "same version");
+    expect(fw_version_cmp("0.9.23", "0.9.24") < 0, "older version");
+    expect(fw_version_cmp("1.0.0", "0.9.99") > 0, "major wins");
+    int maj = 0, min = 0, pat = 0;
+    expect(fw_version_parse("0.9.24", &maj, &min, &pat) && maj == 0 && min == 9 && pat == 24, "parse 0.9.24");
+    expect(!fw_version_parse("0.9", &maj, &min, &pat), "reject short version");
+    expect(!fw_version_parse("0.9.24-dirty", &maj, &min, &pat), "reject suffix");
     if (g_fail) {
         fprintf(stderr, "%d failed\n", g_fail);
         return 1;

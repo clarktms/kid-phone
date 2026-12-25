@@ -2427,6 +2427,9 @@ static esp_err_t h_firmware(httpd_req_t *req)
     if (secret_active()) {
         return send_msg(req, "409 Conflict", false, "A secret is being recorded. Try again when it has been sent.");
     }
+    if (ota_remote_busy()) {
+        return send_msg(req, "409 Conflict", false, "An update is already running.");
+    }
     char err[192];
     err[0] = '\0';
     const esp_err_t e = ota_write_request(req, err, sizeof(err));
@@ -2440,6 +2443,83 @@ static esp_err_t h_firmware(httpd_req_t *req)
         health_restart("ota");
     }
     return sent;
+}
+
+static void ota_check_json(httpd_req_t *req, const ota_check_t *c, const char *status)
+{
+    cJSON *o = cJSON_CreateObject();
+    const bool ok = c->error[0] == '\0';
+    cJSON_AddBoolToObject(o, "ok", ok);
+    cJSON_AddStringToObject(o, "current_version", c->current_version);
+    cJSON_AddStringToObject(o, "latest_version", c->latest_version);
+    cJSON_AddBoolToObject(o, "update_available", c->update_available);
+    cJSON_AddStringToObject(o, "bin_url", c->bin_url);
+    if (!ok) {
+        cJSON_AddStringToObject(o, "error", c->error);
+    }
+    send_json(req, status, o);
+}
+
+static esp_err_t h_ota_check(httpd_req_t *req)
+{
+    if (!host_only(req)) {
+        return ESP_OK;
+    }
+    ota_check_t c;
+    const esp_err_t e = ota_check_update(&c);
+    if (e == ESP_OK) {
+        ota_check_json(req, &c, "200 OK");
+        return ESP_OK;
+    }
+    const char *status = (e == ESP_ERR_INVALID_STATE) ? "409 Conflict" : "503 Service Unavailable";
+    if (!c.error[0]) {
+        snprintf(c.error, sizeof(c.error), "Could not check for an update.");
+    }
+    ota_check_json(req, &c, status);
+    return ESP_OK;
+}
+
+static esp_err_t h_ota_install(httpd_req_t *req)
+{
+    if (!post_ok(req) || !call_is_idle(req)) {
+        return ESP_OK;
+    }
+    if (twilio_provision_running()) {
+        return send_msg(req, "409 Conflict", false, "Setup is running. Try again when it has finished.");
+    }
+    if (secret_active()) {
+        return send_msg(req, "409 Conflict", false, "A secret is being recorded. Try again when it has been sent.");
+    }
+    /* Drain the JSON body so a keep-alive client can send the next request. */
+    if (req->content_len > 0) {
+        char *body = read_body(req);
+        free(body);
+    }
+    char err[160];
+    err[0] = '\0';
+    const esp_err_t e = ota_start_install(err, sizeof(err));
+    if (e != ESP_OK) {
+        const char *status = e == ESP_ERR_INVALID_STATE ? "409 Conflict" : "503 Service Unavailable";
+        return send_msg(req, status, false, err[0] ? err : "The update did not start.");
+    }
+    return send_msg(req, "202 Accepted", true, "Installing. Leave this page open.");
+}
+
+static esp_err_t h_ota_status(httpd_req_t *req)
+{
+    if (!host_only(req)) {
+        return ESP_OK;
+    }
+    ota_remote_status_t st;
+    ota_remote_status(&st);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "state", ota_remote_state_name(st.state));
+    cJSON_AddNumberToObject(o, "progress_pct", st.progress_pct);
+    cJSON_AddNumberToObject(o, "bytes_written", (double)st.bytes_written);
+    cJSON_AddNumberToObject(o, "total_bytes", (double)st.total_bytes);
+    cJSON_AddStringToObject(o, "error", st.error);
+    cJSON_AddStringToObject(o, "current_version", st.current_version);
+    return send_json(req, "200 OK", o);
 }
 
 static bool backup_passwords(httpd_req_t *req)
@@ -2783,13 +2863,14 @@ static void start_mdns(void)
 
 void setup_server_start(void)
 {
+    ota_remote_init();
     start_mdns();
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = APP_HTTP_PORT;
     cfg.stack_size = APP_HTTP_STACK;
     cfg.max_open_sockets = 5;
-    cfg.max_uri_handlers = 48; /* 40 registered */
+    cfg.max_uri_handlers = 48; /* 43 registered */
     cfg.lru_purge_enable = true;
     cfg.core_id = 0;
     httpd_handle_t srv = NULL;
@@ -2827,6 +2908,9 @@ void setup_server_start(void)
         {.uri = "/api/wifi/add", .method = HTTP_POST, .handler = h_wifi_add},
         {.uri = "/api/wifi/remove", .method = HTTP_POST, .handler = h_wifi_remove},
         {.uri = "/api/firmware", .method = HTTP_POST, .handler = h_firmware},
+        {.uri = "/api/ota/check", .method = HTTP_GET, .handler = h_ota_check},
+        {.uri = "/api/ota/install", .method = HTTP_POST, .handler = h_ota_install},
+        {.uri = "/api/ota/status", .method = HTTP_GET, .handler = h_ota_status},
         {.uri = "/api/backup", .method = HTTP_GET, .handler = h_backup_get},
         {.uri = "/api/backup", .method = HTTP_POST, .handler = h_backup_post},
         {.uri = "/log", .method = HTTP_GET, .handler = h_log_page},

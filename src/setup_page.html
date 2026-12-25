@@ -145,6 +145,8 @@ nav.tabs button { margin: 0; padding: 8px 12px; background: var(--card); color: 
 nav.tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .pane-off { display: none; }
 main > section.card { scroll-margin-top: 64px; }
+.ota-bar { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 10px 0 0; }
+.ota-bar > i { display: block; height: 100%; width: 0; background: var(--accent); }
 </style>
 </head>
 <body>
@@ -469,10 +471,18 @@ main > section.card { scroll-margin-top: 64px; }
 
   <section class="card" id="c-update">
     <h2>Update firmware</h2>
-    <p>This phone is running <b id="fw-ver">...</b>. To update it and keep Wi-Fi, Twilio, the people on the buttons, bedtime and uploaded sounds, choose the <b>firmware.bin</b> file from a PlatformIO build (<span class="small">.pio/build/esp32s3/firmware.bin</span>). The phone checks the file, installs it and restarts. If the new software never comes up on Wi-Fi, the phone switches back to this version.</p>
-    <p class="hint">Use that firmware.bin file. The browser installer is a different download, and this page will not accept it. Installing from the browser installer wipes the saved settings. A call has to be finished first. The first update onto this version, from older software, is done once from USB so the phone can gain the second firmware slot. After that, this page is the way to update.</p>
-    <label for="fw-file">Firmware file</label>
+    <p>This phone is running <b id="fw-ver">...</b>. Settings stay: Wi-Fi, Twilio, the people on the buttons, bedtime and uploaded sounds. If the new software never comes up on Wi-Fi, the phone switches back to this version.</p>
+    <button type="button" id="b-ota-check">Check for Update</button>
+    <p class="hint" id="ota-check-msg"></p>
+    <button type="button" id="b-ota-install" class="hidden">Install Update</button>
+    <div id="ota-prog" class="hidden">
+      <div class="ota-bar" aria-hidden="true"><i id="ota-bar-fill"></i></div>
+      <p class="hint" id="ota-prog-msg"></p>
+    </div>
+    <p class="hint">A call has to be finished first. The first update onto 0.9.24 from older software is one last firmware.bin upload, or a USB flash. After that, Check for Update is the usual way.</p>
+    <label for="fw-file">Or choose a firmware.bin file</label>
     <input id="fw-file" type="file" accept=".bin,application/octet-stream">
+    <p class="hint">Use the firmware.bin from a PlatformIO build (<span class="small">.pio/build/esp32s3/firmware.bin</span>). The browser installer is a different download, and this page will not accept it. Installing from the browser installer wipes the saved settings.</p>
     <button type="button" id="b-fw" disabled>Update firmware</button>
     <p class="hint" id="fw-msg"></p>
   </section>
@@ -660,6 +670,10 @@ let emDirty = false; /* emergency presses edited, not saved yet */
 let bedDirty = false, bedSig = null; /* bedtime edited, not saved yet / what the form was loaded from */
 let resetting = false; /* factory reset sent: stop polling, the phone is going away */
 let fwBusy = false;
+let otaBusy = false; /* check or install in progress */
+let otaInstallReady = false;
+let otaPollTimer = null;
+let otaLatest = "";
 let pinRows = null; /* [{button, lamp}] being edited, lamp -1 = no light */
 let pinDirty = false, pinSig = null; /* pins edited, not saved yet / what the rows were loaded from */
 let secDirty = false, secSig = null; /* secret message settings edited / what the form was loaded from */
@@ -1092,7 +1106,10 @@ function render() {
       $("preboot-log").textContent = (j && j.text) ? j.text : "(nothing kept from before this boot)";
     }).catch(() => { $("preboot-log").textContent = "Could not load it."; });
   }
-  if (!fwBusy) $("b-fw").disabled = (st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
+  const callBusy = st.call && st.call.state !== "IDLE";
+  if (!fwBusy) $("b-fw").disabled = callBusy || otaBusy || !$("fw-file").files.length;
+  if ($("b-ota-check")) $("b-ota-check").disabled = otaBusy;
+  if ($("b-ota-install")) $("b-ota-install").disabled = otaBusy || callBusy || !otaInstallReady;
   const set = st.settings || {};
   const mm = $("maxmin");
   if (set.max_call_minutes && document.activeElement !== mm && !mmDirty) mm.value = set.max_call_minutes;
@@ -2296,9 +2313,135 @@ $("b-bk-in").addEventListener("click", async () => {
   $("bk-msg").textContent = (j && j.message) || "Settings restored.";
   kick();
 });
+function setOtaProgress(pct, text) {
+  show("ota-prog", true);
+  const n = Math.max(0, Math.min(100, pct || 0));
+  $("ota-bar-fill").style.width = n + "%";
+  $("ota-prog-msg").textContent = text || "";
+}
+
+function stopOtaPoll() {
+  clearTimeout(otaPollTimer);
+  otaPollTimer = null;
+}
+
+async function waitForPhoneBack() {
+  setOtaProgress(100, "Rebooting...");
+  resetting = true;
+  clearTimeout(pollTimer);
+  const started = Date.now();
+  let sawDown = false;
+  while (Date.now() - started < 120000) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const r = await api("/api/status");
+      if (r.ok && r.j && r.j.firmware) {
+        if (sawDown) {
+          location.reload();
+          return;
+        }
+        continue;
+      }
+      sawDown = true;
+    } catch (e) {
+      sawDown = true;
+    }
+  }
+  resetting = false;
+  otaBusy = false;
+  setOtaProgress(100, "The phone is taking longer than usual to come back. Open this page again in a minute.");
+}
+
+let otaStatusFails = 0;
+async function pollOtaStatus() {
+  let r;
+  try { r = await api("/api/ota/status"); } catch (e) {
+    otaStatusFails++;
+    if (otaStatusFails >= 3) {
+      waitForPhoneBack();
+      return;
+    }
+    otaPollTimer = setTimeout(pollOtaStatus, 1000);
+    return;
+  }
+  otaStatusFails = 0;
+  const j = r.j || {};
+  if (j.state === "downloading") {
+    const pct = j.progress_pct || 0;
+    setOtaProgress(pct, "Downloading... " + pct + "%");
+    otaPollTimer = setTimeout(pollOtaStatus, 500);
+    return;
+  }
+  if (j.state === "rebooting") {
+    waitForPhoneBack();
+    return;
+  }
+  otaBusy = false;
+  stopOtaPoll();
+  if (j.state === "error") {
+    setOtaProgress(0, j.error || "The update failed.");
+    $("ota-check-msg").textContent = j.error || "The update failed.";
+    $("b-ota-install").disabled = !otaInstallReady;
+    $("b-ota-check").disabled = false;
+    return;
+  }
+}
+
+$("b-ota-check").addEventListener("click", async () => {
+  if (otaBusy) return;
+  otaBusy = true;
+  otaInstallReady = false;
+  $("b-ota-check").disabled = true;
+  $("b-ota-install").classList.add("hidden");
+  $("ota-check-msg").textContent = "Checking...";
+  show("ota-prog", false);
+  let r;
+  try { r = await api("/api/ota/check"); } catch (e) { r = {ok: false, j: {}}; }
+  otaBusy = false;
+  $("b-ota-check").disabled = false;
+  const j = r.j || {};
+  if (!r.ok || j.error) {
+    $("ota-check-msg").textContent = j.error || "Could not check for an update.";
+    return;
+  }
+  const cur = j.current_version || (st && st.firmware) || "";
+  const latest = j.latest_version || "";
+  otaLatest = latest;
+  if (j.update_available) {
+    otaInstallReady = true;
+    $("ota-check-msg").textContent = "Update available: " + cur + " → " + latest;
+    $("b-ota-install").classList.remove("hidden");
+    $("b-ota-install").disabled = st && st.call && st.call.state !== "IDLE";
+  } else {
+    $("ota-check-msg").textContent = "Up to date (" + (cur || latest) + ")";
+  }
+});
+
+$("b-ota-install").addEventListener("click", async () => {
+  if (st && st.call && st.call.state !== "IDLE") {
+    $("ota-check-msg").textContent = "Hang up the call first.";
+    return;
+  }
+  otaBusy = true;
+  $("b-ota-install").disabled = true;
+  $("b-ota-check").disabled = true;
+  $("b-fw").disabled = true;
+  setOtaProgress(0, "Downloading... 0%");
+  let r;
+  try { r = await api("/api/ota/install", {}); } catch (e) { r = {ok: false, j: {}}; }
+  if (!r.ok) {
+    otaBusy = false;
+    $("b-ota-check").disabled = false;
+    $("b-ota-install").disabled = false;
+    setOtaProgress(0, (r.j && r.j.error) || "The update did not start.");
+    return;
+  }
+  pollOtaStatus();
+});
+
 $("fw-file").addEventListener("change", () => {
   $("fw-msg").textContent = "";
-  if (!fwBusy) $("b-fw").disabled = (st && st.call && st.call.state !== "IDLE") || !$("fw-file").files.length;
+  if (!fwBusy) $("b-fw").disabled = (st && st.call && st.call.state !== "IDLE") || otaBusy || !$("fw-file").files.length;
 });
 $("b-fw").addEventListener("click", async () => {
   const f = $("fw-file").files[0];
@@ -2309,6 +2452,8 @@ $("b-fw").addEventListener("click", async () => {
   }
   fwBusy = true;
   $("b-fw").disabled = true;
+  $("b-ota-check").disabled = true;
+  $("b-ota-install").disabled = true;
   $("fw-msg").textContent = "Uploading. This takes a minute. Leave this page open.";
   let res, j = {};
   try {
@@ -2318,6 +2463,7 @@ $("b-fw").addEventListener("click", async () => {
   if (!res || !res.ok) {
     fwBusy = false;
     $("b-fw").disabled = false;
+    $("b-ota-check").disabled = false;
     $("fw-msg").textContent = (j && j.error) || "The update did not start.";
     return;
   }

@@ -4,22 +4,24 @@ A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
 
-Firmware on this branch is **0.9.22**. License: [Apache 2.0](LICENSE).
+Firmware on this branch is **0.9.23**. License: [Apache 2.0](LICENSE).
 
 ## What’s new in this fork
 
 - **Inbound and outbound calls** through Twilio, including several kid phones on one Twilio account. One kid phone can call another by that phone’s name (`kidphone-` plus six hex digits) with no phone-network hop.
 - **Calling modes** on the setup page:
-  - **Kid mode** (the default): only the people on the buttons. Bedtime and each person’s calling hours stay in force.
+  - **Kid mode** (the default): the people on the buttons. Bedtime and each person’s calling hours stay in force. Two optional checkboxes, both off until a parent turns them on, let Kid mode also use **Calls allowed**:
+    - **Allow inbound calls on approved list**: a number on Calls allowed can ring this phone. Buttons still ring. Anyone else is still declined.
+    - **Allow outbound calls on approved list**: a number on Calls allowed can be dialled. Buttons still call their own numbers. Bedtime still applies.
+    Those extras are how a parent can allow more than the ten case buttons without leaving Kid mode. Calls allowed holds up to eight extra numbers.
   - **Advanced: approved numbers are set on this page**: buttons plus the **Calls allowed** list.
   - **Advanced: approved numbers are set on this page, and the phone can add a number**: an unlisted outgoing call asks first. The handset says the number is not on the approved list; press 1 to add it, or 2 to call once.
   - **Full phone**: any incoming and outgoing call.
 - **Opt-in 911.** Off until a parent turns **Allow 911 calls** on. When it is on, 911 works in every mode, including bedtime. Twilio may need an emergency address on the account.
+- **US 10-digit dialing.** A 10-digit US number such as `5555550100` or `(555) 555-0100` is stored and matched as `+1` plus those digits. That applies to button contacts, **Calls allowed**, portal dialing, and VoIP adapter dialing. A leading `1` is not required. Dashes, spaces, dots, and parentheses are ignored.
 - **Tabbed web portal** at `http://kidphone.local/` (or the phone’s IP address): Status, Calls, Sound, Hardware, and Setup. From there a parent sets contacts, schedules, bedtime, secret messages, pin mapping, Wi-Fi, over-the-air firmware updates, and crash or watchdog diagnostics.
 - **Custom GPIO pins** for buttons, lights, the hook switch, and the ringer, with safe defaults that stay off the octal-PSRAM pins (GPIO 33–37).
 - **Optional VoIP adapter** build (`voip-adapter`) for hiding inside a vintage rotary or touch-tone analog phone: Seeed XIAO ESP32S3, ES8311 codec, and a Silvertel AG1171 SLIC.
-
-On this firmware, a saved phone number still needs a country code (`+15555550100`). The VoIP adapter already treats a 10-digit US number as `+1` plus those digits when the analog phone dials.
 
 ## 3D-printed enclosure
 
@@ -146,7 +148,7 @@ In the Twilio Console, buy one number that can make and receive calls. A trial a
 
 On the setup page:
 
-1. Fill in who each button calls. Example: `+15555550100`. Another kid phone is its name, such as `kidphone-a1b2c3`, copied from that phone’s **This phone** line.
+1. Fill in who each button calls. A US number can be `5555550100`, `(555) 555-0100`, or `+15555550100`. Another kid phone is its name, such as `kidphone-a1b2c3`, copied from that phone’s **This phone** line.
 2. Paste the **Account SID** and **Auth Token**.
 3. Leave **This Twilio account is only for these phones** off unless the account is only for these phones. Leave **Allow calls that have no caller-ID attestation** on so landlines can still ring.
 4. Press **Connect**. Setup takes about a minute. It creates the SIP login, the call program, and registration.
@@ -157,12 +159,12 @@ Twilio’s published US rates change. As a rough guide from the project notes: a
 
 ### 4. Contacts, hours, bedtime, and pins
 
-- **Calls:** names, numbers, per-person calling hours, calling mode, Calls allowed, 911, call length, and the optional “keep pressing to call anyway” emergency count.
+- **Calls:** names, numbers, per-person calling hours, calling mode, the Kid-mode approved-list checkboxes, Calls allowed, 911, call length, and the optional “keep pressing to call anyway” emergency count.
 - **Sound:** ringtone, volume, uploaded WAV or MP3 (only audio you have the right to use), and secret-message email.
 - **Hardware:** button and light pins, hook, ringer, mic boost, Wi-Fi power, and the 10-button preset.
 - **Setup:** Twilio, firmware update, settings backup, Wi-Fi networks (up to five), and factory reset.
 
-Kid mode is the right default for a young child. Bedtime is off until you turn it on (the page offers 19:30 to 07:00 as a starting window). Until the clock syncs, bedtime is not applied.
+Kid mode is the right default for a young child. Leave the two approved-list checkboxes off unless you want Calls allowed numbers in Kid mode. Bedtime is off until you turn it on (the page offers 19:30 to 07:00 as a starting window). Until the clock syncs, bedtime is not applied. In Kid mode, bedtime still applies when an approved-list number is dialled.
 
 ### 5. Update firmware over the air
 

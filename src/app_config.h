@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.22"
+#define APP_VERSION             "0.9.23"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -276,10 +276,21 @@
 #define APP_RTP_LOCAL_PORT      10000
 
 /* Receive jitter buffer, in 20 ms PCMU frames. Playout starts once PRIME
- * frames are buffered (and again after an underrun); above MAX the oldest
- * frames are dropped to keep latency bounded. Must be < 16. */
+ * frames are buffered, so a clean call stays about 60 ms. Each underrun
+ * raises that target by one frame, up to PRIME_MAX, and a clean stretch
+ * walks it back down. MAX is the burst headroom: a 150-300 ms Wi-Fi stall
+ * delivers that many frames at once. After a burst the buffer skips a quiet
+ * frame when it can, and a loud frame if none appears soon, so latency
+ * drains without chopping speech on every skip. MAX must stay below
+ * JB_SLOTS in rtp.c. */
 #define APP_JB_PRIME_FRAMES     3
-#define APP_JB_MAX_FRAMES       6
+#define APP_JB_PRIME_MAX_FRAMES 6
+#define APP_JB_PRIME_DECAY_FRAMES 600 /* 12 s of clean 20 ms frames */
+#define APP_JB_MAX_FRAMES       16
+#define APP_JB_PLC_MAX_FRAMES   2    /* conceal at most 40 ms, then silence */
+#define APP_JB_CATCHUP_SLACK    2    /* drain once depth is above prime+slack */
+#define APP_JB_CATCHUP_WAIT     12   /* drop a loud frame if no pause in ~240 ms */
+#define APP_JB_QUIET_MEAN_ABS   400  /* mean |sample| below this is a pause */
 
 /* If the audio task supplies nothing for this long during a call (no
  * handset), the RTP sender emits a silence frame so the NAT pinhole stays open. */
@@ -313,8 +324,13 @@
  * schedules and secret emails) is about 14 KB. */
 #define APP_HTTP_MAX_BODY       20480
 
-/* Twilio provisioning task. TLS + JSON parsing need a big stack. */
+/* Twilio provisioning task. TLS + JSON parsing need a big stack. The stack
+ * lives in PSRAM: NVS writes from that task run on the internal nvsio helper
+ * (config_store), because a flash write turns the cache off. */
 #define APP_PROV_STACK          16384
+/* Internal-RAM helper that performs NVS writes for tasks whose stack is in
+ * PSRAM. Same size as the HTTP server stack, which already saves contacts. */
+#define APP_NVS_STACK           8192
 #define APP_PROV_HTTP_TIMEOUT_MS 20000
 /* Twilio requests that fail in transport, or get 429 / 5xx, are tried up to
  * this many times in all, waiting APP_PROV_RETRY_MS, 2x, 4x between tries
@@ -373,7 +389,8 @@
  *   8  (2026-12-22, 0.9.21): outbound 911 is allowed for an authenticated
  *      phone. The phone itself still places that call only when 911 is
  *      turned on. Full phone is gaa.
- *      0.9.22 does not change voice.js, so this stays 8. */
+ *      0.9.22 does not change voice.js, so this stays 8.
+ *      0.9.23 does not change voice.js, so this stays 8. */
 #define APP_TW_PROGRAM_VERSION  8
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the

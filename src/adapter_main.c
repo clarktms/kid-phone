@@ -24,6 +24,7 @@
 #include "secret.h"
 #include "setup_server.h"
 #include "sip.h"
+#include "twilio_provision.h"
 #include "status_led.h"
 #include "wifi.h"
 
@@ -91,6 +92,7 @@ void app_main(void)
     ESP_LOGI(TAG, "voip adapter %s", APP_VERSION);
     ESP_LOGI(TAG, "XIAO ESP32S3, ES8311, AG1171. Log is USB CDC because GPIO43/44 are I2S.");
     config_store_init();
+    twilio_provision_init();
     health_init();
     prompt_set_lang((prompt_lang_t)config_lang());
     wifi_start();

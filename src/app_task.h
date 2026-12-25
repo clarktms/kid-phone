@@ -7,9 +7,10 @@
 /*
  * Task stacks. xTaskCreate sends any stack larger than
  * CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL to PSRAM. A task that calls NVS or
- * the flash (ringer, provisioning, the setup server) has to keep its stack
+ * the flash itself (ringer, nvsio, the setup server) has to keep its stack
  * in internal RAM: those calls turn the cache off, and a stack in PSRAM
- * faults. The TCB stays internal either way. These tasks run until reset,
+ * faults. Provisioning keeps its stack in PSRAM and hands NVS writes to
+ * nvsio. The TCB stays internal either way. These tasks run until reset,
  * so the stack and TCB are not freed.
  */
 static inline BaseType_t app_task_create(TaskFunction_t fn, const char *name, uint32_t stack_bytes, void *arg,

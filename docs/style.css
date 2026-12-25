@@ -614,6 +614,80 @@ details.panel .details-body {
   border-color: var(--accent);
 }
 
+.installer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 14px;
+}
+
+.installer-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px 18px 16px;
+}
+
+.installer-card h4,
+.advanced-build h4 {
+  margin: 0 0 8px;
+  font-family: var(--display);
+  font-size: 1.05rem;
+}
+
+.installer-card p {
+  color: var(--muted);
+  flex: 1;
+}
+
+.installer-btn {
+  width: 100%;
+  margin-top: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.installer-btn-update {
+  background: var(--copper);
+}
+
+.installer-btn-update:hover {
+  background: #9a4826;
+  color: #fff;
+}
+
+esp-web-install-button {
+  display: block;
+  --esp-tools-button-color: var(--accent);
+  --esp-tools-button-text-color: #fff;
+  --esp-tools-button-border-radius: 999px;
+}
+
+.installer-fallback {
+  display: block;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: var(--text);
+}
+
+.installer-note {
+  color: var(--muted);
+}
+
+.advanced-build {
+  margin-top: 18px;
+}
+
+@media (max-width: 860px) {
+  .installer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 pre,
 code {
   font-family: var(--mono);

@@ -3,6 +3,7 @@ name: Deploy GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -11,8 +12,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -25,7 +26,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
       - name: Cache PlatformIO
         uses: actions/cache@v4
@@ -36,13 +36,46 @@ jobs:
             platformio-${{ runner.os }}-
 
       - name: Install PlatformIO
-        run: pip install platformio
+        run: |
+          python -m pip install platformio
+          echo "python=$(command -v python)"
+          echo "pio=$(command -v pio)"
+          pio --version
 
       - name: Build ESP32-S3 firmware
         run: pio run -e esp32s3
 
       - name: Build browser installer images
-        run: scripts/build_web_bin.sh --out-dir docs/firmware
+        run: |
+          # pip install platformio puts pio in the setup-python environment,
+          # not in ~/.platformio/penv. Pass the tools that are actually on PATH.
+          export PIO="$(command -v pio)"
+          export PY="$(command -v python || command -v python3)"
+          if [ -z "${PIO}" ] || [ -z "${PY}" ]; then
+            echo "pio or python was not found on PATH after pip install platformio" >&2
+            exit 1
+          fi
+          ESPTOOL=""
+          for candidate in \
+            "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" \
+            "$HOME/.platformio/packages"/tool-esptoolpy@*/esptool.py \
+            "$HOME/.platformio/packages/tool-esptool/esptool.py"
+          do
+            if [ -f "$candidate" ]; then
+              ESPTOOL="$candidate"
+              break
+            fi
+          done
+          if [ -z "$ESPTOOL" ]; then
+            echo "esptool.py was not found under $HOME/.platformio/packages" >&2
+            ls -la "$HOME/.platformio/packages" >&2 || true
+            exit 1
+          fi
+          export ESPTOOL
+          echo "PIO=$PIO"
+          echo "PY=$PY"
+          echo "ESPTOOL=$ESPTOOL"
+          scripts/build_web_bin.sh --out-dir docs/firmware
 
       - name: Verify Pages files
         run: |
@@ -82,6 +115,7 @@ jobs:
           path: docs
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:

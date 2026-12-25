@@ -56,6 +56,8 @@ find_python() {
     printf '%s\n' "$HOME/.platformio/penv/bin/python"
   elif command -v python3 >/dev/null 2>&1; then
     command -v python3
+  elif command -v python >/dev/null 2>&1; then
+    command -v python
   else
     echo "python not found (set PY=...)" >&2
     exit 1
@@ -63,14 +65,23 @@ find_python() {
 }
 
 find_esptool() {
+  local candidate
   if [ -n "${ESPTOOL:-}" ]; then
     printf '%s\n' "$ESPTOOL"
-  elif [ -f "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" ]; then
-    printf '%s\n' "$HOME/.platformio/packages/tool-esptoolpy/esptool.py"
-  else
-    echo "esptool not found at $HOME/.platformio/packages/tool-esptoolpy/esptool.py (set ESPTOOL=...)" >&2
-    exit 1
+    return
   fi
+  for candidate in \
+    "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" \
+    "$HOME/.platformio/packages"/tool-esptoolpy@*/esptool.py \
+    "$HOME/.platformio/packages/tool-esptool/esptool.py"
+  do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  echo "esptool not found under $HOME/.platformio/packages (set ESPTOOL=...)" >&2
+  exit 1
 }
 
 DO_BUILD=0

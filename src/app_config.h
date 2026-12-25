@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.24"
+#define APP_VERSION             "1.0.1"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -399,7 +399,8 @@
  *      turned on. Full phone is gaa.
  *      0.9.22 does not change voice.js, so this stays 8.
  *      0.9.23 does not change voice.js, so this stays 8.
- *      0.9.24 does not change voice.js, so this stays 8. */
+ *      0.9.24 does not change voice.js, so this stays 8.
+ *      1.0.1 does not change voice.js, so this stays 8. */
 #define APP_TW_PROGRAM_VERSION  8
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the

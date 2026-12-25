@@ -226,7 +226,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "0.9.23"
+#define APP_VERSION             "0.9.24"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */
@@ -320,6 +320,14 @@
  * xTaskCreate keeps it in internal RAM. The handlers call NVS and OTA. */
 #define APP_HTTP_PORT           80
 #define APP_HTTP_STACK          8192
+/* Public firmware site. The phone fetches the update manifest and app image
+ * over HTTPS with the certificate bundle (no leaf pinning, no secrets). */
+#define APP_OTA_HOST            "kidphone.clarktms.com"
+#define APP_OTA_FIRMWARE_BASE   "https://kidphone.clarktms.com/firmware/"
+#define APP_OTA_MANIFEST_URL    "https://kidphone.clarktms.com/firmware/manifest-update.json"
+/* TLS + OTA flash writes. Internal RAM: a flash write turns the cache off,
+ * so this stack cannot live in PSRAM. Created on the first check or install. */
+#define APP_OTA_STACK           16384
 /* Largest request body: a full contact list (CFG_MAX_CONTACTS slots with
  * schedules and secret emails) is about 14 KB. */
 #define APP_HTTP_MAX_BODY       20480
@@ -390,7 +398,8 @@
  *      phone. The phone itself still places that call only when 911 is
  *      turned on. Full phone is gaa.
  *      0.9.22 does not change voice.js, so this stays 8.
- *      0.9.23 does not change voice.js, so this stays 8. */
+ *      0.9.23 does not change voice.js, so this stays 8.
+ *      0.9.24 does not change voice.js, so this stays 8. */
 #define APP_TW_PROGRAM_VERSION  8
 /* Header on a Twilio <Dial><Sip> that names the real caller (another kid
  * phone, or the PSTN number). The From Twilio shows the callee is often the

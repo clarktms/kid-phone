@@ -1,5 +1,7 @@
 # Kid Phone
 
+![Finished pink 10-button Kid Phone on a desk, with glowing illuminated buttons and a matching pink handset](docs/assets/hero.jpg)
+
 A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated buttons. Pick up the handset, press a lit button, and the phone calls that person through **your own Twilio account**. There is no cell plan, no screen, and no app for the child. Parents set who can call, when the phone is awake, and how long a call can last.
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
@@ -26,6 +28,10 @@ Firmware on this branch is **0.9.23**. License: [Apache 2.0](LICENSE).
 ## 3D-printed enclosure
 
 **Print files:** `TODO: Add MakerWorld link`
+
+**PLA filament:** [Amazon](https://link.amazon/B0cs2iALX)
+
+**Translucent PLA filament (for illuminated button caps/light pipes):** [Amazon](https://link.amazon/B0c67GP6j)
 
 The printed 10-button case is optional. Stock firmware still starts with four buttons until a parent presses **Use the 10-button case wiring** on the Hardware tab.
 
@@ -54,12 +60,16 @@ Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That f
 | M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B0cs2iALX) |
 | Metric screw kit | Assorted metric machine screws for the case and board. | [Amazon](https://link.amazon/B0btDpgG5) |
 | Heat-set insert kit | Case inserts. Treat insert size as subject to the print files once they are published. | [Amazon](https://link.amazon/B0bMQIluI) |
+| PLA filament | For the optional printed 10-button case. | [Amazon](https://link.amazon/B0cs2iALX) |
+| Translucent PLA filament (for illuminated button caps/light pipes) | Lets the button LEDs show through printed caps or light pipes. | [Amazon](https://link.amazon/B0c67GP6j) |
 | JST-XH 4-pin connectors (button wires) | Button wiring. | [Amazon](https://link.amazon/B05sJdv42) |
 | JST-XH 2-pin connectors (ground wires) | Ground wiring. | [Amazon](https://link.amazon/B0a8hJBfH) |
 | Dupont connector kit (speaker) | Speaker wiring. | [Amazon](https://link.amazon/B02gZJq9Z) |
 | Extra wire (switch connector) | Hook and switch leads. | [Amazon](https://link.amazon/B01cST1dP) |
 | Heat shrink tubing | Insulate soldered joints. | [Amazon](https://link.amazon/B07Avkqbl) |
-| USB-C power | A charger and a **data** USB-C cable for the first flash. Charge-only cables cannot flash. | [Amazon — TODO: add affiliate link](#) |
+| USB-C power cable | A **data** USB-C cable for the first flash. Charge-only cables cannot flash. | [Amazon](https://link.amazon/B04a6W9JA) |
+| USB-C wall charger | Powers the phone after setup. Use the COM USB-C port. | [Amazon](https://link.amazon/B0bCGiRd6) |
+| Non-slip pads for bottom of phone (Gorilla pads) | Keeps the printed case from sliding on a desk. | [Amazon](https://link.amazon/B09QKVktg) |
 
 A first build can start with four buttons and no hook or speaker. Lights are optional: a button with no light still calls.
 

@@ -2,7 +2,7 @@
 
 ![Finished pink 10-button Kid Phone on a desk, with glowing illuminated buttons and a matching pink handset](docs/assets/hero.jpg)
 
-**[3D Print Files (MakerWorld)](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610)** · **[Live guide](https://kidphone.clarktms.com)**
+**[3D Print Files (MakerWorld)](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610)** · **[Live guide](https://kidphone.clarktms.com)** · **[Browser installer](https://kidphone.clarktms.com/install.html)** · **[Download kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin)**
 
 A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated buttons. Pick up the handset, press a lit button, and the phone calls that person through **your own Twilio account**. There is no cell plan, no screen, and no app for the child. Parents set who can call, when the phone is awake, and how long a call can last.
 
@@ -161,7 +161,7 @@ On Windows, `install-new-phone.bat` builds the browser installer image for a new
 
 If the upload cannot connect, hold **BOOT**, tap **RST**, release BOOT, and try again. Plug the cable into **COM**, not the handset USB port.
 
-A browser install from this repo (`scripts/build_web_bin.sh`, then Chrome or Edge on `http://localhost:8000`) also works. That path **wipes saved settings**. Use it for a first install, not for an everyday update. This fork does not yet publish its own GitHub Pages installer; Allan’s installer at [allanbinder.github.io/kid-phone](https://allanbinder.github.io/kid-phone/) flashes the upstream project, not this fork.
+The published browser installer is at [https://kidphone.clarktms.com/install.html](https://kidphone.clarktms.com/install.html). For a manual portal upload, download [kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin). A local browser install from this repo (`scripts/build_web_bin.sh`, then Chrome or Edge on `http://localhost:8000`) also works. That path **wipes saved settings**. Use it for a first install, not for an everyday update. Allan’s installer at [allanbinder.github.io/kid-phone](https://allanbinder.github.io/kid-phone/) flashes the upstream project, not this fork.
 
 ### 2. Join Wi-Fi and open the portal
 
@@ -199,7 +199,7 @@ Kid mode is the right default for a young child. Leave the two approved-list che
 
 On a phone already running 0.9.24, open the setup page, tap **Check for Update**, then **Install Update**. The phone downloads the current app image from [kidphone.clarktms.com](https://kidphone.clarktms.com/firmware/manifest-update.json) and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.
 
-A phone still on 0.9.23 or older needs one last **Update firmware** upload of `.pio/build/esp32s3/firmware.bin` (or `voip-adapter`’s `firmware.bin` for the adapter), or a USB flash. After that, the one-tap buttons are enough. The page still accepts that firmware.bin as a fallback, and it rejects the browser-installer image.
+A phone still on 0.9.23 or older needs one last **Update firmware** upload of [kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin) (the same app image as a PlatformIO `.pio/build/esp32s3/firmware.bin`, or `voip-adapter`’s `firmware.bin` for the adapter), or a USB flash. After that, the one-tap buttons are enough. The page still accepts that firmware.bin as a fallback, and it rejects the browser-installer image. The browser installer itself is at [https://kidphone.clarktms.com/install.html](https://kidphone.clarktms.com/install.html).
 
 A USB `pio run -t upload` also keeps settings. Holding **BOOT** for 10 seconds, or **Factory reset** on the page, erases them.
 

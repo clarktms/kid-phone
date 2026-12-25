@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kid Phone — a screen-free Wi-Fi landline for kids</title>
+  <meta name="description" content="Kid Phone is a screen-free Wi-Fi landline for kids, built on ESP32-S3 and Twilio, with parent controls, bedtime, schedules, and an optional vintage-phone VoIP adapter.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">KP</span>
+        Kid Phone
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="install.html">Install &amp; Setup</a>
+        <a class="nav-github" href="https://github.com/clarktms/kid-phone">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="kicker">Maker project · Firmware 0.9.23</p>
+          <h1>A screen-free Wi-Fi landline for kids</h1>
+          <p class="lede">Kid Phone is an ESP32-S3 telephone with a USB handset and lit buttons. A child picks up, presses a person, and the call goes through your own Twilio account. Parents set who can call, bedtime, and calling hours. There is no cell plan, no screen, and no app for the child. An optional VoIP adapter can hide inside a vintage rotary or touch-tone phone.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="install.html">Install &amp; Setup Guide</a>
+            <a class="btn btn-secondary" href="https://github.com/clarktms/kid-phone">View on GitHub</a>
+          </div>
+          <div class="meta-row">
+            <span class="chip">Apache 2.0</span>
+            <span class="chip">Fork of AllanBinder/kid-phone</span>
+            <span class="chip">ESP32-S3 + Twilio</span>
+          </div>
+        </div>
+        <figure class="photo-frame">
+          <img src="assets/hero.jpg" alt="Finished Kid Phone with the handset on the cradle" width="1200" height="900" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+          <figcaption class="photo-fallback">Photo coming soon — finished Kid Phone</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="why">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Why build it</h2>
+          <p>A real handset, a short list of people, and parent controls that stay on the home network. The child gets a phone that feels like a phone.</p>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <div class="icon-dot" aria-hidden="true">1</div>
+            <h3>Screen-free and kid-safe</h3>
+            <p>No apps, no browser, and no cell plan. The child uses a handset and buttons. The parent setup page lives on the home Wi-Fi only.</p>
+          </article>
+          <article class="card">
+            <div class="icon-dot" aria-hidden="true">2</div>
+            <h3>Parent-controlled calling</h3>
+            <p>Kid mode starts with the people on the buttons. Bedtime and each person’s calling hours stay in force. Optional Kid-mode checkboxes can also use the Calls allowed list.</p>
+          </article>
+          <article class="card">
+            <div class="icon-dot" aria-hidden="true">3</div>
+            <h3>Inbound, outbound, and phone-to-phone</h3>
+            <p>Twilio handles regular calls in both directions. One kid phone can call another by that phone’s name, such as <code>kidphone-a1b2c3</code>, with no phone-network hop.</p>
+          </article>
+          <article class="card">
+            <div class="icon-dot" aria-hidden="true">4</div>
+            <h3>Tabbed web portal and OTA updates</h3>
+            <p>Open <code>http://kidphone.local/</code> for Status, Calls, Sound, Hardware, and Setup. Firmware can be updated over the air from that page.</p>
+          </article>
+          <article class="card">
+            <div class="icon-dot" aria-hidden="true">5</div>
+            <h3>Optional vintage-phone adapter</h3>
+            <p>The <code>voip-adapter</code> build fits a Seeed XIAO ESP32S3, ES8311 codec, and Silvertel AG1171 SLIC inside a rotary or touch-tone analog phone.</p>
+          </article>
+          <article class="card">
+            <div class="icon-dot" aria-hidden="true">6</div>
+            <h3>Starts small</h3>
+            <p>A first build can use four buttons and no hook or speaker. The printed 10-button case is optional. Stock firmware stays on four buttons until a parent applies the case wiring.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="photos">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Project photos</h2>
+          <p>These frames are ready for build photos. Drop files into <code>docs/assets/</code> using the names in that folder’s README.</p>
+        </div>
+        <div class="gallery">
+          <figure>
+            <div class="photo-frame">
+              <img src="assets/photo-1.jpg" alt="Front of the Kid Phone showing the dial and handset" width="1200" height="900" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — front dial and handset</div>
+            </div>
+            <figcaption>Front dial and handset</figcaption>
+          </figure>
+          <figure>
+            <div class="photo-frame">
+              <img src="assets/photo-2.jpg" alt="Inside of the Kid Phone showing wiring and the dial PCB" width="1200" height="900" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — inside wiring and PCB</div>
+            </div>
+            <figcaption>Inside wiring / PCB</figcaption>
+          </figure>
+          <figure>
+            <div class="photo-frame">
+              <img src="assets/photo-3.jpg" alt="Kid Phone web setup portal on a computer" width="1200" height="900" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — web setup portal</div>
+            </div>
+            <figcaption>Web setup portal</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="steps">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>How the build works</h2>
+          <p>Five high-level steps. The <a href="install.html">Install &amp; Setup</a> page has the full walkthrough, pin tables, and flashing commands.</p>
+        </div>
+        <div class="steps">
+          <article class="step">
+            <div class="step-num">1</div>
+            <div>
+              <h3>Print the enclosure</h3>
+              <p>Print the 10-button case if you want it. The case is optional. Check the dial-board 1:1 PDF against the printed dial before ordering boards.</p>
+            </div>
+          </article>
+          <article class="step">
+            <div class="step-num">2</div>
+            <div>
+              <h3>Gather parts</h3>
+              <p>You need an ESP32-S3 N16R8 board, a USB telephone handset, buttons, and a data USB-C cable. The ringer amp, speaker, hook switch, and dial PCB are optional extras.</p>
+            </div>
+          </article>
+          <article class="step">
+            <div class="step-num">3</div>
+            <div>
+              <h3>Wire the buttons, handset, and ringer</h3>
+              <p>Buttons go from GPIO to GND. The handset plugs into the native USB port after the USB-OTG pad is bridged. The 10-button case uses the Hardware-tab preset.</p>
+            </div>
+          </article>
+          <article class="step">
+            <div class="step-num">4</div>
+            <div>
+              <h3>Flash firmware and connect Wi-Fi</h3>
+              <p>Flash with PlatformIO or a local browser installer, then send 2.4 GHz Wi-Fi over the USB cable with Improv Serial. Open the portal at <code>kidphone.local</code>.</p>
+            </div>
+          </article>
+          <article class="step">
+            <div class="step-num">5</div>
+            <div>
+              <h3>Connect Twilio and add family numbers</h3>
+              <p>Buy one Twilio voice number, paste the Account SID and Auth Token, and save who each button calls. A US number such as <code>5555550100</code> is stored as <code>+1</code> plus those digits.</p>
+            </div>
+          </article>
+        </div>
+        <p class="cta-row" style="margin-top: 18px;">
+          <a class="btn btn-primary" href="install.html">Full Install &amp; Setup walkthrough</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="required">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>What’s required</h2>
+          <p>Print files, a parts list for the 10-button phone, and a short note on the monthly Twilio cost.</p>
+        </div>
+
+        <article class="panel print-card">
+          <h3>3D print files</h3>
+          <p>The printed 10-button case is optional. Stock firmware still starts with four buttons until a parent presses <strong>Use the 10-button case wiring</strong> on the Hardware tab.</p>
+          <p><strong>Print files:</strong> <a href="#">TODO: Add MakerWorld link</a></p>
+          <ul>
+            <li>The dial PCB in <a href="https://github.com/clarktms/kid-phone/tree/main/hardware/dial-board">hardware/dial-board/</a> has five unplated 2.7 mm holes. They take M2.5 screws; M2 also fits. The printed part does not have to use those holes.</li>
+            <li>Case fasteners, heat-set inserts, and printed bolts are not specified yet. Treat any insert size as subject to the MakerWorld files once they are published.</li>
+            <li>Print the dial-board <a href="https://github.com/clarktms/kid-phone/blob/main/hardware/dial-board/fit-test/dial-board-1to1.pdf">1:1 PDF</a> at 100% and check it against the printed dial before ordering boards.</li>
+          </ul>
+        </article>
+
+        <article class="panel">
+          <h3>Parts list (BOM) — 10-button Kid Phone</h3>
+          <p>Placeholder links are ready for affiliate URLs. Replace <code>Amazon — TODO</code> with the real product link.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Part</th>
+                  <th>Notes</th>
+                  <th>Buy</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>ESP32-S3 development board with octal PSRAM</td>
+                  <td>DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: <strong>COM</strong> for flashing and power, <strong>USB/OTG</strong> for the handset.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>USB telephone handset</td>
+                  <td>USB Audio Class, typically a LIXADA retro handset (“AB17X USB Audio”). Plug it into the native <strong>USB</strong> port.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>MAX98357A I2S amplifier</td>
+                  <td>Optional ringer and speakerphone. VIN wants a real 5 V supply.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>8 Ω speaker</td>
+                  <td>Ringer and speakerphone.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>10 illuminated buttons</td>
+                  <td>The dial PCB is drawn for SZBUHNA 12×12 mm switches with white LEDs. Hand-soldered.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>Hook switch</td>
+                  <td>Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC).</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>Dial PCB (optional)</td>
+                  <td>2-layer ring board. Gerbers are in <a href="https://github.com/clarktms/kid-phone/tree/main/hardware/dial-board/fab">hardware/dial-board/fab/</a>. Series resistors are 100 Ω on the board.</td>
+                  <td>Order from the Gerbers, or skip the PCB and wire buttons by hand</td>
+                </tr>
+                <tr>
+                  <td>Wiring, fasteners, inserts</td>
+                  <td>Dupont or JST-XH jumpers, USB-C panel extenders if the case uses them, M2 / M2.5 screws. Insert size is still open.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+                <tr>
+                  <td>USB-C power</td>
+                  <td>A charger and a <strong>data</strong> USB-C cable for the first flash. Charge-only cables cannot flash.</td>
+                  <td><a href="#">Amazon — TODO</a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">A first build can start with four buttons and no hook or speaker. Lights are optional: a button with no light still calls.</p>
+
+          <details class="panel">
+            <summary>Optional parts for a rotary or touch-tone analog phone (<code>voip-adapter</code>)</summary>
+            <div class="details-body">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Part</th>
+                      <th>Notes</th>
+                      <th>Buy</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Seeed XIAO ESP32S3</td>
+                      <td>8 MB flash. This image logs over USB CDC because GPIO 43 and 44 are codec I2S.</td>
+                      <td><a href="#">Amazon — TODO</a></td>
+                    </tr>
+                    <tr>
+                      <td>ES8311 + NS4150B audio board</td>
+                      <td>Codec and speaker amp for the analog line. Firmware comments note that NS4150B gain and line level still need a bench check.</td>
+                      <td><a href="#">Amazon — TODO</a></td>
+                    </tr>
+                    <tr>
+                      <td>Silvertel AG1171 SLIC</td>
+                      <td>Talk battery, ring, and hook detect for a plain analog phone.</td>
+                      <td><a href="#">Amazon — TODO</a></td>
+                    </tr>
+                    <tr>
+                      <td>Perfboard, headers, USB-C</td>
+                      <td>Enough to hide the adapter inside the phone shell.</td>
+                      <td><a href="#">Amazon — TODO</a></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+
+          <p class="disclosure"><strong>Amazon Associates disclosure:</strong> Kid Phone is a participant in the Amazon Services LLC Associates Program, an affiliate advertising program designed to provide a means for sites to earn advertising fees by advertising and linking to Amazon.com. As an Amazon Associate, this project may earn from qualifying purchases. If you buy through affiliate links on this page, the project may earn a small commission at no extra cost to you.</p>
+        </article>
+
+        <article class="panel">
+          <h3>Ongoing cost</h3>
+          <p>Twilio’s published US rates change. As a rough guide from the project notes: about <strong>$1.15 a month</strong> for the number, plus a few cents a minute for calls. Kid-phone-to-kid-phone calls skip the phone-network charge.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <h2>Credits and license</h2>
+        <p>This repository is a fork of <a href="https://github.com/AllanBinder/kid-phone">AllanBinder/kid-phone</a>. Allan’s original toddler phone calls family over Twilio, with a browser installer and a parent setup page. His build guide is still a useful starting point: <a href="https://muonsortes.com/toddler-phone">muonsortes.com/toddler-phone</a>.</p>
+        <p>This fork adds inbound calling, calling modes, the tabbed portal, pin mapping, the 10-button dial PCB, and the VoIP adapter build. Firmware on this site is <strong>0.9.23</strong>.</p>
+        <p>Licensed under the <a href="https://github.com/clarktms/kid-phone/blob/main/LICENSE">Apache License 2.0</a>, the same license as the upstream repository.</p>
+      </div>
+      <div>
+        <h3>Project links</h3>
+        <p><a href="install.html">Install &amp; Setup</a></p>
+        <p><a href="https://github.com/clarktms/kid-phone">clarktms/kid-phone on GitHub</a></p>
+        <p><a href="https://github.com/clarktms/kid-phone/blob/main/README.md">README</a> · <a href="https://github.com/clarktms/kid-phone/blob/main/WIRING.md">Wiring notes</a></p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

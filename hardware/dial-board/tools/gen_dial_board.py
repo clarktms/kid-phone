@@ -46,18 +46,20 @@ PEG_IN = -4.1         # local -X, on the LED axis, lands on r = 24.9
 # Dial sketch origin. Board (0, 0) is DXF (DXF_OX, DXF_OY).
 DXF_OX, DXF_OY = 7.5, 20.0
 
-# Clockwise from the top. Button 10 is also silkscreened "0".
+# Clockwise from the top, matching the 3D-printed dial face.
+# Face order is counter-clockwise: 2 at 12 o'clock, then 1, 0, 9, ...
+# Button 10 is also silkscreened "0".
 BUTTONS = [
-    (1, 90.0),
-    (2, 54.0),
-    (3, 18.0),
-    (4, -18.0),
-    (5, -54.0),
-    (6, -90.0),
-    (7, -126.0),
-    (8, -162.0),
-    (9, 162.0),
-    (10, 126.0),
+    (2, 90.0),
+    (1, 54.0),
+    (10, 18.0),
+    (9, -18.0),
+    (8, -54.0),
+    (7, -90.0),
+    (6, -126.0),
+    (5, -162.0),
+    (4, 162.0),
+    (3, 126.0),
 ]
 
 # Firmware preset Clark types on the setup page. Factory firmware is still
@@ -71,11 +73,11 @@ LED_GPIO = {1: 10, 2: 11, 3: 12, 4: 13, 5: 14, 6: 38, 7: 39, 8: 40, 9: 41, 10: 4
 # clockwise end in front-view math, because the back view is mirrored.
 # J6 (2-pin, both pins GND) shares the J2 tab, on its front-view clockwise side.
 PAIRS = (
-    (1, 2, 72.0, "J1"),
-    (3, 4, 0.0, "J2"),
-    (5, 6, -72.0, "J3"),
-    (7, 8, -144.0, "J4"),
-    (9, 10, 144.0, "J5"),
+    (2, 1, 72.0, "J1"),
+    (10, 9, 0.0, "J2"),
+    (8, 7, -72.0, "J3"),
+    (6, 5, -144.0, "J4"),
+    (4, 3, 144.0, "J5"),
 )
 PIN_R = 17.20         # pin-row radius. The latch side of the housing points inward;
                       # this keeps that silk inside the tab, not in the hole.
@@ -122,14 +124,14 @@ C_PAD_SZ = (1.00, 1.45)
 
 # Buttons next to the tongue are routed on the front copper only. The rest
 # ride a back-copper arc. Filled in once lane count is known.
-DIRECT_CCW = {3}
-DIRECT_CW = {4}
+DIRECT_CCW = {10}
+DIRECT_CW = {9}
 
 # M2.5 clearance (M2 still passes). 5 mm keepout is the screw-head area.
 # Buttons are every 36°, so a hole in every gap would be 36° apart and the
 # screw head would land on a switch. Every other gap is 72° and misses the
-# buttons. Five of those, including math 0° (3 o'clock, between buttons 3
-# and 4), go all the way around. The sockets sit on the inner tabs, not
+# buttons. Five of those, including math 0° (3 o'clock, between buttons 10
+# and 9), go all the way around. The sockets sit on the inner tabs, not
 # out here.
 MOUNT_R = 35.60
 MOUNT_D = 2.70
@@ -902,12 +904,12 @@ def _slot_y():
 # Spine x for the tongue, keyed by button. The first six rows climb toward the
 # top of the header and have to stay inside the circle; the last four drop
 # below the neck where the tongue is wider.
-_TONGUE_X = {2: 14.25, 1: 13.91, 10: 13.57, 9: 13.23, 3: 12.89, 4: 12.55,
-             8: 15.10, 7: 15.55, 6: 16.00, 5: 16.45}
+_TONGUE_X = {1: 14.25, 2: 13.91, 3: 13.57, 4: 13.23, 10: 12.89, 9: 12.55,
+             5: 15.10, 6: 15.55, 7: 16.00, 8: 16.45}
 
 # Inner-lane runs: (radius, drop angle). Shared by the LED and button nets.
-_LANE = {1: (21.62, 100.0), 10: (21.26, 136.0), 9: (20.90, 172.0),
-         6: (21.62, -80.0), 7: (21.26, -115.5), 8: (20.90, -151.5)}
+_LANE = {2: (21.62, 100.0), 3: (21.26, 136.0), 4: (20.90, 172.0),
+         7: (21.62, -80.0), 6: (21.26, -115.5), 5: (20.90, -151.5)}
 
 
 def _rpt(a, r):
@@ -969,7 +971,7 @@ def build_routes(model):
     # The two rim buttons run around the outside. They drop down to their row
     # at the outer edge, clear of the buttons beside the neck, then run
     # straight in along the row.
-    for n, sign, da in ((2, 1, 63.0), (5, -1, -44.0)):
+    for n, sign, da in ((1, 1, 63.0), (8, -1, -44.0)):
         dy = dive_y[n]
         end = _rpt(sign * 12, 36.9)
         gate = (end[0], dy)
@@ -979,9 +981,9 @@ def build_routes(model):
         # one millimetre further out.
         btn_ring[n] = [btnpad(n), _rpt(da, 31.2)] + tail
 
-    # Buttons 3 and 4 sit on the neck. Their traces stay just inside the rim
+    # Buttons 10 and 9 sit on the neck. Their traces stay just inside the rim
     # drop and just outside the inner arcs, then run along their own row.
-    for n, side, x_led, x_btn in ((3, 1, 21.6, 20.6), (4, -1, 21.6, 20.6)):
+    for n, side, x_led, x_btn in ((10, 1, 21.6, 20.6), (9, -1, 21.6, 20.6)):
         dy = dive_y[n]
         led_ring[n] = [resistor(n), (x_led, side * 11.0), (x_led, dy),
                        (spine_x[n], dy)]
@@ -1038,6 +1040,8 @@ def route(model) -> dict:
     bcu = []
     vias = []
     headers = {pad["net"]: pad for pad in model["header_pads"]}
+    # Clockwise button of the J2 pair: its LED arc has to stop short of J2.
+    j2_cw = next(b for _a, b, _gap, ref in PAIRS if ref == "J2")
 
     def add(bucket, net, pts):
         for a, b in _polyline(pts):
@@ -1066,10 +1070,10 @@ def route(model) -> dict:
         ga = _ang(*gate)
         lane = math.hypot(*gate)
         # J2 sits to the counter-clockwise side of its gap, so both of its
-        # LED pins are on button 3's side of the shared lane. Button 4's arc
-        # would ride that circle straight through button 3's trace. Stop it
-        # short and cross the tab to the pin instead.
-        if n == 4:
+        # LED pins are on the neck-CCW button's side of the shared lane.
+        # The neck-CW button's arc would ride that circle straight through
+        # that trace. Stop it short and cross the tab to the pin instead.
+        if n == j2_cw:
             stop = 3.0
             stop_pt = (lane * math.cos(rad(stop)), lane * math.sin(rad(stop)))
             add(fcu, "LED%d" % n, around + _arc(lane, ga, stop)[1:] + [
@@ -1624,7 +1628,8 @@ def write_pcb(model, routed, path: Path):
             _smd_pad(cf, pad["num"], pad["lx"], 0.0, C_PAD_SZ[0], C_PAD_SZ[1], net(pad["net"]), paste=False)
 
         # Button number just outside the body, on the outward side.
-        # Order is BUTTONS: clockwise from 12 o'clock. Edit that table to renumber.
+        # Order is BUTTONS: clockwise from 12 o'clock, matching the printed face.
+        # Edit BUTTONS and PAIRS together, then regenerate.
         num_x, num_y = world(ang, 5.4, 7.9)
         label = "10" if n == 10 else str(n)
         _add_text(board, pcbnew.F_SilkS, label, num_x, num_y, ang - 90, 1.0, 0.15)
@@ -1655,7 +1660,7 @@ def write_pcb(model, routed, path: Path):
             raise SystemExit("%s is not on the bottom" % fp.GetReference())
 
     # 12 o'clock mark, matching the DXF +Y (top pocket). Arrow on the axis,
-    # words in the gap so they are not hidden under button 1.
+    # words in the gap so they are not hidden under the 12 o'clock button.
     # Kept inside the 38.2 mm edge so the stroke does not leave the board.
     _add_line(board, pcbnew.F_SilkS, (0.0, 37.15), (0.0, 37.85), 0.15)
     _add_line(board, pcbnew.F_SilkS, (-0.50, 37.50), (0.0, 37.85), 0.15)

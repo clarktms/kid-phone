@@ -86,6 +86,10 @@ a:hover {
   overflow: visible;
 }
 
+#order-dial-pcb {
+  scroll-margin-top: 8.5rem;
+}
+
 .wrap {
   width: min(var(--max), calc(100% - 32px));
   margin: 0 auto;
@@ -687,6 +691,10 @@ pre {
 
   .nav-inner {
     align-items: flex-start;
+  }
+
+  #order-dial-pcb {
+    scroll-margin-top: 12rem;
   }
 }
 

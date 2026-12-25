@@ -19,28 +19,28 @@ The single 2×13 from the first draft is gone. Twenty signals would not fit thro
 
 ## Button order
 
-Clockwise from the top. The `TOP` silk and the arrow are 12 o'clock, which is +Y in the dial DXF.
+The `TOP` silk and the arrow are 12 o'clock, which is +Y in the dial DXF. The 3D-printed dial face numbers the pockets **counter-clockwise**: `2` at 12:00, `1` at about 1:12, `0` at about 2:24, then `9` through `3`. The table below walks those same pockets clockwise from the top, which is how `BUTTONS` is written.
 
 | Silk | Angle | Button GPIO | LED GPIO |
 |---|---|---|---|
-| 1 | 90° (12 o'clock) | GPIO4 | GPIO10 |
-| 2 | 54° | GPIO5 | GPIO11 |
-| 3 | 18° | GPIO6 | GPIO12 |
-| 4 | −18° | GPIO7 | GPIO13 |
-| 5 | −54° | GPIO15 | GPIO14 |
-| 6 | −90° | GPIO16 | GPIO38 |
-| 7 | −126° | GPIO17 | GPIO39 |
-| 8 | −162° | GPIO18 | GPIO40 |
-| 9 | 162° | GPIO8 | GPIO41 |
-| 10, also silk `0` | 126° | GPIO9 | GPIO42 |
+| 2 | 90° (12 o'clock) | GPIO5 | GPIO11 |
+| 1 | 54° | GPIO4 | GPIO10 |
+| 10, also silk `0` | 18° | GPIO9 | GPIO42 |
+| 9 | −18° | GPIO8 | GPIO41 |
+| 8 | −54° | GPIO18 | GPIO40 |
+| 7 | −90° | GPIO17 | GPIO39 |
+| 6 | −126° | GPIO16 | GPIO38 |
+| 5 | −162° | GPIO15 | GPIO14 |
+| 4 | 162° | GPIO7 | GPIO13 |
+| 3 | 126° | GPIO6 | GPIO12 |
 
 This is the map Clark types on the firmware setup page. Stock firmware still defaults to 4 buttons (GPIO 4–7, lights 15–18) until that page is saved. This repo does not change the firmware.
 
-To renumber, edit `BUTTONS` in `tools/gen_dial_board.py` and regenerate. Which socket a button lands on follows from that list.
+To renumber, edit both `BUTTONS` and `PAIRS` in `tools/gen_dial_board.py` and regenerate. `PAIRS` is the adjacent sockets: `J1 (2, 1)`, `J2 (10, 9)`, `J3 (8, 7)`, `J4 (6, 5)`, `J5 (4, 3)`.
 
 ## Jumper wiring
 
-The sockets stand on the back of the tabs, inside the phone. Hold the board with 12 o'clock up and look at that side. Pin 1 is the counter-clockwise end of each row, marked on the back silkscreen. From pin 1 toward pin 4 the order is button, LED, LED, button. The first of those is the button that is counter-clockwise on this back view. That same button is the clockwise one when you look at the face. There is no ground pin on these five sockets. Silk on the back of the tab reads the two button numbers (`1 2` on J1, and the same pattern around the ring) and `GND` on the ground socket.
+The sockets stand on the back of the tabs, inside the phone. Hold the board with 12 o'clock up and look at that side. Pin 1 is the counter-clockwise end of each row, marked on the back silkscreen. From pin 1 toward pin 4 the order is button, LED, LED, button. The first of those is the button that is counter-clockwise on this back view. That same button is the clockwise one when you look at the face. There is no ground pin on these five sockets. Silk on the back of the tab reads the two button numbers (`2 1` on J1, and the same pattern around the ring) and `GND` on the ground socket.
 
 J6 is the ground plug. It is the 2-pin socket on the 3 o'clock tab, clockwise of J2 when you look at the face, silkscreened `GND` on the back. Both of its pins are GND. One ground wire from J6 is enough for the whole dial; the pour already joins every switch and every LED cathode to those pins.
 
@@ -48,26 +48,26 @@ Crimp an XHP-4 for each pair and an XHP-2 for ground, with SXH-001T-P0.6 contact
 
 | Socket | Pin | Net | ESP32 |
 |---|---|---|---|
-| J1 | 1 | BTN2 | GPIO5 |
-| J1 | 2 | LED2 | GPIO11 |
-| J1 | 3 | LED1 | GPIO10 |
-| J1 | 4 | BTN1 | GPIO4 |
-| J2 | 1 | BTN4 | GPIO7 |
-| J2 | 2 | LED4 | GPIO13 |
-| J2 | 3 | LED3 | GPIO12 |
-| J2 | 4 | BTN3 | GPIO6 |
-| J3 | 1 | BTN6 | GPIO16 |
-| J3 | 2 | LED6 | GPIO38 |
-| J3 | 3 | LED5 | GPIO14 |
-| J3 | 4 | BTN5 | GPIO15 |
-| J4 | 1 | BTN8 | GPIO18 |
-| J4 | 2 | LED8 | GPIO40 |
-| J4 | 3 | LED7 | GPIO39 |
-| J4 | 4 | BTN7 | GPIO17 |
-| J5 | 1 | BTN10 | GPIO9 |
-| J5 | 2 | LED10 | GPIO42 |
-| J5 | 3 | LED9 | GPIO41 |
-| J5 | 4 | BTN9 | GPIO8 |
+| J1 | 1 | BTN1 | GPIO4 |
+| J1 | 2 | LED1 | GPIO10 |
+| J1 | 3 | LED2 | GPIO11 |
+| J1 | 4 | BTN2 | GPIO5 |
+| J2 | 1 | BTN9 | GPIO8 |
+| J2 | 2 | LED9 | GPIO41 |
+| J2 | 3 | LED10 | GPIO42 |
+| J2 | 4 | BTN10 | GPIO9 |
+| J3 | 1 | BTN7 | GPIO17 |
+| J3 | 2 | LED7 | GPIO39 |
+| J3 | 3 | LED8 | GPIO40 |
+| J3 | 4 | BTN8 | GPIO18 |
+| J4 | 1 | BTN5 | GPIO15 |
+| J4 | 2 | LED5 | GPIO14 |
+| J4 | 3 | LED6 | GPIO38 |
+| J4 | 4 | BTN6 | GPIO16 |
+| J5 | 1 | BTN3 | GPIO6 |
+| J5 | 2 | LED3 | GPIO12 |
+| J5 | 3 | LED4 | GPIO13 |
+| J5 | 4 | BTN4 | GPIO7 |
 | J6 | 1 | GND | GND |
 | J6 | 2 | GND | GND |
 
@@ -85,20 +85,20 @@ Metered on the SZBUHNA part, and confirmed from the underside. Each leg is alway
 
 In that photo the red line joins the upper-left leg to the upper-right leg, and the blue line joins the lower-left leg to the lower-right leg. Those are the two always-connected pairs. Pressing connects red to blue. The two black nubs, and the LED legs with the white plastic standoffs, sit on the axis at right angles to those pairs.
 
-On the board, with button 1 at 12 o'clock viewed from the front: the button pair is the lower horizontal pair, and the ground pair is the upper horizontal pair. A press joins each button leg to the ground leg 5 mm above it, on the same side. The LED `+` hole is the top one, toward the rim. The LED `−` hole is the bottom one, toward the centre.
+On the board, with button 2 at 12 o'clock viewed from the front: the button pair is the lower horizontal pair, and the ground pair is the upper horizontal pair. A press joins each button leg to the ground leg 5 mm above it, on the same side. The LED `+` hole is the top one, toward the rim. The LED `−` hole is the bottom one, toward the centre.
 
 The body is symmetric, so the LED can end up either way round. The outer hole is marked `+` on **both** sides of the board. Before soldering, test each LED with a meter on the diode setting and drop the positive leg into the `+` hole.
 
 ## One button, up close
 
-Button 1, at 12 o'clock, is the example. The other nine are the same circuit, with their own GPIO pins.
+Button 2, at 12 o'clock, is the example. The other nine are the same circuit, with their own GPIO pins.
 
-- `docs/annotated-button.png` — button 1 and socket J1, drawn from this board. Front copper is red, back copper is blue. Numbered arrows pick out each switch pin, the LED pins, R1, both traces, the ground pour, the vias, the peg holes, and the nearest mounting hole. The key under the picture is sized for a phone.
-- `docs/button-circuit.png` — the same button as a schematic. GPIO4 goes through the switch to ground. GPIO10 goes through 100 Ω and the white LED to ground.
+- `docs/annotated-button.png` — button 2 and socket J1, drawn from this board. Front copper is red, back copper is blue. Numbered arrows pick out each switch pin, the LED pins, R2, both traces, the ground pour, the vias, the peg holes, and the nearest mounting hole. The key under the picture is sized for a phone.
+- `docs/button-circuit.png` — the same button as a schematic. GPIO5 goes through the switch to ground. GPIO11 goes through 100 Ω and the white LED to ground.
 
 ## Mounting holes
 
-Five unplated 2.7 mm holes for M2.5 (M2 also fits). Each has a 5 mm diameter keepout and a silk ring. The buttons are every 36°, so a hole in every gap would sit on a switch. These five take every other gap, 72° apart, including the 3 o'clock gap between buttons 3 and 4. The JST sockets are on the inner tabs and do not reach these holes. Angles below are from 12 o'clock, clockwise, looking at the face. Coordinates are millimetres. Board origin is the dial centre. DXF origin is the sketch origin, which is board (0, 0) plus (7.5, 20). All five are at radius 35.60 mm.
+Five unplated 2.7 mm holes for M2.5 (M2 also fits). Each has a 5 mm diameter keepout and a silk ring. The buttons are every 36°, so a hole in every gap would sit on a switch. These five take every other gap, 72° apart, including the 3 o'clock gap between buttons 10 and 9. The JST sockets are on the inner tabs and do not reach these holes. Angles below are from 12 o'clock, clockwise, looking at the face. Coordinates are millimetres. Board origin is the dial centre. DXF origin is the sketch origin, which is board (0, 0) plus (7.5, 20). All five are at radius 35.60 mm.
 
 | Hole | Face angle | Board x, y | DXF x, y |
 |---|---|---|---|
@@ -191,7 +191,7 @@ This is on Windows. KiCad 8 is free.
 4. Open the PCB editor.
 5. Inspect → Design Rules Checker → Run DRC. A clean board reports 0 violations. The saved report is `fab/drc-report.txt`.
 6. View → 3D Viewer to turn the board over.
-7. Click a pad to select it. The backtick key (`, the key left of 1) highlights that pad's whole net, and a second press clears the highlight. Select a BTN1 pad and press backtick: the back-layer trace and J1 pin 4 light up with it. Pin 1 of that socket is BTN2.
+7. Click a pad to select it. The backtick key (`, the key left of 1) highlights that pad's whole net, and a second press clears the highlight. Select a BTN2 pad and press backtick: the back-layer trace and J1 pin 4 light up with it. Pin 1 of that socket is BTN1.
 8. Open the schematic editor. Inspect → Electrical Rules Checker → Run ERC. That is clean too.
 9. Check the files the factory receives. From the KiCad project window, open Gerber Viewer and load `fab/dial-board-gerbers.zip`. The same zip uploads to JLCPCB's online Gerber viewer.
 

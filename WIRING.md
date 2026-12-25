@@ -12,28 +12,30 @@ Pins are given as **GPIO numbers**, so they map 1:1 to the Dupont headers or to 
 Case names XH1–XH6 are numbered by dial angle. The dial-board KiCad names are J1–J6.
 **Pin 1** is the counter-clockwise end of each row when you look at the **back** of the board with 12 o'clock up. The back silkscreen marks pin 1. From pin 1 to pin 4 the order is **button, LED, LED, button**.
 
-| Case socket | Board ref | Pin | Net | Signal | ESP32 GPIO | Button on dial (front, clockwise from top) |
+The printed dial face numbers the pockets counter-clockwise: **2** at 12 o'clock, **1** at about 1:12, **0** at about 2:24, then **9** through **3**.
+
+| Case socket | Board ref | Pin | Net | Signal | ESP32 GPIO | Button on dial (printed face) |
 |---|---|---|---|---|---|---|
-| **XH1** 4-pin @ 15° (3 o'clock tab) | J2 | 1 | BTN4 | button → GND | **GPIO 7** | 4 |
-| | | 2 | LED4 | LED + | **GPIO 13** | 4 |
-| | | 3 | LED3 | LED + | **GPIO 12** | 3 |
-| | | 4 | BTN3 | button → GND | **GPIO 6** | 3 |
-| **XH2** 4-pin @ 72° | J1 | 1 | BTN2 | button → GND | **GPIO 5** | 2 |
-| | | 2 | LED2 | LED + | **GPIO 11** | 2 |
-| | | 3 | LED1 | LED + | **GPIO 10** | 1 |
-| | | 4 | BTN1 | button → GND | **GPIO 4** | 1 (12 o'clock) |
-| **XH3** 4-pin @ 144° | J5 | 1 | BTN10 | button → GND | **GPIO 9** | 10 (silk "0") |
-| | | 2 | LED10 | LED + | **GPIO 42** | 10 |
-| | | 3 | LED9 | LED + | **GPIO 41** | 9 |
-| | | 4 | BTN9 | button → GND | **GPIO 8** | 9 |
-| **XH4** 4-pin @ 216° | J4 | 1 | BTN8 | button → GND | **GPIO 18** | 8 |
-| | | 2 | LED8 | LED + | **GPIO 40** | 8 |
-| | | 3 | LED7 | LED + | **GPIO 39** | 7 |
-| | | 4 | BTN7 | button → GND | **GPIO 17** | 7 |
-| **XH5** 4-pin @ 288° | J3 | 1 | BTN6 | button → GND | **GPIO 16** | 6 |
-| | | 2 | LED6 | LED + | **GPIO 38** | 6 |
-| | | 3 | LED5 | LED + | **GPIO 14** | 5 |
-| | | 4 | BTN5 | button → GND | **GPIO 15** | 5 |
+| **XH1** 4-pin @ 15° (3 o'clock tab) | J2 | 1 | BTN9 | button → GND | **GPIO 8** | 9 |
+| | | 2 | LED9 | LED + | **GPIO 41** | 9 |
+| | | 3 | LED10 | LED + | **GPIO 42** | 10 (silk "0") |
+| | | 4 | BTN10 | button → GND | **GPIO 9** | 10 (silk "0") |
+| **XH2** 4-pin @ 72° | J1 | 1 | BTN1 | button → GND | **GPIO 4** | 1 |
+| | | 2 | LED1 | LED + | **GPIO 10** | 1 |
+| | | 3 | LED2 | LED + | **GPIO 11** | 2 |
+| | | 4 | BTN2 | button → GND | **GPIO 5** | 2 (12 o'clock) |
+| **XH3** 4-pin @ 144° | J5 | 1 | BTN3 | button → GND | **GPIO 6** | 3 |
+| | | 2 | LED3 | LED + | **GPIO 12** | 3 |
+| | | 3 | LED4 | LED + | **GPIO 13** | 4 |
+| | | 4 | BTN4 | button → GND | **GPIO 7** | 4 |
+| **XH4** 4-pin @ 216° | J4 | 1 | BTN5 | button → GND | **GPIO 15** | 5 |
+| | | 2 | LED5 | LED + | **GPIO 14** | 5 |
+| | | 3 | LED6 | LED + | **GPIO 38** | 6 |
+| | | 4 | BTN6 | button → GND | **GPIO 16** | 6 |
+| **XH5** 4-pin @ 288° | J3 | 1 | BTN7 | button → GND | **GPIO 17** | 7 |
+| | | 2 | LED7 | LED + | **GPIO 39** | 7 |
+| | | 3 | LED8 | LED + | **GPIO 40** | 8 |
+| | | 4 | BTN8 | button → GND | **GPIO 18** | 8 |
 | **XH6** 2-pin GND @ 338° (beside XH1) | J6 | 1 | GND | ground | **GND** | all buttons and LED cathodes |
 | | | 2 | GND | ground | **GND** | one wire is enough |
 
@@ -98,11 +100,11 @@ flowchart LR
   PWR[USB 5V charger] -->|back-panel USB-C extender| COM[ESP32-S3 COM port]
   HS[USB handset] -->|left-wall USB-C extender| NAT[ESP32 native USB GPIO19/20]
   subgraph DIAL[Dial PCB v3]
-    X2[XH2 J1 72°: B2 G5, L2 G11, L1 G10, B1 G4]
-    X1[XH1 J2 15°: B4 G7, L4 G13, L3 G12, B3 G6]
-    X5[XH5 J3 288°: B6 G16, L6 G38, L5 G14, B5 G15]
-    X4[XH4 J4 216°: B8 G18, L8 G40, L7 G39, B7 G17]
-    X3[XH3 J5 144°: B10 G9, L10 G42, L9 G41, B9 G8]
+    X2[XH2 J1 72°: B1 G4, L1 G10, L2 G11, B2 G5]
+    X1[XH1 J2 15°: B9 G8, L9 G41, L10 G42, B10 G9]
+    X5[XH5 J3 288°: B7 G17, L7 G39, L8 G40, B8 G18]
+    X4[XH4 J4 216°: B5 G15, L5 G14, L6 G38, B6 G16]
+    X3[XH3 J5 144°: B3 G6, L3 G12, L4 G13, B4 G7]
     X6[XH6 J6 338°: GND, GND]
   end
   X2 --> ESP[ESP32-S3 GPIOs]

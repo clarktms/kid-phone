@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install &amp; Setup — Kid Phone</title>
+  <meta name="description" content="Flash Kid Phone firmware 0.9.23, join Wi-Fi, connect Twilio, wire the buttons, and update over the air.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">KP</span>
+        Kid Phone
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html">Overview</a>
+        <a href="install.html" aria-current="page">Install &amp; Setup</a>
+        <a class="nav-github" href="https://github.com/clarktms/kid-phone">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="wrap">
+        <a class="back-link" href="index.html">← Back to overview</a>
+        <p class="kicker">Firmware 0.9.23</p>
+        <h1>Install &amp; Setup</h1>
+        <p class="lede">Build the phone, flash the board, join Wi-Fi, and connect Twilio. You need a 2.4 GHz Wi-Fi network, a Twilio account with one voice number, and Chrome or Edge on a computer for the first flash. Safari, Firefox, phones, and tablets cannot flash the board.</p>
+        <nav class="toc" aria-label="On this page">
+          <a href="#flash">Flash</a>
+          <a href="#wifi">Wi-Fi</a>
+          <a href="#twilio">Twilio</a>
+          <a href="#modes">Calling modes</a>
+          <a href="#wiring">Wiring</a>
+          <a href="#portal">Portal</a>
+          <a href="#ota">OTA updates</a>
+          <a href="#kids">How kids use it</a>
+          <a href="#troubleshooting">Troubleshooting</a>
+          <a href="#safety">911 and privacy</a>
+        </nav>
+      </div>
+    </section>
+
+    <section class="section" id="flash">
+      <div class="wrap">
+        <article class="panel">
+          <h2>1. Build and flash</h2>
+          <p>Use the <strong>COM</strong> USB-C port for flashing and power. The other USB-C port is for the handset after the USB-OTG pad is bridged.</p>
+
+          <h3>PlatformIO</h3>
+          <pre><code># Kid Phone (ESP32-S3 DevKit, 16 MB)
+pio run -e esp32s3
+pio run -e esp32s3 -t upload --upload-port /dev/cu.usbserial-XXXX
+pio device monitor -p /dev/cu.usbserial-XXXX -b 115200
+
+# Vintage-phone adapter (Seeed XIAO ESP32S3, 8 MB)
+pio run -e voip-adapter
+pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre>
+          <p>If the upload cannot connect, hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again. Plug the cable into <strong>COM</strong>, not the handset USB port.</p>
+
+          <h3>Windows scripts</h3>
+          <ul>
+            <li><a href="https://github.com/clarktms/kid-phone/blob/main/install-new-phone.bat"><code>install-new-phone.bat</code></a> builds the browser installer image for a new board. A browser install clears saved settings, which is what a new board needs.</li>
+            <li><a href="https://github.com/clarktms/kid-phone/blob/main/build-update.bat"><code>build-update.bat</code></a> builds <code>firmware.bin</code> for <strong>Update firmware</strong> on a phone that is already set up. It does not erase saved settings.</li>
+          </ul>
+
+          <h3>Browser installer</h3>
+          <p>A browser install from this repo also works: run <a href="https://github.com/clarktms/kid-phone/blob/main/scripts/build_web_bin.sh"><code>scripts/build_web_bin.sh</code></a>, then open the installer in Chrome or Edge on <code>http://localhost:8000</code>. That path <strong>wipes saved settings</strong>. Use it for a first install, not for an everyday update.</p>
+          <p>This fork does not yet publish its own GitHub Pages installer. Allan’s installer at <a href="https://allanbinder.github.io/kid-phone/">allanbinder.github.io/kid-phone</a> flashes the upstream project, not this fork. The local installer page lives in <a href="https://github.com/clarktms/kid-phone/tree/main/web"><code>web/</code></a> and expects Chrome or Edge on a computer.</p>
+          <div class="warn">
+            <p>On Windows you may need the CH343 USB driver from WCH if the board does not appear: <a href="https://www.wch-ic.com/downloads/CH343SER_EXE.html">CH343 driver download</a>. Many USB-C cables only charge and cannot carry data.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="wifi">
+      <div class="wrap">
+        <article class="panel">
+          <h2>2. Join Wi-Fi and open the portal</h2>
+          <p>This firmware does not start a setup Wi-Fi access point. Wi-Fi is sent over the USB cable with Improv Serial.</p>
+          <p>After a browser install, the installer asks for the Wi-Fi name and password. After a PlatformIO flash of a blank board, use that same browser installer page, or another Improv Serial client, to join Wi-Fi. A developer <code>src/secrets.h</code> can seed a bench board; do not commit that file.</p>
+          <p>When the board is online, open <code>http://kidphone.local/</code> from a device on the same network. If that name does not resolve, use the phone’s IP address. The portal has five tabs: <strong>Status</strong>, <strong>Calls</strong>, <strong>Sound</strong>, <strong>Hardware</strong>, and <strong>Setup</strong>. Later networks can be added on the Setup tab, up to five.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="twilio">
+      <div class="wrap">
+        <article class="panel">
+          <h2>3. Connect Twilio</h2>
+          <p>In the Twilio Console, buy one number that can make and receive calls. A trial account can only call numbers you have verified. If someone lives in another country, turn that country on under Voice → Settings → Geo permissions.</p>
+          <p>On the setup page:</p>
+          <ol>
+            <li>Fill in who each button calls. A US number can be <code>5555550100</code>, <code>(555) 555-0100</code>, or <code>+15555550100</code>. Another kid phone is its name, such as <code>kidphone-a1b2c3</code>, copied from that phone’s <strong>This phone</strong> line.</li>
+            <li>Paste the <strong>Account SID</strong> and <strong>Auth Token</strong>.</li>
+            <li>Leave <strong>This Twilio account is only for these phones</strong> off unless the account is only for these phones. Leave <strong>Allow calls that have no caller-ID attestation</strong> on so landlines can still ring.</li>
+            <li>Press <strong>Connect</strong>. Setup takes about a minute. It creates the SIP login, the call program, and registration.</li>
+          </ol>
+          <p>The Auth Token is used for that run and then forgotten. Later <strong>Save</strong> of names and numbers uses a limited key on the phone. If the page says the Twilio call program is old, press <strong>Run setup again</strong> after every kid phone on the account is on this firmware.</p>
+          <p>Twilio’s published US rates change. As a rough guide: about $1.15 a month for the number, plus a few cents a minute for calls. Kid-phone to kid-phone calls skip the phone-network charge.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="modes">
+      <div class="wrap">
+        <article class="panel">
+          <h2>4. Calling modes, approved list, and US numbers</h2>
+          <p>Kid mode is the right default for a young child. Leave the two approved-list checkboxes off unless you want Calls allowed numbers in Kid mode.</p>
+          <ul>
+            <li><strong>Kid mode</strong> (the default): the people on the buttons. Bedtime and each person’s calling hours stay in force. Two optional checkboxes, both off until a parent turns them on, let Kid mode also use <strong>Calls allowed</strong>:
+              <ul>
+                <li><strong>Allow inbound calls on approved list</strong>: a number on Calls allowed can ring this phone. Buttons still ring. Anyone else is still declined.</li>
+                <li><strong>Allow outbound calls on approved list</strong>: a number on Calls allowed can be dialled. Buttons still call their own numbers. Bedtime still applies.</li>
+              </ul>
+              Those extras are how a parent can allow more than the ten case buttons without leaving Kid mode. Calls allowed holds up to eight extra numbers.
+            </li>
+            <li><strong>Advanced: approved numbers are set on this page</strong>: buttons plus the Calls allowed list.</li>
+            <li><strong>Advanced: approved numbers are set on this page, and the phone can add a number</strong>: an unlisted outgoing call asks first. The handset says the number is not on the approved list; press 1 to add it, or 2 to call once.</li>
+            <li><strong>Full phone</strong>: any incoming and outgoing call.</li>
+          </ul>
+          <p><strong>US 10-digit dialing.</strong> A 10-digit US number such as <code>5555550100</code> or <code>(555) 555-0100</code> is stored and matched as <code>+1</code> plus those digits. That applies to button contacts, Calls allowed, portal dialing, and VoIP adapter dialing. A leading <code>1</code> is not required. Dashes, spaces, dots, and parentheses are ignored.</p>
+          <p>Bedtime is off until you turn it on (the page offers 19:30 to 07:00 as a starting window). Until the clock syncs, bedtime is not applied. In Kid mode, bedtime still applies when an approved-list number is dialled.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="wiring">
+      <div class="wrap">
+        <article class="panel">
+          <h2>5. Wiring and pinout</h2>
+          <p>Buttons need no resistor: one leg to the GPIO, the other to GND. The firmware uses the internal pull-up and ignores bounces shorter than 30 ms. Lights are active high: GPIO, then a 330 Ω resistor, then the LED’s long leg, short leg to GND. The dial PCB already has 100 Ω resistors on the board.</p>
+          <p>Pins a parent may assign: <strong>1, 2, 4–18, 21, 38–42, 47</strong>. The setup page refuses anything else, including a pin used twice. GPIO <strong>33–37</strong> are left out because they belong to octal PSRAM on N16R8 boards. Also reserved: strapping pins 0, 3, 45, 46; USB 19 and 20 (the handset); flash 26–32; UART 43 and 44; status LED 48.</p>
+
+          <h3>Factory defaults (four buttons)</h3>
+          <p>A factory reset returns here. There is no hook and no ringer until you save them.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Person</th>
+                  <th>Button (other lead to GND)</th>
+                  <th>Light</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>1</td><td>GPIO 4</td><td>GPIO 15</td></tr>
+                <tr><td>2</td><td>GPIO 5</td><td>GPIO 16</td></tr>
+                <tr><td>3</td><td>GPIO 6</td><td>GPIO 17</td></tr>
+                <tr><td>4</td><td>GPIO 7</td><td>GPIO 18</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>10-button case preset</h3>
+          <p>On the Hardware tab, press <strong>Use the 10-button case wiring</strong>. That sets ten buttons, ten lights, the hook, and the ringer.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Function</th>
+                  <th>GPIOs, button 0 through 9</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Buttons</td><td>4, 5, 6, 7, 15, 16, 17, 18, 8, 9</td></tr>
+                <tr><td>Lights</td><td>10, 11, 12, 13, 14, 38, 39, 40, 41, 42</td></tr>
+                <tr><td>Hook</td><td>21</td></tr>
+                <tr><td>Ringer BCLK, LRC, DIN</td><td>1, 2, 47</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>With the USB jacks at the bottom of a DevKitC-1, pins 4–18 sit on the left header. Pins 1, 2, 21, 38–42, and 47 sit on the right.</p>
+          <ul>
+            <li><strong>Handset.</strong> Native USB port (GPIO 19/20). Bridge the board’s <strong>USB-OTG</strong> solder pad so that port powers the handset. After that pad is bridged, never plug the native USB port into a computer.</li>
+            <li><strong>Hook.</strong> COM and one contact between the hook GPIO and GND. Default and case preset: <strong>NO</strong>, pin low while the handset is down. <a href="https://github.com/clarktms/kid-phone/blob/main/WIRING.md">WIRING.md</a> still describes an NC hook on GPIO 21. If the case uses NC, tick <strong>The resting handset opens the switch</strong> on the setup page.</li>
+            <li><strong>Ringer.</strong> MAX98357A: BCLK, LRC, DIN to the three pins. Leave SD and GAIN open. Speaker on the amp output. All three pins or none. <strong>Low-power ringer</strong> starts on, for an amp running from 3.3 V. The louder fix is 5 V on VIN, or a 470–1000 µF capacitor across VIN and GND.</li>
+          </ul>
+          <p>Dial-board socket maps and the reversed-LED 3.3 V option are in <a href="https://github.com/clarktms/kid-phone/blob/main/WIRING.md">WIRING.md</a> and <a href="https://github.com/clarktms/kid-phone/blob/main/hardware/dial-board/README.md">hardware/dial-board/README.md</a>.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="portal">
+      <div class="wrap">
+        <article class="panel">
+          <h2>6. Contacts, hours, bedtime, and pins</h2>
+          <ul>
+            <li><strong>Calls:</strong> names, numbers, per-person calling hours, calling mode, the Kid-mode approved-list checkboxes, Calls allowed, 911, call length, and the optional “keep pressing to call anyway” emergency count.</li>
+            <li><strong>Sound:</strong> ringtone, volume, uploaded WAV or MP3 (only audio you have the right to use), and secret-message email.</li>
+            <li><strong>Hardware:</strong> button and light pins, hook, ringer, mic boost, Wi-Fi power, and the 10-button preset.</li>
+            <li><strong>Setup:</strong> Twilio, firmware update, settings backup, Wi-Fi networks (up to five), and factory reset.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="ota">
+      <div class="wrap">
+        <article class="panel">
+          <h2>7. Update firmware over the air</h2>
+          <p>On a phone already running this OTA layout, open the setup page, choose <strong>Update firmware</strong>, and upload <code>.pio/build/esp32s3/firmware.bin</code> (or <code>voip-adapter</code>’s <code>firmware.bin</code> for the adapter). The page rejects the browser-installer image. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.</p>
+          <p>A USB <code>pio run -t upload</code> also keeps settings. Holding <strong>BOOT</strong> for 10 seconds, or <strong>Factory reset</strong> on the page, erases them.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="kids">
+      <div class="wrap">
+        <article class="panel">
+          <h2>How kids use it</h2>
+          <ol>
+            <li>Pick up the handset. With a hook switch saved, buttons do nothing while the handset is down.</li>
+            <li>Press a lit button to call that person. A dark light means bedtime, or that person is outside their calling hours.</li>
+            <li>Hang up, or put the handset down, to end the call.</li>
+            <li>When the phone rings, lift the handset to answer. If the handset is already up, press a button. With no hook saved, any button answers.</li>
+          </ol>
+          <p>During a call, holding a contact button for about two seconds switches the far end to the ringer speaker. A short press still hangs up.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="troubleshooting">
+      <div class="wrap">
+        <article class="panel">
+          <h2>Troubleshooting</h2>
+          <ul>
+            <li><strong>Status tab.</strong> Check Wi-Fi, phone service, handset, clock, incoming-call registration, firmware version, and <strong>Last reboot</strong>. <strong>Before the last reboot</strong> keeps a short log, including the watchdog task name after a stuck-task restart.</li>
+            <li><strong>Log and hardware test.</strong> <code>http://kidphone.local/log</code> and <code>http://kidphone.local/hwtest</code> (also linked from Status).</li>
+            <li><strong>Serial monitor.</strong> 115200 baud on the COM port. The adapter image uses USB CDC.</li>
+            <li><strong>Twilio.</strong> If incoming calls stop after mixed firmware versions, update every phone, then <strong>Run setup again</strong> on a current phone. Trial accounts only complete calls with verified numbers.</li>
+            <li><strong>Wi-Fi.</strong> 2.4 GHz only. The phone retries on its own. A new phone uses Low Wi-Fi power, which can help keep radio bursts out of the handset mic. If <code>kidphone.local</code> fails, use the IP address.</li>
+            <li><strong>Handset not detected.</strong> Confirm it is in the native USB port and that the USB-OTG pad is bridged.</li>
+            <li><strong>10-button case silent on buttons 5–10.</strong> Press <strong>Use the 10-button case wiring</strong> and save. Factory firmware is still four buttons.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="safety">
+      <div class="wrap">
+        <article class="panel">
+          <h2>911, privacy, and safety</h2>
+          <p>The phone talks to your Twilio account, to NTP for the clock, and, only if secret messages are set up, to your own mail server. Secret recordings stay in RAM until they are emailed. The setup page is on the home LAN only. Anyone on that LAN can change settings, so treat the home network as the lock.</p>
+          <div class="warn">
+            <p><strong>911 is off by default.</strong> Turn on <strong>Allow 911 calls</strong> only if you want it. When it is on, 911 works in every mode, including bedtime. Twilio may require an emergency address on the account before 911 completes. This phone is not a replacement for a real emergency line until that is set up and tested.</p>
+          </div>
+          <p>The onboard <strong>BOOT</strong> button is for a parent: a short press cycles test tones, and a 10-second hold factory-resets the phone.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <h2>Credits and license</h2>
+        <p>Fork of <a href="https://github.com/AllanBinder/kid-phone">AllanBinder/kid-phone</a>. Original build guide: <a href="https://muonsortes.com/toddler-phone">muonsortes.com/toddler-phone</a>.</p>
+        <p>Licensed under the <a href="https://github.com/clarktms/kid-phone/blob/main/LICENSE">Apache License 2.0</a>. Firmware <strong>0.9.23</strong>.</p>
+      </div>
+      <div>
+        <h3>Project links</h3>
+        <p><a href="index.html">Back to overview</a></p>
+        <p><a href="https://github.com/clarktms/kid-phone">clarktms/kid-phone on GitHub</a></p>
+        <p><a href="https://github.com/clarktms/kid-phone/blob/main/README.md">README</a></p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

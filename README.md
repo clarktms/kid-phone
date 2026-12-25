@@ -43,7 +43,7 @@ Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That f
 
 | Part | Notes | Buy |
 |---|---|---|
-| ESP32-S3 development board (N16R8) | DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: **COM** for flashing and power, **USB/OTG** for the handset. | [Amazon](https://link.amazon/B04dGNFdp) |
+| ESP32-S3 development board (N16R8) | DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: **COM** for flashing and power, **USB/OTG** for the handset. | [Amazon](https://link.amazon/B0394jxL6) |
 | USB telephone handset | USB Audio Class, typically a LIXADA retro handset (“AB17X USB Audio”). Plug it into the native **USB** port. | [Amazon](https://link.amazon/B04zRIiVh) |
 | MAX98357A I2S amplifier | Optional ringer and speakerphone. VIN wants a real 5 V supply. | [Amazon](https://link.amazon/B067JHFCE) |
 | 8 Ω speaker | Ringer and speakerphone. | [Amazon](https://link.amazon/B01UBq1yB) |
@@ -51,7 +51,8 @@ Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That f
 | Hook limit switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon](https://link.amazon/B0a8yXJSr) |
 | Dial PCB (optional) | 2-layer ring board, Gerbers in [`hardware/dial-board/fab/`](hardware/dial-board/fab/). Series resistors are 100 Ω on the board. | Order from the Gerbers, or skip the PCB and wire buttons by hand |
 | USB-C panel extender | Panel-mount USB-C if the case uses extenders. | [Amazon](https://link.amazon/B02cOikKm) |
-| M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B04dGNFdp) |
+| M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B0cs2iALX) |
+| Metric screw kit | Assorted metric machine screws for the case and board. | [Amazon](https://link.amazon/B0btDpgG5) |
 | Heat-set insert kit | Case inserts. Treat insert size as subject to the print files once they are published. | [Amazon](https://link.amazon/B0bMQIluI) |
 | JST-XH 4-pin connectors (button wires) | Button wiring. | [Amazon](https://link.amazon/B05sJdv42) |
 | JST-XH 2-pin connectors (ground wires) | Ground wiring. | [Amazon](https://link.amazon/B0a8hJBfH) |
@@ -71,6 +72,7 @@ A first build can start with four buttons and no hook or speaker. Lights are opt
 | Flux | Helps solder flow on pads and leads. | [Amazon](https://link.amazon/B0gacixH0) |
 | Solder wick | Cleanup for bridges and extra solder. | [Amazon](https://link.amazon/B0dN3O5gT) |
 | Tip tinner | Keeps the iron tip tinned. | [Amazon](https://link.amazon/B0236cPW9) |
+| Heat-set insert tips | Iron tips for installing heat-set inserts. | [Amazon](https://www.amazon.com/dp/B0FD6Q18KJ) |
 
 ### Vintage phone VoIP adapter (`voip-adapter`)
 

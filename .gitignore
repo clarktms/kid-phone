@@ -8,6 +8,7 @@ sdkconfig.voip-adapter
 .vscode/
 src/secrets.h
 web/kid_phone.bin
+docs/firmware/
 __pycache__/
 # Windows helper output (build-update.bat, installer logs, local server cmd)
 out/

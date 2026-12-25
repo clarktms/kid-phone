@@ -1,0 +1,93 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('platformio.ini', 'dependencies.lock', 'partitions.csv', 'sdkconfig.defaults') }}
+          restore-keys: |
+            platformio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build ESP32-S3 firmware
+        run: pio run -e esp32s3
+
+      - name: Build browser installer images
+        run: scripts/build_web_bin.sh --out-dir docs/firmware
+
+      - name: Verify Pages files
+        run: |
+          test -f docs/CNAME
+          grep -qx 'kidphone.clarktms.com' docs/CNAME
+          test -f docs/.nojekyll
+          test -f docs/firmware/manifest-install.json
+          test -f docs/firmware/manifest-update.json
+          test -f docs/firmware/kid_phone_full.bin
+          test -f docs/firmware/kid_phone_app.bin
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path("docs/firmware")
+          install = json.loads((root / "manifest-install.json").read_text())
+          update = json.loads((root / "manifest-update.json").read_text())
+          assert install["version"] == update["version"]
+          assert install["builds"][0]["chipFamily"] == "ESP32-S3"
+          assert update["builds"][0]["chipFamily"] == "ESP32-S3"
+          assert install["builds"][0]["parts"] == [{"path": "kid_phone_full.bin", "offset": 0}]
+          assert install["new_install_prompt_erase"] is True
+          assert update["new_install_prompt_erase"] is False
+          update_offsets = {part["offset"] for part in update["builds"][0]["parts"]}
+          # nvs lives at 0x9000 and must stay untouched by a settings-preserving update.
+          assert 0x9000 not in update_offsets
+          for part in update["builds"][0]["parts"]:
+              path = root / part["path"]
+              assert path.is_file(), path
+              start = part["offset"]
+              end = start + path.stat().st_size
+              assert not (start < 0xF000 and end > 0x9000), part
+          print("manifest version", install["version"])
+          PY
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

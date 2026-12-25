@@ -6,6 +6,7 @@
   <title>Install &amp; Setup — Kid Phone</title>
   <meta name="description" content="Flash Kid Phone firmware 0.9.23, join Wi-Fi, connect Twilio, wire the buttons, and update over the air.">
   <link rel="stylesheet" href="style.css">
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -52,8 +53,39 @@
           <h2>1. Build and flash</h2>
           <p>Use the <strong>COM</strong> USB-C port for flashing and power. The other USB-C port is for the handset after the USB-OTG pad is bridged.</p>
 
-          <h3>PlatformIO</h3>
-          <pre><code># Kid Phone (ESP32-S3 DevKit, 16 MB)
+          <h3>Browser installer</h3>
+          <p>Install or update Kid Phone from this page in Chrome or Edge. Plug the board into the computer with a data USB-C cable, then pick the matching button. After a first install, the page asks for the Wi-Fi name and password.</p>
+
+          <div class="installer-grid">
+            <div class="installer-card">
+              <h4>Install Kid Phone (First Time)</h4>
+              <p>For a brand-new board. This writes the full firmware and wipes any previous settings.</p>
+              <esp-web-install-button manifest="firmware/manifest-install.json">
+                <button slot="activate" class="btn btn-primary installer-btn">Install Kid Phone (First Time)</button>
+                <span slot="unsupported" class="installer-fallback">This browser cannot talk to the board. Open this page in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on a computer. Safari, Firefox, phones, and tablets cannot flash the board.</span>
+                <span slot="not-allowed" class="installer-fallback">Browsers only allow this from a secure page. Open <a href="https://kidphone.clarktms.com/install.html">https://kidphone.clarktms.com/install.html</a>.</span>
+              </esp-web-install-button>
+            </div>
+            <div class="installer-card">
+              <h4>Update Firmware (Keep Settings)</h4>
+              <p>For a phone that is already set up. This updates to the latest firmware and keeps saved Wi-Fi, Twilio, and button settings.</p>
+              <esp-web-install-button manifest="firmware/manifest-update.json">
+                <button slot="activate" class="btn btn-primary installer-btn installer-btn-update">Update Firmware (Keep Settings)</button>
+                <span slot="unsupported" class="installer-fallback">This browser cannot talk to the board. Open this page in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on a computer. Safari, Firefox, phones, and tablets cannot flash the board.</span>
+                <span slot="not-allowed" class="installer-fallback">Browsers only allow this from a secure page. Open <a href="https://kidphone.clarktms.com/install.html">https://kidphone.clarktms.com/install.html</a>.</span>
+              </esp-web-install-button>
+            </div>
+          </div>
+
+          <p class="installer-note">Click a button, choose the board in the list that appears (it may be called USB Single Serial, CH343, or similar), then click Connect. If the board does not connect, hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again.</p>
+          <div class="warn">
+            <p>On Windows you may need the CH343 USB driver from WCH if the board does not appear: <a href="https://www.wch-ic.com/downloads/CH343SER_EXE.html">CH343 driver download</a>. Many USB-C cables only charge and cannot carry data.</p>
+          </div>
+
+          <details class="panel advanced-build">
+            <summary>Advanced: Build from source with PlatformIO</summary>
+            <div class="details-body">
+              <pre><code># Kid Phone (ESP32-S3 DevKit, 16 MB)
 pio run -e esp32s3
 pio run -e esp32s3 -t upload --upload-port /dev/cu.usbserial-XXXX
 pio device monitor -p /dev/cu.usbserial-XXXX -b 115200
@@ -61,20 +93,15 @@ pio device monitor -p /dev/cu.usbserial-XXXX -b 115200
 # Vintage-phone adapter (Seeed XIAO ESP32S3, 8 MB)
 pio run -e voip-adapter
 pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre>
-          <p>If the upload cannot connect, hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again. Plug the cable into <strong>COM</strong>, not the handset USB port.</p>
-
-          <h3>Windows scripts</h3>
-          <ul>
-            <li><a href="https://github.com/clarktms/kid-phone/blob/main/install-new-phone.bat"><code>install-new-phone.bat</code></a> builds the browser installer image for a new board. A browser install clears saved settings, which is what a new board needs.</li>
-            <li><a href="https://github.com/clarktms/kid-phone/blob/main/build-update.bat"><code>build-update.bat</code></a> builds <code>firmware.bin</code> for <strong>Update firmware</strong> on a phone that is already set up. It does not erase saved settings.</li>
-          </ul>
-
-          <h3>Browser installer</h3>
-          <p>A browser install from this repo also works: run <a href="https://github.com/clarktms/kid-phone/blob/main/scripts/build_web_bin.sh"><code>scripts/build_web_bin.sh</code></a>, then open the installer in Chrome or Edge on <code>http://localhost:8000</code>. That path <strong>wipes saved settings</strong>. Use it for a first install, not for an everyday update.</p>
-          <p>This fork does not yet publish its own GitHub Pages installer. Allan’s installer at <a href="https://allanbinder.github.io/kid-phone/">allanbinder.github.io/kid-phone</a> flashes the upstream project, not this fork. The local installer page lives in <a href="https://github.com/clarktms/kid-phone/tree/main/web"><code>web/</code></a> and expects Chrome or Edge on a computer.</p>
-          <div class="warn">
-            <p>On Windows you may need the CH343 USB driver from WCH if the board does not appear: <a href="https://www.wch-ic.com/downloads/CH343SER_EXE.html">CH343 driver download</a>. Many USB-C cables only charge and cannot carry data.</p>
-          </div>
+              <p>If the upload cannot connect, hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again. Plug the cable into <strong>COM</strong>, not the handset USB port.</p>
+              <h4>Windows scripts</h4>
+              <ul>
+                <li><a href="https://github.com/clarktms/kid-phone/blob/main/install-new-phone.bat"><code>install-new-phone.bat</code></a> builds the browser installer image for a new board. A browser install clears saved settings, which is what a new board needs.</li>
+                <li><a href="https://github.com/clarktms/kid-phone/blob/main/build-update.bat"><code>build-update.bat</code></a> builds <code>firmware.bin</code> for <strong>Update firmware</strong> on a phone that is already set up. It does not erase saved settings.</li>
+              </ul>
+              <p>A local browser install also works: run <a href="https://github.com/clarktms/kid-phone/blob/main/scripts/build_web_bin.sh"><code>scripts/build_web_bin.sh</code></a>, then open <code>web/</code> in Chrome or Edge on <code>http://localhost:8000</code>. That path wipes saved settings. Use it for a first install, not for an everyday update.</p>
+            </div>
+          </details>
         </article>
       </div>
     </section>

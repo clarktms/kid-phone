@@ -39,23 +39,38 @@ Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That f
 
 ## Parts list
 
-Placeholder links are ready for affiliate URLs. Replace `[Amazon — TODO: add affiliate link](#)` with the real product link.
-
 ### 10-button Kid Phone
 
 | Part | Notes | Buy |
 |---|---|---|
-| ESP32-S3 development board with octal PSRAM | DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: **COM** for flashing and power, **USB/OTG** for the handset. | [Amazon — TODO: add affiliate link](#) |
-| USB telephone handset | USB Audio Class, typically a LIXADA retro handset (“AB17X USB Audio”). Plug it into the native **USB** port. | [Amazon — TODO: add affiliate link](#) |
-| MAX98357A I2S amplifier | Optional ringer and speakerphone. VIN wants a real 5 V supply. | [Amazon — TODO: add affiliate link](#) |
-| 8 Ω speaker | Ringer and speakerphone. | [Amazon — TODO: add affiliate link](#) |
-| 10 illuminated buttons | The dial PCB is drawn for SZBUHNA 12×12 mm switches with white LEDs. Hand-soldered. | [Amazon — TODO: add affiliate link](#) |
-| Hook switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon — TODO: add affiliate link](#) |
+| ESP32-S3 development board (N16R8) | DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: **COM** for flashing and power, **USB/OTG** for the handset. | [Amazon](https://link.amazon/B04dGNFdp) |
+| USB telephone handset | USB Audio Class, typically a LIXADA retro handset (“AB17X USB Audio”). Plug it into the native **USB** port. | [Amazon](https://link.amazon/B04zRIiVh) |
+| MAX98357A I2S amplifier | Optional ringer and speakerphone. VIN wants a real 5 V supply. | [Amazon](https://link.amazon/B067JHFCE) |
+| 8 Ω speaker | Ringer and speakerphone. | [Amazon](https://link.amazon/B01UBq1yB) |
+| 10 illuminated push buttons (with LED light) | The dial PCB is drawn for SZBUHNA 12×12 mm switches with white LEDs. Hand-soldered. | [Amazon](https://link.amazon/B0bBQQ5qh) |
+| Hook limit switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon](https://link.amazon/B0a8yXJSr) |
 | Dial PCB (optional) | 2-layer ring board, Gerbers in [`hardware/dial-board/fab/`](hardware/dial-board/fab/). Series resistors are 100 Ω on the board. | Order from the Gerbers, or skip the PCB and wire buttons by hand |
-| Wiring, fasteners, inserts | Dupont or JST-XH jumpers, USB-C panel extenders if the case uses them, M2 / M2.5 screws. Insert size is still open. | [Amazon — TODO: add affiliate link](#) |
+| USB-C panel extender | Panel-mount USB-C if the case uses extenders. | [Amazon](https://link.amazon/B02cOikKm) |
+| M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B04dGNFdp) |
+| Heat-set insert kit | Case inserts. Treat insert size as subject to the print files once they are published. | [Amazon](https://link.amazon/B0bMQIluI) |
+| JST-XH 4-pin connectors (button wires) | Button wiring. | [Amazon](https://link.amazon/B05sJdv42) |
+| JST-XH 2-pin connectors (ground wires) | Ground wiring. | [Amazon](https://link.amazon/B0a8hJBfH) |
+| Dupont connector kit (speaker) | Speaker wiring. | [Amazon](https://link.amazon/B02gZJq9Z) |
+| Extra wire (switch connector) | Hook and switch leads. | [Amazon](https://link.amazon/B01cST1dP) |
+| Heat shrink tubing | Insulate soldered joints. | [Amazon](https://link.amazon/B07Avkqbl) |
 | USB-C power | A charger and a **data** USB-C cable for the first flash. Charge-only cables cannot flash. | [Amazon — TODO: add affiliate link](#) |
 
 A first build can start with four buttons and no hook or speaker. Lights are optional: a button with no light still calls.
+
+### Tools & Soldering Supplies
+
+| Part | Notes | Buy |
+|---|---|---|
+| Soldering iron | For buttons, connectors, and the USB-OTG pad. | [Amazon](https://link.amazon/B07ayofap) |
+| Solder wire | Electronics solder for the board and connectors. | [Amazon](https://link.amazon/B0cUDTydE) |
+| Flux | Helps solder flow on pads and leads. | [Amazon](https://link.amazon/B0gacixH0) |
+| Solder wick | Cleanup for bridges and extra solder. | [Amazon](https://link.amazon/B0dN3O5gT) |
+| Tip tinner | Keeps the iron tip tinned. | [Amazon](https://link.amazon/B0236cPW9) |
 
 ### Vintage phone VoIP adapter (`voip-adapter`)
 

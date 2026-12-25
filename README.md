@@ -33,7 +33,7 @@ everything it needs in their Twilio account by itself.
 
 ## Setup (for parents)
 
-Firmware 0.9.22. A computer with Chrome or Edge, a Twilio account, and the
+Firmware 0.9.23. A computer with Chrome or Edge, a Twilio account, and the
 parts below. One person to call is enough.
 
 ### Hardware
@@ -53,7 +53,7 @@ parts below. One person to call is enough.
 - A ringer, optional: a MAX98357A I2S amplifier and an 8 ohm speaker, so
   the phone rings out loud while the handset is down.
 - Your WiFi name and password (2.4 GHz), and the phone numbers the child
-  may call, written with a country code (`+1 555 123 4567`).
+  may call. A US number can be 10 digits (`405 555 1234`); the phone stores it as `+1`.
 
 ### Wiring
 
@@ -219,10 +219,10 @@ phone does not change that setting.
 
 On `http://kidphone.local/`:
 
-1. Fill in who each button calls. A phone number starts with `+` and the
-   country code. Another kid phone is its name, `kidphone-` and six hex
-   digits, copied from that phone's **This phone** line. One person is
-   enough.
+1. Fill in who each button calls. A US phone number can be 10 digits, with
+   or without dashes. The phone stores it as `+1` and those digits. Another
+   kid phone is its name, `kidphone-` and six hex digits, copied from that
+   phone's **This phone** line. One person is enough.
 2. Paste the **Account SID** and **Auth Token** from the Console home
    page (click Show on the token).
 3. Two checkboxes sit under the token. Both apply when you press
@@ -411,7 +411,7 @@ settings the same way.
 | Way | When | Settings | Uploaded sounds |
 |---|---|---|---|
 | Setup page, **Update firmware** | The phone is already on 0.9.0 and on Wi-Fi | Kept | Kept |
-| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.22 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
+| USB, `pio run -t upload` | Any update, the one-time move onto 0.9.0, and 0.9.1 through 0.9.23 | Kept, if **Erase device** is not used | Kept. 0.9.0 copies them on first boot. Later versions leave them where they are |
 | Browser installer | First install, or a deliberate wipe | Wiped | Kept only if **Erase device** is not ticked, and the choices are wiped with the other settings |
 
 ### From the setup page (ordinary update)
@@ -439,7 +439,7 @@ and leaves the window open if the build fails). It finds `py` or
 missing, deletes `sdkconfig.esp32s3`, and builds. It copies
 `.pio\build\esp32s3\firmware.bin` to
 `out\kid-phone-update-<version>.bin` (this firmware:
-`out\kid-phone-update-0.9.22.bin`) and opens that folder in Explorer.
+`out\kid-phone-update-0.9.23.bin`) and opens that folder in Explorer.
 `out\` is gitignored. On the phone, open `http://kidphone.local/` or
 the phone's IP address, choose **Update firmware**, and pick that file.
 The script never flashes the chip and never erases NVS. Saved settings
@@ -611,6 +611,8 @@ is 5 V on the amplifier VIN pin, or a 470 to 1000 µF capacitor across VIN
 and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
+
+0.9.23 lets a number save start the Twilio update even when internal RAM is fragmented. Saving numbers used to create a 16 KB provisioning task in internal RAM at the moment of the save. After Wi-Fi, the setup page, and a previous setup run, the largest free internal block could be smaller than that, so the task never started: the Numbers page said the update could not start, and Status said Twilio was not updated with no reason. The provisioning task now keeps its stack in PSRAM and stays running between saves, and its NVS writes go through a small internal helper. A start failure records the reason, and the log prints the internal free, minimum, and largest block. The receive jitter buffer also holds a 150–300 ms Wi-Fi burst: playout still starts after 60 ms, and the buffer can keep 320 ms instead of dropping the oldest frames once 120 ms was queued. After a burst it skips a quiet frame when it can, so latency drains without chopping the middle of a word. Repeated underruns raise the playout target from 60 ms toward 120 ms, and a clean stretch walks it back. A missing frame or brief underrun repeats the last good frame with a short fade, then goes silent. The RTP socket asks for voice priority (`IP_TOS` 0xB8). Kid mode can also allow **Calls allowed** numbers without leaving Kid mode: **Allow inbound calls on approved list** and **Allow outbound calls on approved list** sit next to **Allow 911 calls**, and both default off. Bedtime and each person's hours still apply. A 10-digit US number, dialled or typed without a leading 1, is stored and matched as `+1` and those digits. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**.
 
 0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**. This firmware sends `X-Kidphone-Lang: en`, and `voice.js` plays `/no-answer.wav` for English and when the header is missing.
 
@@ -1342,7 +1344,7 @@ that stops later cannot leave the phone out of step with Twilio.
    lower than the firmware's (0 = set up by firmware before this marker)
    shows "Run setup again" in the Status box. Bump the constant whenever
    `twilio/voice.js` or an asset changes (8 since 0.9.21: outbound 911).
-   0.9.22 does not change `voice.js`, so the constant stays 8. A merged
+   0.9.22 and 0.9.23 do not change `voice.js`, so the constant stays 8. A merged
    `ALLOWED` that does not fit Twilio's 450 character limit is left
    unchanged and the log says so. A rerun uploads a new function and asset
    version (the old ones stay unused, like before). A full run uploads only
@@ -1764,8 +1766,9 @@ an inbound call, still needs a real handset to confirm (see Known issues).
     (`A_<6 hex>` when that variable exists, even if empty; the shared
     `ALLOWED` union only when this phone has not published `A_<hex>` yet).
     Otherwise it says "Sorry, this phone can't call that number." and hangs
-    up, and the Function log names the reason. A bare national number is
-    not promoted to E.164. No `answerOnBridge` (see below).
+    up, and the Function log names the reason. The phone turns a 10-digit US
+    number into `+1` before the INVITE. `voice.js` still expects E.164 and
+    does not promote a bare national number itself. No `answerOnBridge` (see below).
   - The phone INVITEs `sip:kidphone-XXXXXX@<domain>`. Same identity and
     allow check, then `<Dial><Sip>` that user with `X-Kidphone-From` set to
     the authenticated SIP user (not a header the INVITE carried). No PSTN
@@ -1894,7 +1897,9 @@ destination number is masked. Retransmissions log one line with
 
 RTP stats every 5 s during a call: `tx` should be about 250 (50 packets/s),
 `rx` the same once media flows, `lost` / `late` near 0, `jb depth` around 3
-(the prime level, 60 ms), `underruns` 0 in steady state.
+(the prime level, 60 ms) on a clean call, and higher for a moment after a
+Wi-Fi burst or a stretch of underruns. The buffer holds up to 16 frames
+(320 ms). `underruns` 0 in steady state.
 
 Audio stats every 5 s (all states):
 
@@ -2036,6 +2041,7 @@ src/status_led.c/.h   onboard WS2812 status light
 src/wifi.c/.h         WiFi manager: up to 5 saved networks, strongest visible first, backoff, scan, Improv try
 src/sip.c/.h          minimal SIP UA over UDP: REGISTER, inbound INVITE, outbound INVITE + digest auth, CANCEL, BYE, NAT handling, call state
 src/rtp.c/.h          PCMU RTP sender/receiver tasks, jitter buffer, stream buffer to the audio task
+src/rtp_plc.c/.h      adaptive playout target, short fade-out concealment, quiet-frame catch-up
 src/usb_audio.c/.h    USB host + UAC driver: hot-plug, descriptor log, format choice, volume/mute
 src/audio_engine.c/.h audio task (core 1): mic jitter ring, modes A-D and CALL, prompt playback, emergency tone, stats
 src/prompts.c/.h      spoken prompt table, English only, and play requests (clips embedded from src/prompts/)

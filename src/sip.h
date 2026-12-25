@@ -15,9 +15,10 @@
  *     +----------------+---- ENDING <---+----------------+
  *
  * Inbound (Twilio INVITE after this phone has REGISTERed). In kid mode the
- * caller has to match a contact. In grownup mode the setup-page choice
- * applies. A caller the filter rejects is declined with 403 before any 180,
- * so the phone does not ring. There is no voicemail.
+ * caller has to match a contact, or a Calls allowed number when inbound
+ * approved-list is on. In grownup mode the setup-page choice applies. A
+ * caller the filter rejects is declined with 403 before any 180, so the
+ * phone does not ring. There is no voicemail.
  *   IDLE --INVITE--> INCOMING --answer--> IN_CALL
  *     ^                 |                    |
  *     |               CANCEL,              hangup: BYE,

@@ -1,7 +1,8 @@
 /* Host checks for the pieces that do not need the phone.
- *   gcc -std=c11 -Wall -Wextra -Werror -I src -o /tmp/kidphone_host_test \
- *       test/host_test.c src/call_allow.c src/ringtone.c src/ring_mp3.c src/pin_choice.c src/boot_fmt.c -lm \
- *       && /tmp/kidphone_host_test
+ *   gcc -std=c11 -Wall -Wextra -Werror -I src -I components/g711/include \
+ *       -o /tmp/kidphone_host_test test/host_test.c src/call_allow.c src/ringtone.c \
+ *       src/ring_mp3.c src/pin_choice.c src/boot_fmt.c src/rtp_plc.c \
+ *       components/g711/g711.c -lm && /tmp/kidphone_host_test
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,9 +12,11 @@
 #include "boot_fmt.h"
 #include "call_allow.h"
 #include "pin_choice.h"
+#include "g711.h"
 #include "prompts.h"
 #include "ringtone.h"
 #include "ring_sine_mp3.h"
+#include "rtp_plc.h"
 
 static int g_fail;
 
@@ -34,7 +37,13 @@ static void test_targets(void)
     expect(strcmp(out, "+15551234567") == 0, "pstn canon");
     expect(call_target_parse("00442079460958", out, sizeof(out)) == CALL_TARGET_PSTN, "00 prefix");
     expect(strcmp(out, "+442079460958") == 0, "00 canon");
-    expect(call_target_parse("5551234567", out, sizeof(out)) == CALL_TARGET_BAD, "national refused");
+    expect(call_target_parse("5551234567", out, sizeof(out)) == CALL_TARGET_PSTN, "10-digit US");
+    expect(strcmp(out, "+15551234567") == 0, "10-digit US canon");
+    expect(call_target_parse("(405) 555-1234", out, sizeof(out)) == CALL_TARGET_PSTN, "punctuated 10-digit US");
+    expect(strcmp(out, "+14055551234") == 0, "punctuated 10-digit canon");
+    expect(call_target_parse("14055551234", out, sizeof(out)) == CALL_TARGET_PSTN, "11-digit US with leading 1");
+    expect(strcmp(out, "+14055551234") == 0, "11-digit US canon");
+    expect(call_target_parse("0555123456", out, sizeof(out)) == CALL_TARGET_BAD, "10-digit starting with 0 refused");
     expect(call_target_parse("+123", out, sizeof(out)) == CALL_TARGET_BAD, "too short");
     expect(call_target_parse("kidphone-A1B2C3", out, sizeof(out)) == CALL_TARGET_PEER, "peer kind");
     expect(strcmp(out, "kidphone-a1b2c3") == 0, "peer lower");
@@ -49,7 +58,8 @@ static void test_targets(void)
     expect(call_target_parse("%2B15551230000", out, sizeof(out)) == CALL_TARGET_BAD, "bare percent");
     expect(call_target_parse("sip:%2B15551230000@dom", out, sizeof(out)) == CALL_TARGET_PSTN, "encoded plus");
     expect(strcmp(out, "+15551230000") == 0, "encoded plus canon");
-    expect(call_target_parse("15551234567", out, sizeof(out)) == CALL_TARGET_BAD, "bare digits refused");
+    expect(call_target_parse("15551234567", out, sizeof(out)) == CALL_TARGET_PSTN, "bare 11-digit US");
+    expect(strcmp(out, "+15551234567") == 0, "bare 11-digit US canon");
     expect(call_target_parse("911", out, sizeof(out)) == CALL_TARGET_EMERGENCY, "911 kind");
     expect(strcmp(out, "911") == 0, "911 canon");
     expect(call_target_parse("9-1-1", out, sizeof(out)) == CALL_TARGET_EMERGENCY, "dashed 911");
@@ -71,6 +81,8 @@ static void test_match(void)
 {
     char nums[4][20] = {"", "+15551110000", "kidphone-abc123", "+442079460958"};
     expect(call_allow_match("+1 555 111 0000", nums, 4) == 1, "match number");
+    expect(call_allow_match("5551110000", nums, 4) == 1, "match 10-digit US");
+    expect(call_allow_match("(555) 111-0000", nums, 4) == 1, "match punctuated 10-digit US");
     expect(call_allow_match("sip:+442079460958@x", nums, 4) == 3, "match sip number");
     expect(call_allow_match("kidphone-ABC123", nums, 4) == 2, "match peer");
     expect(call_allow_match("+19998880000", nums, 4) == -1, "unknown number");
@@ -297,29 +309,29 @@ static void test_policy(void)
 {
     const char contacts[][20] = {"+15551110000", ""};
     const char extras[][20] = {"+15552220000"};
-    expect(call_policy_out_ok(false, true, "+15551110000", contacts, 2, extras, 1, false), "kid calls a contact");
-    expect(!call_policy_out_ok(false, true, "+15552220000", contacts, 2, extras, 1, false), "kid ignores any and extras");
-    expect(!call_policy_out_ok(false, false, "555", contacts, 2, extras, 1, false), "kid rejects a bad number");
-    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1, false), "grownup any");
-    expect(!call_policy_out_ok(true, false, "+15559990000", contacts, 2, extras, 1, false), "grownup list rejects");
-    expect(call_policy_out_ok(true, false, "+15552220000", contacts, 2, extras, 1, false), "grownup list allows an extra");
-    expect(call_policy_out_ok(true, false, "+15551110000", contacts, 2, extras, 1, false), "grownup list allows a contact");
-    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1, false), "full phone outgoing any");
-    expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1), "full phone incoming any");
-    expect(!call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, false), "911 off in kid");
-    expect(call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, true), "911 on in kid");
-    expect(call_policy_out_ok(true, false, "911", contacts, 2, extras, 1, true), "911 on in advanced list");
-    expect(call_approve_out_ok(3, true, false, "911", contacts, 2, extras, 1, true), "911 on in advanced prompt");
-    expect(call_approve_out_ok(4, true, true, "911", contacts, 2, extras, 1, true), "911 on in full phone");
-    expect(!call_approve_out_ok(4, true, true, "911", contacts, 2, extras, 1, false), "911 off in full phone");
+    expect(call_policy_out_ok(false, true, "+15551110000", contacts, 2, extras, 1, false, false), "kid calls a contact");
+    expect(!call_policy_out_ok(false, true, "+15552220000", contacts, 2, extras, 1, false, false), "kid ignores any and extras");
+    expect(!call_policy_out_ok(false, false, "555", contacts, 2, extras, 1, false, false), "kid rejects a bad number");
+    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1, false, false), "grownup any");
+    expect(!call_policy_out_ok(true, false, "+15559990000", contacts, 2, extras, 1, false, false), "grownup list rejects");
+    expect(call_policy_out_ok(true, false, "+15552220000", contacts, 2, extras, 1, false, false), "grownup list allows an extra");
+    expect(call_policy_out_ok(true, false, "+15551110000", contacts, 2, extras, 1, false, false), "grownup list allows a contact");
+    expect(call_policy_out_ok(true, true, "+15559990000", contacts, 2, extras, 1, false, false), "full phone outgoing any");
+    expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1, false), "full phone incoming any");
+    expect(!call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, false, false), "911 off in kid");
+    expect(call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, true, false), "911 on in kid");
+    expect(call_policy_out_ok(true, false, "911", contacts, 2, extras, 1, true, false), "911 on in advanced list");
+    expect(call_approve_out_ok(3, true, false, "911", contacts, 2, extras, 1, true, false), "911 on in advanced prompt");
+    expect(call_approve_out_ok(4, true, true, "911", contacts, 2, extras, 1, true, false), "911 on in full phone");
+    expect(!call_approve_out_ok(4, true, true, "911", contacts, 2, extras, 1, false, false), "911 off in full phone");
     expect(!call_approve_needs_prompt(3, false, "911"), "911 never prompts");
-    expect(call_approve_out_ok(4, true, true, "+15559990000", contacts, 2, extras, 1, false), "level 4 outgoing any");
-    expect(call_policy_in_ok(false, true, "+15551110000", contacts, 2, extras, 1), "kid incoming contact");
-    expect(!call_policy_in_ok(false, true, "+15552220000", contacts, 2, extras, 1), "kid incoming ignores extras");
-    expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1), "grownup incoming any");
-    expect(call_policy_in_ok(true, true, "", contacts, 2, extras, 1), "grownup incoming any with no caller id");
-    expect(!call_policy_in_ok(true, false, "+15550000000", contacts, 2, extras, 1), "grownup incoming list rejects");
-    expect(call_policy_in_ok(true, false, "+1 555 222 0000", contacts, 2, extras, 1), "grownup incoming list extra");
+    expect(call_approve_out_ok(4, true, true, "+15559990000", contacts, 2, extras, 1, false, false), "level 4 outgoing any");
+    expect(call_policy_in_ok(false, true, "+15551110000", contacts, 2, extras, 1, false), "kid incoming contact");
+    expect(!call_policy_in_ok(false, true, "+15552220000", contacts, 2, extras, 1, false), "kid incoming ignores extras");
+    expect(call_policy_in_ok(true, true, "+15550000000", contacts, 2, extras, 1, false), "grownup incoming any");
+    expect(call_policy_in_ok(true, true, "", contacts, 2, extras, 1, false), "grownup incoming any with no caller id");
+    expect(!call_policy_in_ok(true, false, "+15550000000", contacts, 2, extras, 1, false), "grownup incoming list rejects");
+    expect(call_policy_in_ok(true, false, "+1 555 222 0000", contacts, 2, extras, 1, false), "grownup incoming list extra");
     char code[4];
     call_policy_code(false, true, true, code);
     expect(strcmp(code, "k") == 0, "kid code");
@@ -336,12 +348,32 @@ static void test_policy(void)
     expect(!call_approve_needs_prompt(3, true, "+15559990000"), "listed number skips the prompt");
     expect(call_approve_needs_prompt(3, false, "+15559990000"), "level 3 prompts for a new number");
     expect(!call_approve_needs_prompt(3, false, "555"), "bad number is not prompted");
-    expect(!call_approve_out_ok(2, true, false, "+15559990000", contacts, 2, extras, 1, false), "level 2 rejects unlisted");
-    expect(call_approve_out_ok(2, true, true, "+15559990000", contacts, 2, extras, 1, false), "saved outgoing-any still calls");
-    expect(call_approve_out_ok(3, true, false, "+15552220000", contacts, 2, extras, 1, false), "level 3 still calls a listed extra");
-    expect(call_approve_out_ok(3, true, false, "+15559990000", contacts, 2, extras, 1, false), "level 3 allows the prompt path");
-    expect(!call_approve_out_ok(3, true, false, "555", contacts, 2, extras, 1, false), "level 3 still rejects a bad number");
-    expect(!call_approve_out_ok(1, false, false, "+15552220000", contacts, 2, extras, 1, false), "kid still rejects extras");
+    expect(!call_approve_out_ok(2, true, false, "+15559990000", contacts, 2, extras, 1, false, false), "level 2 rejects unlisted");
+    expect(call_approve_out_ok(2, true, true, "+15559990000", contacts, 2, extras, 1, false, false), "saved outgoing-any still calls");
+    expect(call_approve_out_ok(3, true, false, "+15552220000", contacts, 2, extras, 1, false, false), "level 3 still calls a listed extra");
+    expect(call_approve_out_ok(3, true, false, "+15559990000", contacts, 2, extras, 1, false, false), "level 3 allows the prompt path");
+    expect(!call_approve_out_ok(3, true, false, "555", contacts, 2, extras, 1, false, false), "level 3 still rejects a bad number");
+    expect(!call_approve_out_ok(1, false, false, "+15552220000", contacts, 2, extras, 1, false, false), "kid still rejects extras");
+    expect(call_policy_in_ok(false, false, "+15551110000", contacts, 2, extras, 1, false), "kid inbound off still rings a contact");
+    expect(!call_policy_in_ok(false, false, "+15552220000", contacts, 2, extras, 1, false), "kid both approved off blocks an extra inbound");
+    expect(!call_policy_out_ok(false, false, "+15552220000", contacts, 2, extras, 1, false, false), "kid both approved off blocks an extra outbound");
+    expect(call_policy_in_ok(false, false, "+15552220000", contacts, 2, extras, 1, true), "kid inbound approved rings an extra");
+    expect(!call_policy_out_ok(false, false, "+15552220000", contacts, 2, extras, 1, false, false), "kid inbound approved does not allow the extra outbound");
+    expect(!call_policy_in_ok(false, false, "+15552220000", contacts, 2, extras, 1, false), "kid outbound approved does not ring an extra");
+    expect(call_policy_out_ok(false, false, "+15552220000", contacts, 2, extras, 1, false, true), "kid outbound approved calls an extra");
+    expect(call_policy_in_ok(false, false, "+15552220000", contacts, 2, extras, 1, true), "kid both approved rings an extra");
+    expect(call_policy_out_ok(false, false, "+15552220000", contacts, 2, extras, 1, false, true), "kid both approved calls an extra");
+    expect(!call_policy_in_ok(false, false, "+15559990000", contacts, 2, extras, 1, true), "kid inbound approved still blocks an unlisted caller");
+    expect(!call_policy_out_ok(false, false, "+15559990000", contacts, 2, extras, 1, false, true), "kid outbound approved still blocks an unlisted number");
+    expect(call_policy_out_ok(false, false, "5552220000", contacts, 2, extras, 1, false, true), "kid outbound approved accepts a 10-digit extra");
+    expect(call_policy_out_ok(true, false, "5552220000", contacts, 2, extras, 1, false, false), "advanced list accepts a 10-digit extra");
+    expect(call_policy_out_ok(true, true, "4055551234", contacts, 2, extras, 1, false, false), "full phone accepts a 10-digit number");
+    expect(call_policy_in_ok(true, false, "5552220000", contacts, 2, extras, 1, false), "advanced list matches a 10-digit extra");
+    expect(!call_policy_twilio_extras(false, false, false), "kid with both checkboxes off leaves extras off Twilio");
+    expect(call_policy_twilio_extras(false, true, false), "kid inbound approved publishes extras");
+    expect(call_policy_twilio_extras(false, false, true), "kid outbound approved publishes extras");
+    expect(call_policy_twilio_extras(false, true, true), "kid both approved publishes extras");
+    expect(call_policy_twilio_extras(true, false, false), "grownup still publishes extras");
     char allowed[8][20];
     int n = call_allowed_collect(contacts, 2, extras, 1, allowed, 8);
     expect(n == 2, "allowed list keeps the speed dial and the extra");
@@ -542,8 +574,85 @@ static void test_ringtones(void)
     expect(!ring_mp3_probe((const uint8_t *)"not-audio", 9, &src2, &rate2, err, sizeof(err)), "random bytes are not an MP3");
 }
 
+static uint32_t mean_abs_ulaw(const uint8_t *ulaw, size_t n)
+{
+    uint32_t sum = 0;
+    for (size_t i = 0; i < n; i++) {
+        int16_t pcm = g711_ulaw_decode(ulaw[i]);
+        sum += (uint32_t)(pcm < 0 ? -pcm : pcm);
+    }
+    return n ? sum / (uint32_t)n : 0;
+}
+
+static void test_rtp_recovery(void)
+{
+    rtp_prime_t prime;
+    rtp_prime_reset(&prime);
+    expect(prime.prime == 3, "clean call primes at 3 frames");
+    rtp_prime_on_underrun(&prime);
+    expect(prime.prime == 4, "first underrun raises the prime target by one");
+    rtp_prime_on_underrun(&prime);
+    rtp_prime_on_underrun(&prime);
+    rtp_prime_on_underrun(&prime);
+    expect(prime.prime == APP_JB_PRIME_MAX_FRAMES, "prime target stops at the max");
+    for (int i = 0; i < APP_JB_PRIME_DECAY_FRAMES - 1; i++) {
+        rtp_prime_on_good_frame(&prime);
+    }
+    expect(prime.prime == APP_JB_PRIME_MAX_FRAMES, "prime stays up through a short clean stretch");
+    rtp_prime_on_good_frame(&prime);
+    expect(prime.prime == APP_JB_PRIME_MAX_FRAMES - 1, "prime decays one frame after a clean stretch");
+    rtp_prime_reset(&prime);
+    expect(prime.prime == 3, "a new call resets the prime target");
+
+    uint8_t loud[RTP_PLC_FRAME];
+    uint8_t quiet[RTP_PLC_FRAME];
+    int16_t pcm[RTP_PLC_FRAME];
+    for (int i = 0; i < RTP_PLC_FRAME; i++) {
+        pcm[i] = (i & 1) ? 8000 : -8000;
+    }
+    g711_ulaw_encode_buf(pcm, loud, RTP_PLC_FRAME);
+    memset(quiet, 0xff, sizeof(quiet));
+    expect(!rtp_frame_quiet(loud, RTP_PLC_FRAME), "speech-level frame is not quiet");
+    expect(rtp_frame_quiet(quiet, RTP_PLC_FRAME), "silence frame is quiet");
+
+    rtp_plc_t plc;
+    rtp_plc_reset(&plc);
+    expect(!rtp_plc_begin_conceal(&plc), "no concealment before a good frame");
+    rtp_plc_note_good(&plc, loud);
+    expect(rtp_plc_begin_conceal(&plc), "first missing frame is concealed");
+    uint8_t faded1[RTP_PLC_FRAME];
+    rtp_plc_fade(plc.last, 0, 0, faded1, RTP_PLC_FRAME);
+    expect(rtp_plc_begin_conceal(&plc), "second missing frame is concealed");
+    uint8_t faded2[RTP_PLC_FRAME];
+    rtp_plc_fade(plc.last, 1, 0, faded2, RTP_PLC_FRAME);
+    expect(!rtp_plc_begin_conceal(&plc), "concealment stops after two frames");
+    uint32_t loud_e = mean_abs_ulaw(loud, RTP_PLC_FRAME);
+    uint32_t e1 = mean_abs_ulaw(faded1, RTP_PLC_FRAME);
+    uint32_t e2 = mean_abs_ulaw(faded2, RTP_PLC_FRAME);
+    expect(e1 < loud_e && e1 > 0, "first concealed frame is a faded repeat");
+    expect(e2 < e1, "second concealed frame fades further");
+    rtp_plc_note_good(&plc, loud);
+    expect(rtp_plc_begin_conceal(&plc), "a good frame restarts the conceal cap");
+
+    rtp_catchup_t catchup;
+    rtp_catchup_reset(&catchup);
+    expect(!rtp_catchup_should_skip(&catchup, 4, 3, true), "near the prime target, even a pause is kept");
+    expect(!rtp_catchup_should_skip(&catchup, 12, 3, false), "a loud frame is kept while waiting for a pause");
+    expect(rtp_catchup_should_skip(&catchup, 12, 3, true), "a quiet frame is skipped to drain latency");
+    rtp_catchup_reset(&catchup);
+    bool forced = false;
+    for (int i = 0; i < APP_JB_CATCHUP_WAIT; i++) {
+        forced = rtp_catchup_should_skip(&catchup, 12, 3, false);
+    }
+    expect(forced, "continuous speech still drops a frame so latency drains");
+}
+
 int main(void)
 {
+    expect(APP_JB_PRIME_FRAMES == 3, "playout still primes at 60 ms");
+    expect(APP_JB_MAX_FRAMES >= 15, "jitter buffer holds a 300 ms burst");
+    expect(APP_JB_PRIME_FRAMES <= APP_JB_MAX_FRAMES, "prime fits in the jitter buffer");
+    test_rtp_recovery();
     test_targets();
     test_match();
     test_merge();

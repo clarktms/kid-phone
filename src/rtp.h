@@ -47,7 +47,8 @@ void rtp_set_remote(const char *ip, uint16_t port);
 void rtp_session_end(void);
 
 /* Audio task side. Push never blocks (drops when full). Pull always fills
- * n bytes, with mu-law silence (0xFF) when nothing is playable. */
+ * n bytes. A missing frame or brief underrun repeats the last good frame
+ * with a short fade; longer gaps become mu-law silence (0xFF). */
 void rtp_audio_tx_push(const uint8_t *ulaw, size_t n);
 void rtp_audio_rx_pull(uint8_t *ulaw, size_t n);
 

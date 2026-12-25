@@ -54,16 +54,19 @@ static bool parse_peer(const char *p, char *out, size_t out_len)
 }
 
 /* '+' and 8..15 digits. "00" as an international prefix is accepted. Spaces,
- * dashes, dots, parentheses and slashes are ignored. A leading national
- * number (no '+' and no "00") is refused so the country code is not guessed. */
+ * dashes, dots, parentheses and slashes are ignored. A US number may also be
+ * typed or dialled without a country code: 10 digits, or 11 digits starting
+ * with 1, become +1 and those digits. Other bare national numbers stay
+ * refused so a non-US country code is not guessed. */
 static bool parse_pstn(const char *p, char *out, size_t out_len)
 {
+    bool international = false;
     if (p[0] == '0' && p[1] == '0') {
         p += 2;
+        international = true;
     } else if (*p == '+') {
         p++;
-    } else {
-        return false;
+        international = true;
     }
     char digits[16];
     size_t n = 0;
@@ -76,6 +79,28 @@ static bool parse_pstn(const char *p, char *out, size_t out_len)
         } else if (!strchr(" -.()/", *p)) {
             return false;
         }
+    }
+    if (!international) {
+        if (n == 10 && digits[0] >= '2' && digits[0] <= '9') {
+            if (out_len < 13) {
+                return false;
+            }
+            out[0] = '+';
+            out[1] = '1';
+            memcpy(out + 2, digits, 10);
+            out[12] = '\0';
+            return true;
+        }
+        if (n == 11 && digits[0] == '1' && digits[1] >= '2' && digits[1] <= '9') {
+            if (out_len < 13) {
+                return false;
+            }
+            out[0] = '+';
+            memcpy(out + 1, digits, 11);
+            out[12] = '\0';
+            return true;
+        }
+        return false;
     }
     if (n < 8 || digits[0] == '0' || out_len < n + 2) {
         return false;
@@ -420,7 +445,7 @@ bool call_rtp_source_ok(const uint8_t offer[4], const uint8_t source[4])
 }
 
 bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const char (*contacts)[20], int ncontacts,
-                        const char (*extras)[20], int nextras, bool allow_911)
+                        const char (*extras)[20], int nextras, bool allow_911, bool out_approved)
 {
     char canon[20];
     const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
@@ -436,7 +461,10 @@ bool call_policy_out_ok(bool grownup, bool out_any, const char *target, const ch
     if (contacts && call_allow_match(canon, contacts, ncontacts) >= 0) {
         return true;
     }
-    return grownup && extras && call_allow_match(canon, extras, nextras) >= 0;
+    if (!extras || call_allow_match(canon, extras, nextras) < 0) {
+        return false;
+    }
+    return grownup || out_approved;
 }
 
 bool call_approve_needs_prompt(int level, bool listed, const char *target)
@@ -450,7 +478,7 @@ bool call_approve_needs_prompt(int level, bool listed, const char *target)
 }
 
 bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *target, const char (*contacts)[20],
-                         int ncontacts, const char (*extras)[20], int nextras, bool allow_911)
+                         int ncontacts, const char (*extras)[20], int nextras, bool allow_911, bool out_approved)
 {
     if (call_is_911(target)) {
         return allow_911;
@@ -464,7 +492,7 @@ bool call_approve_out_ok(int level, bool grownup, bool out_any, const char *targ
         const call_target_kind_t kind = call_target_parse(target ? target : "", canon, sizeof(canon));
         return kind == CALL_TARGET_PSTN || kind == CALL_TARGET_PEER;
     }
-    return call_policy_out_ok(grownup, out_any, target, contacts, ncontacts, extras, nextras, allow_911);
+    return call_policy_out_ok(grownup, out_any, target, contacts, ncontacts, extras, nextras, allow_911, out_approved);
 }
 
 static bool already_listed(char (*out)[20], int n, const char *canon)
@@ -510,7 +538,7 @@ int call_allowed_collect(const char (*contacts)[20], int ncontacts, const char (
 }
 
 bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char (*contacts)[20], int ncontacts,
-                       const char (*extras)[20], int nextras)
+                       const char (*extras)[20], int nextras, bool in_approved)
 {
     if (grownup && in_any) {
         return true;
@@ -521,7 +549,15 @@ bool call_policy_in_ok(bool grownup, bool in_any, const char *caller, const char
     if (contacts && call_allow_match(caller, contacts, ncontacts) >= 0) {
         return true;
     }
-    return grownup && extras && call_allow_match(caller, extras, nextras) >= 0;
+    if (!extras || call_allow_match(caller, extras, nextras) < 0) {
+        return false;
+    }
+    return grownup || in_approved;
+}
+
+bool call_policy_twilio_extras(bool grownup, bool in_approved, bool out_approved)
+{
+    return grownup || in_approved || out_approved;
 }
 
 void call_policy_code(bool grownup, bool out_any, bool in_any, char out[4])

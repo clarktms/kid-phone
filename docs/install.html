@@ -79,6 +79,11 @@
                 <span slot="not-allowed" class="installer-fallback">Browsers only allow this from a secure page. Open <a href="https://kidphone.clarktms.com/install.html">https://kidphone.clarktms.com/install.html</a>.</span>
               </esp-web-install-button>
             </div>
+            <div class="installer-card">
+              <h4>Manual portal update (.bin)</h4>
+              <p>For a phone or tablet, or for an existing unit you are updating over Wi-Fi. Download the latest app image, then upload it on the setup page. Settings stay.</p>
+              <a class="btn btn-primary installer-btn" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
+            </div>
           </div>
 
           <p class="installer-note">Click a button, choose the board in the list that appears (it may be called USB Single Serial, CH343, or similar), then click Connect. If the board does not connect, hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again.</p>
@@ -237,7 +242,10 @@ pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre
         <article class="panel">
           <h2>7. Update firmware over the air</h2>
           <p>On a phone already running 0.9.24, open the setup page, tap <strong>Check for Update</strong>, then <strong>Install Update</strong>. The phone downloads the current firmware from this site and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.</p>
-          <p>A phone still on 0.9.23 or older needs one last upload of <code>.pio/build/esp32s3/firmware.bin</code> (or <code>voip-adapter</code>’s <code>firmware.bin</code> for the adapter) on the setup page, or a USB flash. The page still accepts that file as a fallback, and it rejects the browser-installer image.</p>
+          <p>A phone still on 0.9.23 or older needs one last upload of <a href="firmware/kid_phone_app.bin" download="kid_phone_app.bin"><code>kid_phone_app.bin</code></a> on the setup page, or a USB flash. A PlatformIO build’s <code>.pio/build/esp32s3/firmware.bin</code> (or <code>voip-adapter</code>’s <code>firmware.bin</code> for the adapter) is the same kind of app image. The page still accepts that file as a fallback, and it rejects the browser-installer image.</p>
+          <p class="cta-row">
+            <a class="btn btn-primary" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
+          </p>
           <p>A USB <code>pio run -t upload</code> also keeps settings. Holding <strong>BOOT</strong> for 10 seconds, or <strong>Factory reset</strong> on the page, erases them.</p>
         </article>
       </div>

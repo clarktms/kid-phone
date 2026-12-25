@@ -1,5 +1,9 @@
 # Kid Phone
 
+![Finished pink 10-button Kid Phone on a desk, with glowing illuminated buttons and a matching pink handset](docs/assets/hero.jpg)
+
+**[3D Print Files (MakerWorld)](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610)** · **[Live guide](https://kidphone.clarktms.com)**
+
 A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated buttons. Pick up the handset, press a lit button, and the phone calls that person through **your own Twilio account**. There is no cell plan, no screen, and no app for the child. Parents set who can call, when the phone is awake, and how long a call can last.
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
@@ -25,37 +29,62 @@ Firmware on this branch is **0.9.23**. License: [Apache 2.0](LICENSE).
 
 ## 3D-printed enclosure
 
-**Print files:** `TODO: Add MakerWorld link`
+**Print files:** [MakerWorld listing](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610)
+
+**PLA filament:** [Amazon](https://link.amazon/B0gTLHvIe)
+
+**Translucent PLA filament (for illuminated button caps/light pipes):** [Amazon](https://link.amazon/B0c67GP6j)
 
 The printed 10-button case is optional. Stock firmware still starts with four buttons until a parent presses **Use the 10-button case wiring** on the Hardware tab.
 
 Hardware notes that can still change:
 
 - The dial PCB in [`hardware/dial-board/`](hardware/dial-board/) has five unplated **2.7 mm** holes. They take **M2.5** screws; **M2** also fits. The printed part does not have to use those holes: the switches can retain the board.
-- Case fasteners, heat-set inserts, and printed bolts are not specified in this repository yet. Treat any insert size as subject to the MakerWorld files once they are published.
+- The [MakerWorld listing](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610) specifies the case fasteners, heat-set inserts, and printed bolts. Follow those files for insert size and hardware.
 - Print the dial-board [1:1 PDF](hardware/dial-board/fit-test/dial-board-1to1.pdf) at 100% and check it against the printed dial before ordering boards.
 
 Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That file still describes an NC hook on GPIO 21. Firmware’s 10-button preset assumes **COM and NO** (the pin reads low while the handset is down). If the case uses NC, tick **The resting handset opens the switch** on the setup page.
 
 ## Parts list
 
-Placeholder links are ready for affiliate URLs. Replace `[Amazon — TODO: add affiliate link](#)` with the real product link.
-
 ### 10-button Kid Phone
 
 | Part | Notes | Buy |
 |---|---|---|
-| ESP32-S3 development board with octal PSRAM | DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: **COM** for flashing and power, **USB/OTG** for the handset. | [Amazon — TODO: add affiliate link](#) |
-| USB telephone handset | USB Audio Class, typically a LIXADA retro handset (“AB17X USB Audio”). Plug it into the native **USB** port. | [Amazon — TODO: add affiliate link](#) |
-| MAX98357A I2S amplifier | Optional ringer and speakerphone. VIN wants a real 5 V supply. | [Amazon — TODO: add affiliate link](#) |
-| 8 Ω speaker | Ringer and speakerphone. | [Amazon — TODO: add affiliate link](#) |
-| 10 illuminated buttons | The dial PCB is drawn for SZBUHNA 12×12 mm switches with white LEDs. Hand-soldered. | [Amazon — TODO: add affiliate link](#) |
-| Hook switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon — TODO: add affiliate link](#) |
+| ESP32-S3 development board (N16R8) | DevKitC-1 or the same pinout, N16R8 (16 MB flash, 8 MB octal PSRAM). Two USB-C ports: **COM** for flashing and power, **USB/OTG** for the handset. | [Amazon](https://link.amazon/B0394jxL6) |
+| USB telephone handset | USB Audio Class, typically a LIXADA retro handset (“AB17X USB Audio”). Plug it into the native **USB** port. | [Amazon](https://link.amazon/B04zRIiVh) |
+| MAX98357A I2S amplifier | Optional ringer and speakerphone. VIN wants a real 5 V supply. | [Amazon](https://link.amazon/B067JHFCE) |
+| 8 Ω speaker | Ringer and speakerphone. | [Amazon](https://link.amazon/B01UBq1yB) |
+| 10 illuminated push buttons (with LED light) | The dial PCB is drawn for SZBUHNA 12×12 mm switches with white LEDs. Hand-soldered. | [Amazon](https://link.amazon/B0bBQQ5qh) |
+| Hook limit switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon](https://link.amazon/B0a8yXJSr) |
 | Dial PCB (optional) | 2-layer ring board, Gerbers in [`hardware/dial-board/fab/`](hardware/dial-board/fab/). Series resistors are 100 Ω on the board. | Order from the Gerbers, or skip the PCB and wire buttons by hand |
-| Wiring, fasteners, inserts | Dupont or JST-XH jumpers, USB-C panel extenders if the case uses them, M2 / M2.5 screws. Insert size is still open. | [Amazon — TODO: add affiliate link](#) |
-| USB-C power | A charger and a **data** USB-C cable for the first flash. Charge-only cables cannot flash. | [Amazon — TODO: add affiliate link](#) |
+| USB-C panel extender | Panel-mount USB-C if the case uses extenders. | [Amazon](https://link.amazon/B02cOikKm) |
+| M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B0fo6tgY9) |
+| Metric screw kit | Assorted metric machine screws for the case and board. | [Amazon](https://link.amazon/B0btDpgG5) |
+| Heat-set insert kit | Case inserts. Match the insert size in the MakerWorld print files. | [Amazon](https://link.amazon/B0bMQIluI) |
+| PLA filament | For the optional printed 10-button case. | [Amazon](https://link.amazon/B0gTLHvIe) |
+| Translucent PLA filament (for illuminated button caps/light pipes) | Lets the button LEDs show through printed caps or light pipes. | [Amazon](https://link.amazon/B0c67GP6j) |
+| JST-XH 4-pin connectors (button wires) | Button wiring. | [Amazon](https://link.amazon/B05sJdv42) |
+| JST-XH 2-pin connectors (ground wires) | Ground wiring. | [Amazon](https://link.amazon/B0a8hJBfH) |
+| Dupont connector kit (speaker) | Speaker wiring. | [Amazon](https://link.amazon/B02gZJq9Z) |
+| Extra wire (switch connector) | Hook and switch leads. | [Amazon](https://link.amazon/B01cST1dP) |
+| Heat shrink tubing | Insulate soldered joints. | [Amazon](https://link.amazon/B07Avkqbl) |
+| USB-C power cable | A **data** USB-C cable for the first flash. Charge-only cables cannot flash. | [Amazon](https://link.amazon/B04a6W9JA) |
+| USB-C wall charger | Powers the phone after setup. Use the COM USB-C port. | [Amazon](https://link.amazon/B0bCGiRd6) |
+| Non-slip pads for bottom of phone (Gorilla pads) | Keeps the printed case from sliding on a desk. | [Amazon](https://link.amazon/B09QKVktg) |
 
 A first build can start with four buttons and no hook or speaker. Lights are optional: a button with no light still calls.
+
+### Tools & Soldering Supplies
+
+| Part | Notes | Buy |
+|---|---|---|
+| Soldering iron | For buttons, connectors, and the USB-OTG pad. | [Amazon](https://link.amazon/B07ayofap) |
+| Solder wire | Electronics solder for the board and connectors. | [Amazon](https://link.amazon/B0cUDTydE) |
+| Flux | Helps solder flow on pads and leads. | [Amazon](https://link.amazon/B0gacixH0) |
+| Solder wick | Cleanup for bridges and extra solder. | [Amazon](https://link.amazon/B0dN3O5gT) |
+| Tip tinner | Keeps the iron tip tinned. | [Amazon](https://link.amazon/B0236cPW9) |
+| Heat-set insert tips | Iron tips for installing heat-set inserts. | [Amazon](https://link.amazon/B0dVYL8dG) |
 
 ### Vintage phone VoIP adapter (`voip-adapter`)
 

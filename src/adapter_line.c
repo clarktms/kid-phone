@@ -137,6 +137,13 @@ static void place(char *digits, int *n)
         note_fail(ADAPT_TONE_REORDER);
         return;
     }
+    /* Kid mode keeps bedtime for a dialled number, including an approved extra.
+     * 911, when turned on, still goes through. */
+    if (!config_is_grownup() && !(config_allow_911() && call_is_911(num)) && schedule_bedtime_active()) {
+        ESP_LOGI(TAG, "dial during bedtime");
+        note_fail(ADAPT_TONE_REORDER);
+        return;
+    }
     if (config_add_by_prompt() && !config_call_listed(num) && !call_is_911(num)) {
         ESP_LOGI(TAG, "dial ...%s needs approval", num + strlen(num) - 4);
         if (!approve_call_begin(num)) {

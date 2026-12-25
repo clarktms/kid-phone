@@ -76,6 +76,8 @@
  *   pmode, outany, inany,      call policy: kid/grownup, outgoing any, incoming any
  *   approve, extras, blocked   approve 1..4, extra allow list, rejected incoming
  *   allow_911                  u8, 1 = 911 calls on. Missing = off.
+ *   allow_in_ap, allow_out_ap  u8, Kid mode may use Calls allowed extras
+ *                              for inbound / outbound. Missing = off.
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -276,8 +278,8 @@ int config_blocked_list(cfg_blocked_t *out, int max);
  * another task (the SIP stack lives in PSRAM, and NVS uses the flash). */
 void config_blocked_note(const char *number);
 esp_err_t config_blocked_dismiss(const char *number);
-/* Kid: a contact number only. Grownup any: any parsed number. Grownup list:
- * a contact or an extra. */
+/* Kid: a contact, or an extra when outbound approved-list is on. Grownup any:
+ * any parsed number. Grownup list: a contact or an extra. */
 bool config_call_out_ok(const char *target);
 /* True when the number is a contact or on the extra approved list. */
 bool config_call_listed(const char *target);
@@ -297,6 +299,11 @@ void config_call_policy_code(char out[4]);
 /* 911 calls. Missing = off. Works in every phone mode when on. */
 bool config_allow_911(void);
 esp_err_t config_set_allow_911(bool on);
+/* Kid mode only. Missing = off, so an existing Kid phone stays button-only. */
+bool config_allow_in_approved(void);
+bool config_allow_out_approved(void);
+esp_err_t config_set_allow_in_approved(bool on);
+esp_err_t config_set_allow_out_approved(bool on);
 
 /* Bumps on every saved change (contacts, schedules, Twilio, WiFi). */
 uint32_t config_generation(void);

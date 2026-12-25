@@ -197,8 +197,8 @@ main > section.card { scroll-margin-top: 64px; }
 
   <section class="card" id="c-calling">
     <h2>Who can call</h2>
-    <p>Kid mode only calls the people on the buttons. The two Advanced choices use Calls allowed. Full phone can call any number and receive any call. Incoming on the Advanced choices can still be any number, or only listed numbers.</p>
-    <label class="choice"><input type="radio" name="call-mode" id="mode-kid" value="kid"><span>Kid mode<small>Only the people on the buttons.</small></span></label>
+    <p>Kid mode calls the people on the buttons, and bedtime and each person's hours still apply. The two checkboxes below can also allow Calls allowed numbers in Kid mode. The two Advanced choices use Calls allowed. Full phone can call any number and receive any call. Incoming on the Advanced choices can still be any number, or only listed numbers.</p>
+    <label class="choice"><input type="radio" name="call-mode" id="mode-kid" value="kid"><span>Kid mode<small>The people on the buttons, plus Calls allowed if you turn that on below.</small></span></label>
     <label class="choice"><input type="radio" name="call-mode" id="mode-list" value="list"><span>Advanced: approved numbers are set on this page<small>Buttons and Calls allowed.</small></span></label>
     <label class="choice"><input type="radio" name="call-mode" id="mode-ask" value="ask"><span>Advanced: approved numbers are set on this page, and the phone can add a number<small>An unlisted outgoing call asks first.</small></span></label>
     <label class="choice"><input type="radio" name="call-mode" id="mode-full" value="full"><span>Full phone<small>Any incoming and outgoing calls.</small></span></label>
@@ -210,6 +210,9 @@ main > section.card { scroll-margin-top: 64px; }
       <button type="button" class="secondary mini" id="b-ask-2">2 Just call</button>
     </div>
     <label class="choice"><input type="checkbox" id="allow-911"><span>Allow 911 calls<small>Off unless you turn it on. When it is on, 911 can be called in Kid mode, both Advanced choices, and Full phone. A 911 button also works at bedtime and outside someone's hours. Twilio may need an emergency address on the account.</small></span></label>
+    <label class="choice"><input type="checkbox" id="allow-in-approved"><span>Allow inbound calls on approved list<small>Kid mode only. A number on Calls allowed can ring this phone. Buttons still ring. Anyone else is still declined. Advanced and Full phone already use their own incoming choice.</small></span></label>
+    <label class="choice"><input type="checkbox" id="allow-out-approved"><span>Allow outbound calls on approved list<small>Kid mode only. A number on Calls allowed can be dialled, including a 10-digit US number with no leading 1. Buttons still call their own numbers. Bedtime still applies. Advanced and Full phone already allow listed or any numbers.</small></span></label>
+    <p class="hint hidden" id="approved-mode-note">These two checkboxes apply in Kid mode. This mode already allows the numbers its own choice names, so the checkboxes are left as saved for when you switch back to Kid mode.</p>
     <div id="grown-opts" class="hidden">
       <div id="out-legacy" class="hidden">
         <p class="hint">Outgoing</p>
@@ -224,18 +227,18 @@ main > section.card { scroll-margin-top: 64px; }
       </div>
       <div id="dial-box">
         <label for="dial-num">Call a number</label>
-        <input id="dial-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
+        <input id="dial-num" type="text" inputmode="tel" autocomplete="off" placeholder="4055551234" style="max-width: 220px">
         <button type="button" class="secondary mini" id="b-dial">Call</button>
       </div>
     </div>
     <h3>Calls allowed</h3>
-    <p class="hint">The numbers on the buttons stay on this list in every mode, including Kid mode. Extra numbers below count in Advanced and Full phone. Switching modes does not remove either list.</p>
+    <p class="hint">The numbers on the buttons stay on this list in every mode, including Kid mode. Extra numbers below count in Advanced and Full phone, and in Kid mode when Allow inbound calls on approved list or Allow outbound calls on approved list is on. A 10-digit US number is saved as +1 and those digits. Switching modes does not remove either list.</p>
     <div id="speed-allowed"></div>
     <div id="extra-list"></div>
     <label for="allow-name">Name (optional)</label>
     <input id="allow-name" type="text" autocomplete="off" maxlength="23" style="max-width: 220px">
     <label for="allow-num">Number</label>
-    <input id="allow-num" type="text" inputmode="tel" autocomplete="off" placeholder="+15551234567" style="max-width: 220px">
+    <input id="allow-num" type="text" inputmode="tel" autocomplete="off" placeholder="4055551234" style="max-width: 220px">
     <button type="button" class="secondary mini" id="b-allow">Add</button>
     <h3>Blocked incoming calls</h3>
     <p class="hint">Each number this phone declined, with how many times and when it last called. Approve adds it to the allowed list. Remove forgets the row.</p>
@@ -777,7 +780,7 @@ function contactBlock(i, c) {
   box.append(el("summary", {}, el("span", {}, "Button " + (i + 1) + " · ", sum), chip));
 
   const name = el("input", {maxLength: 31, placeholder: i === 0 ? "Grandma" : "Name", value: c.name || ""});
-  const num = el("input", {placeholder: "+1 555 123 4567 or kidphone-a1b2c3", value: c.number || "",
+  const num = el("input", {placeholder: "4055551234 or kidphone-a1b2c3", value: c.number || "",
     spellcheck: "false", autocapitalize: "off"});
   name.className = "f-name";
   num.className = "f-num";
@@ -947,6 +950,9 @@ function normNum(n) {
   const peer = /^kidphone-([0-9a-fA-F]{6})$/.exec(n.replace(/\s/g, ""));
   if (peer) return "kidphone-" + peer[1].toLowerCase();
   if (n.startsWith("00")) n = "+" + n.slice(2);
+  const digits = n.replace(/\D/g, "");
+  if (!n.startsWith("+") && /^[2-9]\d{9}$/.test(digits)) return "+1" + digits;
+  if (!n.startsWith("+") && /^1[2-9]\d{9}$/.test(digits)) return "+" + digits;
   return n.replace(/[ \-.()\/]/g, "");
 }
 const shownNum = (n) => n && n.startsWith("kidphone-") ? n : tail(n || "");
@@ -1569,7 +1575,7 @@ function renderCalling() {
   show("grown-opts", grown || !!c.allow_911);
   show("out-legacy", legacyAny);
   show("in-opts", grown && !full);
-  show("dial-box", grown || !!c.allow_911);
+  show("dial-box", grown || !!c.allow_911 || (!grown && !!c.allow_out_approved));
   show("ask-now", !!c.asking);
   if (c.asking) $("ask-num").textContent = "The handset is asking about " + c.asking + ".";
   $("out-any").checked = !!c.out_any;
@@ -1577,6 +1583,11 @@ function renderCalling() {
   $("in-any").checked = !!c.in_any || full;
   $("in-list").checked = !c.in_any && !full;
   if (document.activeElement !== $("allow-911")) $("allow-911").checked = !!c.allow_911;
+  if (document.activeElement !== $("allow-in-approved")) $("allow-in-approved").checked = !!c.allow_in_approved;
+  if (document.activeElement !== $("allow-out-approved")) $("allow-out-approved").checked = !!c.allow_out_approved;
+  $("allow-in-approved").disabled = grown;
+  $("allow-out-approved").disabled = grown;
+  show("approved-mode-note", grown);
   const contacts = ((st.twilio || {}).contacts) || [];
   const sig = JSON.stringify({e: c.extra || [], b: c.blocked || [], s: contacts.map((x) => [x.name, x.number]), n: !!c.allow_911});
   if (sig === callingSig) return;
@@ -2349,6 +2360,8 @@ $("b-hang").addEventListener("click", async () => { await api("/api/hangup", {})
   $(id).addEventListener("change", () => saveCallPolicy());
 });
 $("allow-911").addEventListener("change", () => callingOp({op: "e911", on: $("allow-911").checked}));
+$("allow-in-approved").addEventListener("change", () => callingOp({op: "ain", on: $("allow-in-approved").checked}));
+$("allow-out-approved").addEventListener("change", () => callingOp({op: "aout", on: $("allow-out-approved").checked}));
 $("b-ask-1").addEventListener("click", () => callingOp({op: "choice", digit: "1"}));
 $("b-ask-2").addEventListener("click", () => callingOp({op: "choice", digit: "2"}));
 $("b-allow").addEventListener("click", () => {

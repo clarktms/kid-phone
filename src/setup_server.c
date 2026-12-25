@@ -451,6 +451,8 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(calling, "in_any", in_any);
     cJSON_AddNumberToObject(calling, "approve", config_approve_level());
     cJSON_AddBoolToObject(calling, "allow_911", config_allow_911());
+    cJSON_AddBoolToObject(calling, "allow_in_approved", config_allow_in_approved());
+    cJSON_AddBoolToObject(calling, "allow_out_approved", config_allow_out_approved());
     cJSON_AddBoolToObject(calling, "prompt", config_add_by_prompt());
     if (approve_call_busy()) {
         cJSON_AddStringToObject(calling, "asking", approve_call_number());
@@ -651,7 +653,7 @@ static const char *parse_contacts(const cJSON *arr, cfg_contact_t *out, char *er
         trim_copy(num, trimmed, sizeof(trimmed));
         if (trimmed[0] && !normalize_number(trimmed, ct->number, sizeof(ct->number))) {
             snprintf(err, err_len,
-                     "Button %d: write a phone number starting with + and the country code, like +1 555 123 4567, "
+                     "Button %d: write a 10-digit US number, like 405 555 1234, a number starting with +, "
                      "or another phone's name, like kidphone-a1b2c3%s.", i + 1,
                      config_allow_911() ? ", or 911" : "");
             return err;
@@ -837,7 +839,7 @@ static esp_err_t h_provision(httpd_req_t *req)
     } else {
         trim_copy(json_str(j, "contact_name"), ct[0].name, sizeof(ct[0].name));
         if (!normalize_number(json_str(j, "contact_number"), ct[0].number, sizeof(ct[0].number))) {
-            err = "Write a phone number starting with + and the country code, like +1 555 123 4567, "
+            err = "Write a 10-digit US number, like 405 555 1234, a number starting with +, "
                   "or another phone's name, like kidphone-a1b2c3.";
         } else if (number_is_self(ct[0].number)) {
             err = "That name is this phone. Put the other phone's name there.";
@@ -1343,7 +1345,7 @@ static esp_err_t reply_twilio_lists(httpd_req_t *req, const char *saved)
     return send_json(req, "202 Accepted", o);
 }
 
-/* POST /api/calling {op, ...}. policy, allow, remove, approve, dismiss, dial. */
+/* POST /api/calling {op, ...}. policy, e911, ain, aout, allow, remove, approve, dismiss, dial. */
 static esp_err_t h_calling(httpd_req_t *req)
 {
     if (!post_ok(req)) {
@@ -1379,8 +1381,9 @@ static esp_err_t h_calling(httpd_req_t *req)
     cJSON_Delete(j);
 
     if (strcmp(op, "dial") == 0) {
-        if (!config_is_grownup() && !(config_allow_911() && call_is_911(number))) {
-            return send_msg(req, "409 Conflict", false, "Switch to Grownup mode to dial a number.");
+        if (!config_is_grownup() && !(config_allow_911() && call_is_911(number)) &&
+            !(config_allow_out_approved() && config_call_out_ok(number))) {
+            return send_msg(req, "409 Conflict", false, "That number is not allowed in Kid mode.");
         }
         if (!wifi_is_connected() || !config_is_provisioned() || twilio_provision_running()) {
             return send_msg(req, "409 Conflict", false, "The phone is not ready to call yet.");
@@ -1446,6 +1449,10 @@ static esp_err_t h_calling(httpd_req_t *req)
         }
     } else if (strcmp(op, "e911") == 0) {
         err = config_set_allow_911(e911_on);
+    } else if (strcmp(op, "ain") == 0) {
+        err = config_set_allow_in_approved(e911_on);
+    } else if (strcmp(op, "aout") == 0) {
+        err = config_set_allow_out_approved(e911_on);
     } else if (strcmp(op, "allow") == 0 || strcmp(op, "approve") == 0) {
         err = config_extra_add(name, number);
         if (err == ESP_OK && strcmp(op, "approve") == 0) {

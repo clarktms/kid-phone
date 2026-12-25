@@ -87,6 +87,8 @@ static bool s_out_any;
 static bool s_in_any;
 static uint8_t s_approve; /* 0 = derive from the older mode keys */
 static bool s_allow_911;
+static bool s_allow_in_approved;
+static bool s_allow_out_approved;
 static cfg_extra_t s_extra[CFG_MAX_EXTRA];
 static cfg_blocked_t s_blocked[CFG_MAX_BLOCKED];
 static void policy_flush_task(void *arg);
@@ -327,6 +329,8 @@ static void load(void)
     s_in_any = false;
     s_approve = 0;
     s_allow_911 = false;
+    s_allow_in_approved = false;
+    s_allow_out_approved = false;
     mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
     s_nwifi = 0;
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
@@ -508,6 +512,14 @@ static void load(void)
     mode = 0;
     if (nvs_get_u8(h, "allow_911", &mode) == ESP_OK) {
         s_allow_911 = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "allow_in_ap", &mode) == ESP_OK) {
+        s_allow_in_approved = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "allow_out_ap", &mode) == ESP_OK) {
+        s_allow_out_approved = mode == 1;
     }
     size_t nb = sizeof(s_extra);
     if (nvs_get_blob(h, "extras", s_extra, &nb) != ESP_OK || nb != sizeof(s_extra)) {
@@ -1886,6 +1898,8 @@ esp_err_t config_factory_reset(void)
     s_in_any = false;
     s_approve = 0;
     s_allow_911 = false;
+    s_allow_in_approved = false;
+    s_allow_out_approved = false;
     memset(s_extra, 0, sizeof(s_extra));
     memset(s_blocked, 0, sizeof(s_blocked));
     mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
@@ -1982,7 +1996,7 @@ static void persist_policy(void)
     xSemaphoreTake(s_persist, portMAX_DELAY);
     cfg_extra_t extra[CFG_MAX_EXTRA];
     cfg_blocked_t blocked[CFG_MAX_BLOCKED];
-    uint8_t grown, out_any, in_any, approve, allow_911;
+    uint8_t grown, out_any, in_any, approve, allow_911, allow_in, allow_out;
     lock();
     memcpy(extra, s_extra, sizeof(extra));
     memcpy(blocked, s_blocked, sizeof(blocked));
@@ -1991,6 +2005,8 @@ static void persist_policy(void)
     in_any = s_in_any ? 1 : 0;
     approve = s_approve;
     allow_911 = s_allow_911 ? 1 : 0;
+    allow_in = s_allow_in_approved ? 1 : 0;
+    allow_out = s_allow_out_approved ? 1 : 0;
     atomic_store(&s_policy_dirty, false);
     unlock();
     nvs_handle_t h;
@@ -2000,6 +2016,8 @@ static void persist_policy(void)
         err |= nvs_set_u8(h, "inany", in_any);
         err |= nvs_set_u8(h, "approve", approve);
         err |= allow_911 ? nvs_set_u8(h, "allow_911", 1) : erase_key(h, "allow_911");
+        err |= allow_in ? nvs_set_u8(h, "allow_in_ap", 1) : erase_key(h, "allow_in_ap");
+        err |= allow_out ? nvs_set_u8(h, "allow_out_ap", 1) : erase_key(h, "allow_out_ap");
         err |= nvs_set_blob(h, "extras", extra, sizeof(extra));
         err |= nvs_set_blob(h, "blocked", blocked, sizeof(blocked));
         if (err == ESP_OK) {
@@ -2276,9 +2294,10 @@ bool config_call_out_ok(const char *target)
     const bool any = s_out_any;
     const int level = s_approve ? s_approve : (grown ? 2 : 1);
     const bool allow_911 = s_allow_911;
+    const bool out_approved = s_allow_out_approved;
     copy_lists_locked(contacts, &nc, extras, &ne);
     unlock();
-    return call_approve_out_ok(level, grown, any, target, contacts, nc, extras, ne, allow_911);
+    return call_approve_out_ok(level, grown, any, target, contacts, nc, extras, ne, allow_911, out_approved);
 }
 
 bool config_call_listed(const char *target)
@@ -2356,6 +2375,44 @@ esp_err_t config_set_allow_911(bool on)
     return ESP_OK;
 }
 
+bool config_allow_in_approved(void)
+{
+    lock();
+    const bool r = s_allow_in_approved;
+    unlock();
+    return r;
+}
+
+bool config_allow_out_approved(void)
+{
+    lock();
+    const bool r = s_allow_out_approved;
+    unlock();
+    return r;
+}
+
+esp_err_t config_set_allow_in_approved(bool on)
+{
+    lock();
+    s_allow_in_approved = on;
+    s_gen++;
+    unlock();
+    persist_policy();
+    ESP_LOGI(TAG, "kid inbound approved list %s", on ? "on" : "off");
+    return ESP_OK;
+}
+
+esp_err_t config_set_allow_out_approved(bool on)
+{
+    lock();
+    s_allow_out_approved = on;
+    s_gen++;
+    unlock();
+    persist_policy();
+    ESP_LOGI(TAG, "kid outbound approved list %s", on ? "on" : "off");
+    return ESP_OK;
+}
+
 bool config_call_in_ok(const char *caller)
 {
     char contacts[CFG_MAX_CONTACTS][20];
@@ -2364,7 +2421,8 @@ bool config_call_in_ok(const char *caller)
     lock();
     const bool grown = s_grownup;
     const bool any = s_in_any;
+    const bool in_approved = s_allow_in_approved;
     copy_lists_locked(contacts, &nc, extras, &ne);
     unlock();
-    return call_policy_in_ok(grown, any, caller, contacts, nc, extras, ne);
+    return call_policy_in_ok(grown, any, caller, contacts, nc, extras, ne, in_approved);
 }

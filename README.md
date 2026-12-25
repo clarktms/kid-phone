@@ -53,7 +53,7 @@ parts below. One person to call is enough.
 - A ringer, optional: a MAX98357A I2S amplifier and an 8 ohm speaker, so
   the phone rings out loud while the handset is down.
 - Your WiFi name and password (2.4 GHz), and the phone numbers the child
-  may call, written with a country code (`+1 555 123 4567`).
+  may call. A US number can be 10 digits (`405 555 1234`); the phone stores it as `+1`.
 
 ### Wiring
 
@@ -219,10 +219,10 @@ phone does not change that setting.
 
 On `http://kidphone.local/`:
 
-1. Fill in who each button calls. A phone number starts with `+` and the
-   country code. Another kid phone is its name, `kidphone-` and six hex
-   digits, copied from that phone's **This phone** line. One person is
-   enough.
+1. Fill in who each button calls. A US phone number can be 10 digits, with
+   or without dashes. The phone stores it as `+1` and those digits. Another
+   kid phone is its name, `kidphone-` and six hex digits, copied from that
+   phone's **This phone** line. One person is enough.
 2. Paste the **Account SID** and **Auth Token** from the Console home
    page (click Show on the token).
 3. Two checkboxes sit under the token. Both apply when you press
@@ -612,7 +612,7 @@ and GND. Untick the box once the amplifier has that supply. The log says
 `low-power` and prints the peak of the first block before I2S writes it.
 The brownout detector is left at its usual threshold.
 
-0.9.23 lets a number save start the Twilio update even when internal RAM is fragmented. Saving numbers used to create a 16 KB provisioning task in internal RAM at the moment of the save. After Wi-Fi, the setup page, and a previous setup run, the largest free internal block could be smaller than that, so the task never started: the Numbers page said the update could not start, and Status said Twilio was not updated with no reason. The provisioning task now keeps its stack in PSRAM and stays running between saves, and its NVS writes go through a small internal helper. A start failure records the reason, and the log prints the internal free, minimum, and largest block. The receive jitter buffer also holds a 150–300 ms Wi-Fi burst: playout still starts after 60 ms, and the buffer can keep 320 ms instead of dropping the oldest frames once 120 ms was queued. After a burst it skips a quiet frame when it can, so latency drains without chopping the middle of a word. Repeated underruns raise the playout target from 60 ms toward 120 ms, and a clean stretch walks it back. A missing frame or brief underrun repeats the last good frame with a short fade, then goes silent. The RTP socket asks for voice priority (`IP_TOS` 0xB8). `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**.
+0.9.23 lets a number save start the Twilio update even when internal RAM is fragmented. Saving numbers used to create a 16 KB provisioning task in internal RAM at the moment of the save. After Wi-Fi, the setup page, and a previous setup run, the largest free internal block could be smaller than that, so the task never started: the Numbers page said the update could not start, and Status said Twilio was not updated with no reason. The provisioning task now keeps its stack in PSRAM and stays running between saves, and its NVS writes go through a small internal helper. A start failure records the reason, and the log prints the internal free, minimum, and largest block. The receive jitter buffer also holds a 150–300 ms Wi-Fi burst: playout still starts after 60 ms, and the buffer can keep 320 ms instead of dropping the oldest frames once 120 ms was queued. After a burst it skips a quiet frame when it can, so latency drains without chopping the middle of a word. Repeated underruns raise the playout target from 60 ms toward 120 ms, and a clean stretch walks it back. A missing frame or brief underrun repeats the last good frame with a short fade, then goes silent. The RTP socket asks for voice priority (`IP_TOS` 0xB8). Kid mode can also allow **Calls allowed** numbers without leaving Kid mode: **Allow inbound calls on approved list** and **Allow outbound calls on approved list** sit next to **Allow 911 calls**, and both default off. Bedtime and each person's hours still apply. A 10-digit US number, dialled or typed without a leading 1, is stored and matched as `+1` and those digits. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**.
 
 0.9.22 stops a settings save from restarting the phone. Saving contacts, schedules, or pins bumps the config generation, and the button task then closed the speaker I2S channel itself. That close waits for the ringer task, and the button task is on the 30 second task watchdog, so a close that did not finish restarted the phone. The status card named the stuck task `button`. The crash line also printed a huge exception cause, because a watchdog abort snapshots whichever task was running and that snapshot is not an exception frame. The ringer task now closes the channel, the button task only asks and waits a bounded time, and a save that does not change a pin leaves the speaker alone. A watchdog restart no longer prints that garbage cause. The phone speaks US English only: the Catalan and Spanish prompt clips are gone, and a saved `lang` of Catalan or Spanish loads as English. `voice.js` is unchanged and stays program 8, so a phone already on that program does not need **Run setup again**. This firmware sends `X-Kidphone-Lang: en`, and `voice.js` plays `/no-answer.wav` for English and when the header is missing.
 
@@ -1766,8 +1766,9 @@ an inbound call, still needs a real handset to confirm (see Known issues).
     (`A_<6 hex>` when that variable exists, even if empty; the shared
     `ALLOWED` union only when this phone has not published `A_<hex>` yet).
     Otherwise it says "Sorry, this phone can't call that number." and hangs
-    up, and the Function log names the reason. A bare national number is
-    not promoted to E.164. No `answerOnBridge` (see below).
+    up, and the Function log names the reason. The phone turns a 10-digit US
+    number into `+1` before the INVITE. `voice.js` still expects E.164 and
+    does not promote a bare national number itself. No `answerOnBridge` (see below).
   - The phone INVITEs `sip:kidphone-XXXXXX@<domain>`. Same identity and
     allow check, then `<Dial><Sip>` that user with `X-Kidphone-From` set to
     the authenticated SIP user (not a header the INVITE carried). No PSTN

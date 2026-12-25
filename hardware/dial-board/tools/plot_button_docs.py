@@ -3,7 +3,7 @@
 
 Reads dial-board.kicad_pcb (no geometry is re-typed) and writes:
 
-  docs/annotated-button.png   button 1 and socket J1, both copper layers
+  docs/annotated-button.png   button 2 and socket J1, both copper layers
   docs/button-circuit.png     the same button as a plain schematic
 
 KiCad coordinates are Y-down. These figures use Y-up, front view, so
@@ -30,7 +30,7 @@ DOCS = ROOT / "docs"
 ART = Path("/opt/cursor/artifacts")
 BOARD = ROOT / "dial-board.kicad_pcb"
 
-# Y-up millimetres. Button 1 is the 12-o'clock pocket.
+# Y-up millimetres. Button 2 is the 12-o'clock pocket.
 XLIM = (-18.4, 19.4)
 YLIM = (9.0, 43.8)
 
@@ -235,11 +235,11 @@ def draw_pad(ax, pad, color):
 
 
 def net_color(net: str) -> str:
-    if net in ("BTN1", "A1"):
-        return BACK if net == "BTN1" else FRONT
-    if net.startswith("LED") and net != "LED1":
+    if net in ("BTN2", "A2"):
+        return BACK if net == "BTN2" else FRONT
+    if net.startswith("LED") and net != "LED2":
         return NEIGHBOR
-    if net == "LED1" or net == "A1":
+    if net == "LED2" or net == "A2":
         return FRONT
     if net == "GND":
         return GND
@@ -271,18 +271,18 @@ def draw_annotated(data, path: Path):
     import textwrap
 
     rows = [
-        (BACK, "1", "BTN1 legs, the lower pair. Shorted together inside the switch, and tied by the blue trace. A press joins them to the upper pair, so GPIO4 reads LOW."),
-        (BACK, "2", "Blue trace on the back, from those legs to J1 pin 4. Jumper pin 4 to ESP32 GPIO4."),
+        (BACK, "1", "BTN2 legs, the lower pair. Shorted together inside the switch, and tied by the blue trace. A press joins them to the upper pair, so GPIO5 reads LOW."),
+        (BACK, "2", "Blue trace on the back, from those legs to J1 pin 4. Jumper pin 4 to ESP32 GPIO5."),
         (GND, "3", "GND legs, the upper pair. Shorted inside the switch. Both drop straight into the ground pour. No ground trace."),
-        (FRONT, "4", "R1 is 100 ohm. The left pad comes from GPIO10. The right pad, nearer the switch, goes to the LED + hole."),
+        (FRONT, "4", "R2 is 100 ohm. The left pad comes from GPIO11. The right pad, nearer the switch, goes to the LED + hole."),
         (FRONT, "5", "LED + is the top hole, toward the rim, marked + on both sides. Meter the LED and fit that leg here."),
-        (FRONT, "6", "Red trace is LED1 on the front. From J1 pin 3 (GPIO10), around the outside of the switch, into R1."),
+        (FRONT, "6", "Red trace is LED2 on the front. From J1 pin 3 (GPIO11), around the outside of the switch, into R2."),
         (GND, "7", "LED − is the bottom hole, toward the centre. The cathode drops into the same ground pour as the switch GND legs."),
-        (GND, "8", "Rings are vias. Green ones stitch the front pour to the back pour. The blue one joins C1 to the button trace."),
+        (GND, "8", "Rings are vias. Green ones stitch the front pour to the back pour. The blue one joins C2 to the button trace."),
         (INK, "9", "Peg holes, on the LED centre line, drilled 2.0 mm. The plastic pegs are about 1.5 mm and sit just inboard of the LED legs."),
         (INK, "10", "MH1, the nearest mounting hole, 2.7 mm, for an M2.5 screw. The dashed circle keeps copper out."),
-        ("#78716c", "11", "C1 is the empty part beside the lower BTN leg. Do not solder it. The pull-up is already inside the ESP32."),
-        (GND, "12", "From inside the phone, J1 pin 1 is the counter-clockwise end: button 2, LED 2, LED 1, button 1. No ground pin. Ground is the separate J6 socket."),
+        ("#78716c", "11", "C2 is the empty part beside the lower BTN leg. Do not solder it. The pull-up is already inside the ESP32."),
+        (GND, "12", "From inside the phone, J1 pin 1 is the counter-clockwise end: button 1, LED 1, LED 2, button 2. No ground pin. Ground is the separate J6 socket."),
     ]
     wrapped = []
     for color, num, sentence in rows:
@@ -295,7 +295,7 @@ def draw_annotated(data, path: Path):
     fig_h = title_h + plot_h + key_h + 0.28
     fig = plt.figure(figsize=(FIG_W, fig_h), dpi=DPI, facecolor=PAPER)
 
-    fig.text(0.055, 1 - 0.22 / fig_h, "Button 1, from the front", fontsize=32,
+    fig.text(0.055, 1 - 0.22 / fig_h, "Button 2, from the front", fontsize=32,
              fontweight="bold", color=INK, fontfamily="DejaVu Sans", va="top")
     fig.text(
         0.055, 1 - 0.88 / fig_h,
@@ -316,39 +316,39 @@ def draw_annotated(data, path: Path):
     for poly in data["pours"]["F.Cu"]:
         add_poly(ax, poly, facecolor=POUR_F, edgecolor="none", alpha=0.42, zorder=3)
 
-    # Neighbour copper, so the button-2 trace beside the cathode is not a surprise.
-    neighbor_nets = {"BTN2", "LED2", "A2", "BTN10", "LED10", "A10"}
+    # Neighbour copper, so the button-1 trace beside the cathode is not a surprise.
+    neighbor_nets = {"BTN1", "LED1", "A1", "BTN3", "LED3", "A3"}
     draw_tracks(ax, data["tracks"], neighbor_nets, NEIGHBOR, 0.35, z=4, alpha=0.95)
 
-    draw_tracks(ax, data["tracks"], {"BTN1"}, HALO, 1.15, z=4)
-    draw_tracks(ax, data["tracks"], {"LED1", "A1"}, HALO, 1.15, z=4)
-    draw_tracks(ax, data["tracks"], {"BTN1"}, BACK, 0.62, z=5)
-    draw_tracks(ax, data["tracks"], {"LED1", "A1"}, FRONT, 0.62, z=5)
+    draw_tracks(ax, data["tracks"], {"BTN2"}, HALO, 1.15, z=4)
+    draw_tracks(ax, data["tracks"], {"LED2", "A2"}, HALO, 1.15, z=4)
+    draw_tracks(ax, data["tracks"], {"BTN2"}, BACK, 0.62, z=5)
+    draw_tracks(ax, data["tracks"], {"LED2", "A2"}, FRONT, 0.62, z=5)
 
     # Internal short of the GND pair (no copper trace; the part itself joins them).
-    gnd = [p for p in data["fp"]["SW1"]["pads"] if p["net"] == "GND" and p["num"] == "2"]
+    gnd = [p for p in data["fp"]["SW2"]["pads"] if p["net"] == "GND" and p["num"] == "2"]
     if len(gnd) == 2:
         (x1, y1), (x2, y2) = gnd[0]["xy"], gnd[1]["xy"]
         ax.plot([x1, x2], [y1, y2], color=GND, lw=1.3, ls=(0, (3, 2)), zorder=5)
 
     fp = data["fp"]
     for ref, color_of in (
-        ("SW1", None),
-        ("R1", None),
-        ("C1", None),
+        ("SW2", None),
+        ("R2", None),
+        ("C2", None),
         ("J1", None),
         ("MH1", None),
     ):
         for pad in fp[ref]["pads"]:
             if pad["npth"] or not pad["net"]:
                 draw_pad(ax, pad, HOLE)
-            elif ref == "C1":
+            elif ref == "C2":
                 draw_pad(ax, pad, "#d6d3d1")
             else:
                 draw_pad(ax, pad, net_color(pad["net"]))
 
     # Switch body, open so the pads stay visible. 12 mm square, 12 o'clock up.
-    sx, sy = fp["SW1"]["xy"]
+    sx, sy = fp["SW2"]["xy"]
     ax.add_patch(Rectangle((sx - 6, sy - 6), 12, 12, fill=False, ec=INK, lw=1.15,
                            zorder=8, joinstyle="round"))
 
@@ -381,7 +381,7 @@ def draw_annotated(data, path: Path):
             fontweight="bold", zorder=11, fontfamily="DejaVu Sans")
 
     # Numbered arrows. The words are in the key, at phone size.
-    # Button 1, front view, 12 o'clock up: LED + is the top hole, LED − the
+    # Button 2, front view, 12 o'clock up: LED + is the top hole, LED − the
     # bottom hole, pegs on that vertical line, GND the upper pair, BTN the lower.
     marks = [
         (1, BACK, (14.2, 23.6), (6.25, 26.50)),
@@ -403,7 +403,7 @@ def draw_annotated(data, path: Path):
     # Second peg, same callout.
     arrow(ax, (-5.8, 41.2), (0.00, 24.90), INK)
 
-    # Empty C1, so the arrow has a part to land on.
+    # Empty C2, so the arrow has a part to land on.
     ax.add_patch(Rectangle((5.85, 21.15), 3.5, 2.1, fill=False, ec="#78716c",
                            lw=1.1, ls=(0, (2, 1.4)), zorder=8))
 
@@ -472,13 +472,13 @@ def draw_schematic(path: Path):
 
     ax.text(0.40, H - 0.28, "One button, two circuits", fontsize=32, fontweight="bold",
             color=INK, fontfamily="DejaVu Sans", va="top")
-    ax.text(0.40, H - 1.05, "Button 1. The other nine are the same circuit,\nwith their own GPIO pins.",
+    ax.text(0.40, H - 1.05, "Button 2. The other nine are the same circuit,\nwith their own GPIO pins.",
             fontsize=20, color="#44403c", fontfamily="DejaVu Sans", va="top", linespacing=1.35)
 
     ax.text(0.40, 10.55, "The button", fontsize=26, fontweight="bold", color=BACK,
             fontfamily="DejaVu Sans", va="center")
     yb = 9.35
-    gpio_box(0.40, yb, "GPIO4", BACK, "#eff6ff")
+    gpio_box(0.40, yb, "GPIO5", BACK, "#eff6ff")
     wire(2.25, 3.15, yb, BACK)
     ax.add_patch(Circle((3.28, yb), 0.09, facecolor=BACK, edgecolor="none", zorder=4))
     ax.add_patch(Circle((4.55, yb), 0.09, facecolor=BACK, edgecolor="none", zorder=4))
@@ -490,8 +490,8 @@ def draw_schematic(path: Path):
     wire(4.64, 6.15, yb, BACK)
     ground(6.35, yb, GND)
 
-    note(7.85, BACK, "GPIO4 — internal pull-up in ESP32, press = LOW.")
-    note(7.25, BACK, "Switch — closes while pressed, so GPIO4 reads LOW.")
+    note(7.85, BACK, "GPIO5 — internal pull-up in ESP32, press = LOW.")
+    note(7.25, BACK, "Switch — closes while pressed, so GPIO5 reads LOW.")
     note(6.65, GND, "GND — the ground pour the switch legs sit in.")
 
     ax.plot([0.40, 8.40], [6.15, 6.15], color="#e7e5e4", lw=1.4)
@@ -499,7 +499,7 @@ def draw_schematic(path: Path):
             fontfamily="DejaVu Sans", va="center")
 
     yl = 4.25
-    gpio_box(0.40, yl, "GPIO10", FRONT, "#fef2f2")
+    gpio_box(0.40, yl, "GPIO11", FRONT, "#fef2f2")
     wire(2.25, 2.70, yl, FRONT)
     ax.add_patch(FancyBboxPatch(
         (2.70, yl - 0.32), 1.70, 0.64,
@@ -508,7 +508,7 @@ def draw_schematic(path: Path):
     ))
     ax.text(3.55, yl + 0.02, "100 Ω", ha="center", va="center", fontsize=18,
             fontweight="bold", color=FRONT, fontfamily="DejaVu Sans", zorder=4)
-    ax.text(3.55, yl - 0.52, "R1", ha="center", va="top", fontsize=14,
+    ax.text(3.55, yl - 0.52, "R2", ha="center", va="top", fontsize=14,
             color="#57534e", fontfamily="DejaVu Sans")
     wire(4.40, 5.05, yl, FRONT)
     tri = [(5.05, yl + 0.38), (5.05, yl - 0.38), (5.85, yl)]
@@ -527,11 +527,11 @@ def draw_schematic(path: Path):
     wire(6.05, 7.15, yl, GND)
     ground(7.35, yl, GND)
 
-    note(2.55, FRONT, "GPIO10 — drives high to turn the white LED on.")
+    note(2.55, FRONT, "GPIO11 — drives high to turn the white LED on.")
     note(1.95, FRONT, "100 ohm — keeps the white LED safe at 3.3 V.")
     note(1.35, FRONT, "LED — white. Current goes in at +, out at −.")
     note(0.75, GND, "GND — same pour. The LED cathode returns here.")
-    ax.text(0.40, 0.22, "J1 pin 4 to GPIO4,   pin 3 to GPIO10.   Ground is J6, not a J1 pin.",
+    ax.text(0.40, 0.22, "J1 pin 4 to GPIO5,   pin 3 to GPIO11.   Ground is J6, not a J1 pin.",
             ha="left", va="center", fontsize=18, color=INK, fontfamily="DejaVu Sans")
 
     fig.savefig(path, dpi=DPI, facecolor=PAPER)

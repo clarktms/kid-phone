@@ -33,7 +33,7 @@ Hardware notes that can still change:
 
 - The dial PCB in [`hardware/dial-board/`](hardware/dial-board/) has five unplated **2.7 mm** holes. They take **M2.5** screws; **M2** also fits. The printed part does not have to use those holes: the switches can retain the board.
 - Case fasteners, heat-set inserts, and printed bolts are not specified in this repository yet. Treat any insert size as subject to the MakerWorld files once they are published.
-- Print the dial-board [1:1 PDF](hardware/dial-board/fit-test/dial-board-1to1.pdf) at 100% and check it against the printed dial before ordering boards.
+- Print the dial-board [1:1 PDF](docs/downloads/dial-board-1to1.pdf) at 100% and check it against the printed dial before ordering boards. Gerbers: [downloads/dial-board-gerbers.zip](docs/downloads/dial-board-gerbers.zip).
 
 Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That file still describes an NC hook on GPIO 21. Firmware’s 10-button preset assumes **COM and NO** (the pin reads low while the handset is down). If the case uses NC, tick **The resting handset opens the switch** on the setup page.
 
@@ -51,7 +51,7 @@ Placeholder links are ready for affiliate URLs. Replace `[Amazon — TODO: add a
 | 8 Ω speaker | Ringer and speakerphone. | [Amazon — TODO: add affiliate link](#) |
 | 10 illuminated buttons | The dial PCB is drawn for SZBUHNA 12×12 mm switches with white LEDs. Hand-soldered. | [Amazon — TODO: add affiliate link](#) |
 | Hook switch | Optional lever-arm microswitch (Omron SS-5GL or the same shape, COM / NO / NC). | [Amazon — TODO: add affiliate link](#) |
-| Dial PCB (optional) | 2-layer ring board, Gerbers in [`hardware/dial-board/fab/`](hardware/dial-board/fab/). Series resistors are 100 Ω on the board. | Order from the Gerbers, or skip the PCB and wire buttons by hand |
+| Dial PCB (optional) | 2-layer, 1.6 mm FR-4 ring board. Download [`docs/downloads/dial-board-gerbers.zip`](docs/downloads/dial-board-gerbers.zip) and the [1:1 PDF](docs/downloads/dial-board-1to1.pdf). Series resistors are 100 Ω on the board. | Upload the ZIP to PCBWay, JLCPCB, or OSH Park, or skip the PCB and wire buttons by hand |
 | Wiring, fasteners, inserts | Dupont or JST-XH jumpers, USB-C panel extenders if the case uses them, M2 / M2.5 screws. Insert size is still open. | [Amazon — TODO: add affiliate link](#) |
 | USB-C power | A charger and a **data** USB-C cable for the first flash. Charge-only cables cannot flash. | [Amazon — TODO: add affiliate link](#) |
 

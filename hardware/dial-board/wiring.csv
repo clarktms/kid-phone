@@ -1,23 +1,23 @@
 header,header_pin,silk,net,signal,esp32_gpio,serves,x_mm,y_mm
-J1,1,B2,BTN2,button (to GND),5,1 and 2,8.88,15.2
-J1,2,L2,LED2,LED anode (GPIO high),11,1 and 2,6.5,15.97
-J1,3,L1,LED1,LED anode (GPIO high),10,1 and 2,4.13,16.74
-J1,4,B1,BTN1,button (to GND),4,1 and 2,1.75,17.52
-J2,1,B4,BTN4,button (to GND),7,3 and 4,17.2,0.7
-J2,2,L4,LED4,LED anode (GPIO high),13,3 and 4,17.2,3.2
-J2,3,L3,LED3,LED anode (GPIO high),12,3 and 4,17.2,5.7
-J2,4,B3,BTN3,button (to GND),6,3 and 4,17.2,8.2
-J3,1,B6,BTN6,button (to GND),16,5 and 6,1.75,-17.52
-J3,2,L6,LED6,LED anode (GPIO high),38,5 and 6,4.13,-16.74
-J3,3,L5,LED5,LED anode (GPIO high),14,5 and 6,6.5,-15.97
-J3,4,B5,BTN5,button (to GND),15,5 and 6,8.88,-15.2
-J4,1,B8,BTN8,button (to GND),18,7 and 8,-16.12,-7.08
-J4,2,L8,LED8,LED anode (GPIO high),40,7 and 8,-14.65,-9.1
-J4,3,L7,LED7,LED anode (GPIO high),39,7 and 8,-13.18,-11.12
-J4,4,B7,BTN7,button (to GND),17,7 and 8,-11.71,-13.14
-J5,1,B10,BTN10,button (to GND),9,9 and 10,-11.71,13.14
-J5,2,L10,LED10,LED anode (GPIO high),42,9 and 10,-13.18,11.12
-J5,3,L9,LED9,LED anode (GPIO high),41,9 and 10,-14.65,9.1
-J5,4,B9,BTN9,button (to GND),8,9 and 10,-16.12,7.08
+J1,1,B1,BTN1,button (to GND),4,2 and 1,8.88,15.2
+J1,2,L1,LED1,LED anode (GPIO high),10,2 and 1,6.5,15.97
+J1,3,L2,LED2,LED anode (GPIO high),11,2 and 1,4.13,16.74
+J1,4,B2,BTN2,button (to GND),5,2 and 1,1.75,17.52
+J2,1,B9,BTN9,button (to GND),8,10 and 9,17.2,0.7
+J2,2,L9,LED9,LED anode (GPIO high),41,10 and 9,17.2,3.2
+J2,3,L10,LED10,LED anode (GPIO high),42,10 and 9,17.2,5.7
+J2,4,B10,BTN10,button (to GND),9,10 and 9,17.2,8.2
+J3,1,B7,BTN7,button (to GND),17,8 and 7,1.75,-17.52
+J3,2,L7,LED7,LED anode (GPIO high),39,8 and 7,4.13,-16.74
+J3,3,L8,LED8,LED anode (GPIO high),40,8 and 7,6.5,-15.97
+J3,4,B8,BTN8,button (to GND),18,8 and 7,8.88,-15.2
+J4,1,B5,BTN5,button (to GND),15,6 and 5,-16.12,-7.08
+J4,2,L5,LED5,LED anode (GPIO high),14,6 and 5,-14.65,-9.1
+J4,3,L6,LED6,LED anode (GPIO high),38,6 and 5,-13.18,-11.12
+J4,4,B6,BTN6,button (to GND),16,6 and 5,-11.71,-13.14
+J5,1,B3,BTN3,button (to GND),6,4 and 3,-11.71,13.14
+J5,2,L3,LED3,LED anode (GPIO high),12,4 and 3,-13.18,11.12
+J5,3,L4,LED4,LED anode (GPIO high),13,4 and 3,-14.65,9.1
+J5,4,B4,BTN4,button (to GND),7,4 and 3,-16.12,7.08
 J6,1,GND,GND,ground,GND,all buttons,17.2,-8.2
 J6,2,GND,GND,ground,GND,all buttons,17.2,-5.7

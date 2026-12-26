@@ -8,7 +8,7 @@ A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
 
-Firmware on this branch is **0.9.24**. License: [Apache 2.0](LICENSE).
+Firmware on this branch is **1.0.1**. License: [Apache 2.0](LICENSE).
 
 ## What’s new in this fork
 
@@ -197,9 +197,9 @@ Kid mode is the right default for a young child. Leave the two approved-list che
 
 ### 5. Update firmware over the air
 
-On a phone already running 0.9.24, open the setup page, tap **Check for Update**, then **Install Update**. The phone downloads the current app image from [kidphone.clarktms.com](https://kidphone.clarktms.com/firmware/manifest-update.json) and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.
+Open the setup page, tap **Check for Update**, then **Install Update**. The phone downloads the current app image from [kidphone.clarktms.com](https://kidphone.clarktms.com/firmware/manifest-update.json) over Wi-Fi and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.
 
-A phone still on 0.9.23 or older needs one last **Update firmware** upload of [kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin) (the same app image as a PlatformIO `.pio/build/esp32s3/firmware.bin`, or `voip-adapter`’s `firmware.bin` for the adapter), or a USB flash. After that, the one-tap buttons are enough. The page still accepts that firmware.bin as a fallback, and it rejects the browser-installer image. The browser installer itself is at [https://kidphone.clarktms.com/install.html](https://kidphone.clarktms.com/install.html).
+You can also upload [kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin) (the same app image as a PlatformIO `.pio/build/esp32s3/firmware.bin`, or `voip-adapter`’s `firmware.bin` for the adapter) with **Update firmware**, or flash over USB. The page still accepts that firmware.bin as a fallback, and it rejects the browser-installer image. The browser installer itself is at [https://kidphone.clarktms.com/install.html](https://kidphone.clarktms.com/install.html).
 
 A USB `pio run -t upload` also keeps settings. Holding **BOOT** for 10 seconds, or **Factory reset** on the page, erases them.
 

@@ -109,10 +109,55 @@ jobs:
           print("manifest version", install["version"])
           PY
 
+      - name: Stage Pages site and stamp firmware version
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, shutil
+
+          config = pathlib.Path("src/app_config.h").read_text()
+          match = re.search(r'#define\s+APP_VERSION\s+"([^"]+)"', config)
+          if not match:
+              raise SystemExit("APP_VERSION was not found in src/app_config.h")
+          version = match.group(1)
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit(f"unexpected APP_VERSION: {version}")
+
+          stage = pathlib.Path("_site")
+          if stage.exists():
+              shutil.rmtree(stage)
+          shutil.copytree("docs", stage)
+
+          span_re = re.compile(r"(<span\s+data-fw-version>)[^<]*(</span>)")
+          meta_re = re.compile(r"(Flash Kid Phone firmware )\d+\.\d+\.\d+")
+
+          for name in ("index.html", "install.html"):
+              path = stage / name
+              text = path.read_text()
+              stamped, span_count = span_re.subn(rf"\g<1>{version}\g<2>", text)
+              if span_count == 0:
+                  raise SystemExit(f"no data-fw-version spans in staged {name}")
+              if name == "install.html":
+                  stamped, meta_count = meta_re.subn(rf"\g<1>{version}", stamped)
+                  if meta_count != 1:
+                      raise SystemExit("install.html meta description version was not stamped")
+              leftover = [m.group(0) for m in span_re.finditer(stamped) if m.group(0) != f"<span data-fw-version>{version}</span>"]
+              if leftover:
+                  raise SystemExit(f"staged {name} still has unstamped version spans: {leftover}")
+              if version not in stamped:
+                  raise SystemExit(f"firmware version {version} missing from staged {name}")
+              path.write_text(stamped)
+              print(f"stamped {name} with {version} ({span_count} spans)")
+
+          firmware = stage / "firmware" / "kid_phone_app.bin"
+          if not firmware.is_file():
+              raise SystemExit(f"staged firmware is missing: {firmware}")
+          print("staged Pages site", stage, "version", version)
+          PY
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs
+          path: _site
 
   deploy:
     if: github.event_name != 'pull_request'

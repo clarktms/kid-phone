@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install &amp; Setup — Kid Phone</title>
-  <meta name="description" content="Flash Kid Phone firmware 0.9.24, join Wi-Fi, connect Twilio, wire the buttons, and update over the air.">
+  <meta name="description" content="Flash Kid Phone firmware 1.0.1, join Wi-Fi, connect Twilio, wire the buttons, and update over the air.">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 </head>
@@ -30,7 +30,7 @@
     <section class="page-hero">
       <div class="wrap">
         <a class="back-link" href="index.html">← Back to overview</a>
-        <p class="kicker">Firmware 0.9.24</p>
+        <p class="kicker">Firmware <span data-fw-version>1.0.1</span></p>
         <h1>Install &amp; Setup</h1>
         <p class="lede">Build the phone, flash the board, join Wi-Fi, and connect Twilio. You need a 2.4 GHz Wi-Fi network, a Twilio account with one voice number, and Chrome or Edge on a computer for the first flash. Safari, Firefox, phones, and tablets cannot flash the board.</p>
         <p class="cta-row">
@@ -241,8 +241,8 @@ pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre
       <div class="wrap">
         <article class="panel">
           <h2>7. Update firmware over the air</h2>
-          <p>On a phone already running 0.9.24, open the setup page, tap <strong>Check for Update</strong>, then <strong>Install Update</strong>. The phone downloads the current firmware from this site and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.</p>
-          <p>A phone still on 0.9.23 or older needs one last upload of <a href="firmware/kid_phone_app.bin" download="kid_phone_app.bin"><code>kid_phone_app.bin</code></a> on the setup page, or a USB flash. A PlatformIO build’s <code>.pio/build/esp32s3/firmware.bin</code> (or <code>voip-adapter</code>’s <code>firmware.bin</code> for the adapter) is the same kind of app image. The page still accepts that file as a fallback, and it rejects the browser-installer image.</p>
+          <p>Open the setup page, tap <strong>Check for Update</strong>, then <strong>Install Update</strong>. The phone downloads the current firmware from this site over Wi-Fi and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.</p>
+          <p>You can also download <a href="firmware/kid_phone_app.bin" download="kid_phone_app.bin"><code>kid_phone_app.bin</code></a> and upload it on the setup page under <strong>Update firmware</strong>, or flash over USB. A PlatformIO build’s <code>.pio/build/esp32s3/firmware.bin</code> (or <code>voip-adapter</code>’s <code>firmware.bin</code> for the adapter) is the same kind of app image. The page still accepts that file as a fallback, and it rejects the browser-installer image.</p>
           <p class="cta-row">
             <a class="btn btn-primary" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
           </p>
@@ -302,7 +302,7 @@ pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre
       <div>
         <h2>Credits and license</h2>
         <p>Fork of <a href="https://github.com/AllanBinder/kid-phone">AllanBinder/kid-phone</a>. Original build guide: <a href="https://muonsortes.com/toddler-phone">muonsortes.com/toddler-phone</a>.</p>
-        <p>Licensed under the <a href="https://github.com/clarktms/kid-phone/blob/main/LICENSE">Apache License 2.0</a>. Firmware <strong>0.9.24</strong>.</p>
+        <p>Licensed under the <a href="https://github.com/clarktms/kid-phone/blob/main/LICENSE">Apache License 2.0</a>. Firmware <strong><span data-fw-version>1.0.1</span></strong>.</p>
       </div>
       <div>
         <h3>Project links</h3>

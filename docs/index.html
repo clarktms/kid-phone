@@ -29,11 +29,12 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="kicker">Maker project · Firmware 0.9.24</p>
+          <p class="kicker">Maker project · Firmware <span data-fw-version>1.0.1</span></p>
           <h1>A screen-free Wi-Fi landline for kids</h1>
           <p class="lede">Kid Phone is an ESP32-S3 telephone with a USB handset and lit buttons. A child picks up, presses a person, and the call goes through your own Twilio account. Parents set who can call, bedtime, and calling hours. There is no cell plan, no screen, and no app for the child. An optional VoIP adapter can hide inside a vintage rotary or touch-tone phone.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="install.html">Install &amp; Setup Guide</a>
+            <a class="btn btn-primary" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
             <a class="btn btn-primary" href="https://makerworld.com/en/models/3915366-kidphone#profileId-4548610" target="_blank" rel="noopener noreferrer">3D Print Files (MakerWorld)</a>
             <a class="btn btn-secondary" href="https://github.com/clarktms/kid-phone">View on GitHub</a>
           </div>
@@ -172,8 +173,8 @@
           <p>Flash a new board from the browser installer, or download the latest app image for a manual portal update over Wi-Fi.</p>
         </div>
         <article class="panel">
-          <h3>Latest firmware 0.9.24</h3>
-          <p>A phone already running 0.9.24 can tap <strong>Check for Update</strong> on the setup page. A phone still on 0.9.23 or older needs one last manual upload of this <code>.bin</code> file, or a USB flash. The app image keeps Wi-Fi, Twilio, button, and sound settings, and you can download it from a phone browser.</p>
+          <h3>Latest firmware <span data-fw-version>1.0.1</span></h3>
+          <p>On the setup page, tap <strong>Check for Update</strong> to install the current firmware over Wi-Fi. You can also download this <code>.bin</code> file and upload it under <strong>Update firmware</strong>, or flash over USB. The app image keeps Wi-Fi, Twilio, button, and sound settings, and you can download it from a phone browser.</p>
           <p class="cta-row">
             <a class="btn btn-primary" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
             <a class="btn btn-secondary" href="install.html">Browser installer</a>
@@ -439,7 +440,7 @@
       <div>
         <h2>Credits and license</h2>
         <p>This repository is a fork of <a href="https://github.com/AllanBinder/kid-phone">AllanBinder/kid-phone</a>. Allan’s original toddler phone calls family over Twilio, with a browser installer and a parent setup page. His build guide is still a useful starting point: <a href="https://muonsortes.com/toddler-phone">muonsortes.com/toddler-phone</a>.</p>
-        <p>This fork adds inbound calling, calling modes, the tabbed portal, pin mapping, the 10-button dial PCB, and the VoIP adapter build. Firmware on this site is <strong>0.9.24</strong>.</p>
+        <p>This fork adds inbound calling, calling modes, the tabbed portal, pin mapping, the 10-button dial PCB, and the VoIP adapter build. Firmware on this site is <strong><span data-fw-version>1.0.1</span></strong>.</p>
         <p>Licensed under the <a href="https://github.com/clarktms/kid-phone/blob/main/LICENSE">Apache License 2.0</a>, the same license as the upstream repository.</p>
       </div>
       <div>

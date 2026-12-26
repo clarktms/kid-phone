@@ -459,6 +459,33 @@ details.panel {
   margin: 0;
 }
 
+.pcb-render {
+  margin: 0 auto 22px;
+  max-width: 740px;
+}
+
+.pcb-render .photo-frame.has-photo,
+.build-gallery .photo-frame.has-photo {
+  background: #f4efe6;
+}
+
+.pcb-render figcaption,
+.build-gallery figcaption {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.build-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.build-gallery figure {
+  margin: 0;
+}
+
 .steps {
   display: grid;
   gap: 12px;
@@ -839,6 +866,7 @@ pre {
   .card-grid,
   .card-grid.three,
   .gallery,
+  .build-gallery,
   .footer-grid {
     grid-template-columns: 1fr;
   }
@@ -854,7 +882,9 @@ pre {
 
   .hero .photo-frame.has-photo,
   .hero .photo-frame.has-photo img,
-  .gallery .photo-frame.has-photo img {
+  .gallery .photo-frame.has-photo img,
+  .pcb-render .photo-frame.has-photo img,
+  .build-gallery .photo-frame.has-photo img {
     min-height: 0;
   }
 

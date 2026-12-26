@@ -112,6 +112,52 @@
       </div>
     </section>
 
+    <section class="section" id="inside">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Inside the build</h2>
+          <p>The optional 10-button dial is a ring PCB. Switches solder on the face, JST sockets solder on the back, and those plugs jumper to the ESP32 breakout.</p>
+        </div>
+        <figure class="pcb-render">
+          <div class="photo-frame">
+            <img src="images/dial-board-v2-render.png" alt="Top-down render of the v2 Kid Phone dial PCB with green soldermask, silver pads, button numbers around the ring, and the centre cutout" width="1600" height="1600" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+            <div class="photo-fallback">Dial PCB render</div>
+          </div>
+          <figcaption>v2 dial PCB, plotted from the KiCad board. Button 2 sits at 12 o’clock. From button 1, the pockets run 1 through 10 counter-clockwise, the same order as a rotary dial. The 10 pocket is also marked 0.</figcaption>
+        </figure>
+        <div class="build-gallery">
+          <figure>
+            <div class="photo-frame">
+              <img src="images/build-dial-pcb.jpg" alt="Front of a soldered green dial PCB with ten illuminated push-button switches seated around the ring" width="1200" height="1600" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — dial PCB front</div>
+            </div>
+            <figcaption>Dial PCB, front: ten illuminated switches soldered into the numbered pockets.</figcaption>
+          </figure>
+          <figure>
+            <div class="photo-frame">
+              <img src="images/build-dial-underside.jpg" alt="Back of the dial PCB showing five white 4-pin JST sockets and one 2-pin ground socket on the inner tabs" width="1200" height="1600" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — dial PCB back</div>
+            </div>
+            <figcaption>Dial PCB, back: five 4-pin JST-XH sockets for button pairs, plus the 2-pin ground socket.</figcaption>
+          </figure>
+          <figure>
+            <div class="photo-frame">
+              <img src="images/build-wiring.jpg" alt="ESP32-S3 on a black screw-terminal breakout with coloured jumper wires landed on the labelled pins" width="1200" height="1600" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — ESP32 wiring</div>
+            </div>
+            <figcaption>ESP32-S3 breakout with the button, LED, and ground jumpers landed on the screw terminals.</figcaption>
+          </figure>
+          <figure>
+            <div class="photo-frame">
+              <img src="images/build-esp32-breakout.jpg" alt="Hand holding the ESP32-S3 module seated on the labelled screw-terminal breakout board" width="1200" height="1600" onload="this.parentElement.classList.add('has-photo')" onerror="this.classList.add('is-missing')">
+              <div class="photo-fallback">Photo coming soon — ESP32 breakout</div>
+            </div>
+            <figcaption>ESP32-S3 N16R8 on the breakout, before the harness is finished. COM and USB ports sit at the top of the module.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="steps">
       <div class="wrap">
         <div class="section-head">
@@ -198,6 +244,7 @@
           <ul>
             <li>The dial PCB in <a href="https://github.com/clarktms/kid-phone/tree/main/hardware/dial-board">hardware/dial-board/</a> has five unplated 2.7 mm holes. They take M2.5 screws; M2 also fits. The printed part does not have to use those holes.</li>
             <li>The MakerWorld listing specifies the case fasteners, heat-set inserts, and printed bolts. Follow those files for insert size and hardware.</li>
+            <li>On the finished build, heat-set inserts were used for the hook-switch mount to the case, the speaker mount, the dial PCB, and the main PCB. Machine screws into those inserts hold better than self-tapping screws driven straight into the printed plastic.</li>
             <li>Print the dial-board <a href="downloads/dial-board-1to1.pdf">1:1 PDF</a> at 100% and check it against the printed dial before ordering boards.</li>
           </ul>
         </article>
@@ -277,7 +324,7 @@
                 </tr>
                 <tr>
                   <td>Heat-set insert kit</td>
-                  <td>Case inserts. Match the insert size in the MakerWorld print files.</td>
+                  <td>Used on the finished build for the hook-switch mount, speaker mount, dial PCB, and main PCB. Match the insert size in the MakerWorld print files.</td>
                   <td><a href="https://link.amazon/B0bMQIluI" target="_blank" rel="noopener noreferrer sponsored">Amazon</a></td>
                 </tr>
                 <tr>

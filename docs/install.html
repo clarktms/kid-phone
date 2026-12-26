@@ -97,11 +97,7 @@
               <pre><code># Kid Phone (ESP32-S3 DevKit, 16 MB)
 pio run -e esp32s3
 pio run -e esp32s3 -t upload --upload-port /dev/cu.usbserial-XXXX
-pio device monitor -p /dev/cu.usbserial-XXXX -b 115200
-
-# Vintage-phone adapter (Seeed XIAO ESP32S3, 8 MB)
-pio run -e voip-adapter
-pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre>
+pio device monitor -p /dev/cu.usbserial-XXXX -b 115200</code></pre>
               <p>If the upload cannot connect, hold <strong>BOOT</strong>, tap <strong>RST</strong>, release BOOT, and try again. Plug the cable into <strong>COM</strong>, not the handset USB port.</p>
               <h4>Windows scripts</h4>
               <ul>
@@ -161,7 +157,7 @@ pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre
             <li><strong>Advanced: approved numbers are set on this page, and the phone can add a number</strong>: an unlisted outgoing call asks first. The handset says the number is not on the approved list; press 1 to add it, or 2 to call once.</li>
             <li><strong>Full phone</strong>: any incoming and outgoing call.</li>
           </ul>
-          <p><strong>US 10-digit dialing.</strong> A 10-digit US number such as <code>5555550100</code> or <code>(555) 555-0100</code> is stored and matched as <code>+1</code> plus those digits. That applies to button contacts, Calls allowed, portal dialing, and VoIP adapter dialing. A leading <code>1</code> is not required. Dashes, spaces, dots, and parentheses are ignored.</p>
+          <p><strong>US 10-digit dialing.</strong> A 10-digit US number such as <code>5555550100</code> or <code>(555) 555-0100</code> is stored and matched as <code>+1</code> plus those digits. That applies to button contacts, Calls allowed, and portal dialing. A leading <code>1</code> is not required. Dashes, spaces, dots, and parentheses are ignored.</p>
           <p>Bedtime is off until you turn it on (the page offers 19:30 to 07:00 as a starting window). Until the clock syncs, bedtime is not applied. In Kid mode, bedtime still applies when an approved-list number is dialled.</p>
         </article>
       </div>
@@ -242,7 +238,7 @@ pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre
         <article class="panel">
           <h2>7. Update firmware over the air</h2>
           <p>Open the setup page, tap <strong>Check for Update</strong>, then <strong>Install Update</strong>. The phone downloads the current firmware from this site over Wi-Fi and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.</p>
-          <p>You can also download <a href="firmware/kid_phone_app.bin" download="kid_phone_app.bin"><code>kid_phone_app.bin</code></a> and upload it on the setup page under <strong>Update firmware</strong>, or flash over USB. A PlatformIO build’s <code>.pio/build/esp32s3/firmware.bin</code> (or <code>voip-adapter</code>’s <code>firmware.bin</code> for the adapter) is the same kind of app image. The page still accepts that file as a fallback, and it rejects the browser-installer image.</p>
+          <p>You can also download <a href="firmware/kid_phone_app.bin" download="kid_phone_app.bin"><code>kid_phone_app.bin</code></a> and upload it on the setup page under <strong>Update firmware</strong>, or flash over USB. A PlatformIO build’s <code>.pio/build/esp32s3/firmware.bin</code> is the same kind of app image. The page still accepts that file as a fallback, and it rejects the browser-installer image.</p>
           <p class="cta-row">
             <a class="btn btn-primary" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
           </p>
@@ -273,7 +269,7 @@ pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX</code></pre
           <ul>
             <li><strong>Status tab.</strong> Check Wi-Fi, phone service, handset, clock, incoming-call registration, firmware version, and <strong>Last reboot</strong>. <strong>Before the last reboot</strong> keeps a short log, including the watchdog task name after a stuck-task restart.</li>
             <li><strong>Log and hardware test.</strong> <code>http://kidphone.local/log</code> and <code>http://kidphone.local/hwtest</code> (also linked from Status).</li>
-            <li><strong>Serial monitor.</strong> 115200 baud on the COM port. The adapter image uses USB CDC.</li>
+            <li><strong>Serial monitor.</strong> 115200 baud on the COM port.</li>
             <li><strong>Twilio.</strong> If incoming calls stop after mixed firmware versions, update every phone, then <strong>Run setup again</strong> on a current phone. Trial accounts only complete calls with verified numbers.</li>
             <li><strong>Wi-Fi.</strong> 2.4 GHz only. The phone retries on its own. A new phone uses Low Wi-Fi power, which can help keep radio bursts out of the handset mic. If <code>kidphone.local</code> fails, use the IP address.</li>
             <li><strong>Handset not detected.</strong> Confirm it is in the native USB port and that the USB-OTG pad is bridged.</li>

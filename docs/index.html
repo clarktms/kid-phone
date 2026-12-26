@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kid Phone — a screen-free Wi-Fi landline for kids</title>
-  <meta name="description" content="Kid Phone is a screen-free Wi-Fi landline for kids, built on ESP32-S3 and Twilio, with parent controls, bedtime, schedules, and an optional vintage-phone VoIP adapter.">
+  <meta name="description" content="Kid Phone is a screen-free Wi-Fi landline for kids, built on ESP32-S3 and Twilio, with parent controls, bedtime, and schedules.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,7 +31,7 @@
         <div>
           <p class="kicker">Maker project · Firmware <span data-fw-version>1.0.1</span></p>
           <h1>A screen-free Wi-Fi landline for kids</h1>
-          <p class="lede">Kid Phone is an ESP32-S3 telephone with a USB handset and lit buttons. A child picks up, presses a person, and the call goes through your own Twilio account. Parents set who can call, bedtime, and calling hours. There is no cell plan, no screen, and no app for the child. An optional VoIP adapter can hide inside a vintage rotary or touch-tone phone.</p>
+          <p class="lede">Kid Phone is an ESP32-S3 telephone with a USB handset and lit buttons. A child picks up, presses a person, and the call goes through your own Twilio account. Parents set who can call, bedtime, and calling hours. There is no cell plan, no screen, and no app for the child.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="install.html">Install &amp; Setup Guide</a>
             <a class="btn btn-primary" href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a>
@@ -80,11 +80,6 @@
           </article>
           <article class="card">
             <div class="icon-dot" aria-hidden="true">5</div>
-            <h3>Optional vintage-phone adapter</h3>
-            <p>The <code>voip-adapter</code> build fits a Seeed XIAO ESP32S3, ES8311 codec, and Silvertel AG1171 SLIC inside a rotary or touch-tone analog phone.</p>
-          </article>
-          <article class="card">
-            <div class="icon-dot" aria-hidden="true">6</div>
             <h3>Starts small</h3>
             <p>A first build can use four buttons and no hook or speaker. The printed 10-button case is optional. Stock firmware stays on four buttons until a parent applies the case wiring.</p>
           </article>
@@ -385,45 +380,6 @@
             </table>
           </div>
 
-          <details class="panel">
-            <summary>Optional parts for a rotary or touch-tone analog phone (<code>voip-adapter</code>)</summary>
-            <div class="details-body">
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Part</th>
-                      <th>Notes</th>
-                      <th>Buy</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>Seeed XIAO ESP32S3</td>
-                      <td>8 MB flash. This image logs over USB CDC because GPIO 43 and 44 are codec I2S.</td>
-                      <td><a href="#">Amazon — TODO</a></td>
-                    </tr>
-                    <tr>
-                      <td>ES8311 + NS4150B audio board</td>
-                      <td>Codec and speaker amp for the analog line. Firmware comments note that NS4150B gain and line level still need a bench check.</td>
-                      <td><a href="#">Amazon — TODO</a></td>
-                    </tr>
-                    <tr>
-                      <td>Silvertel AG1171 SLIC</td>
-                      <td>Talk battery, ring, and hook detect for a plain analog phone.</td>
-                      <td><a href="#">Amazon — TODO</a></td>
-                    </tr>
-                    <tr>
-                      <td>Perfboard, headers, USB-C</td>
-                      <td>Enough to hide the adapter inside the phone shell.</td>
-                      <td><a href="#">Amazon — TODO</a></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </details>
-
           <p class="disclosure"><strong>Amazon Associates disclosure:</strong> Kid Phone is a participant in the Amazon Services LLC Associates Program, an affiliate advertising program designed to provide a means for sites to earn advertising fees by advertising and linking to Amazon.com. As an Amazon Associate, this project may earn from qualifying purchases. If you buy through affiliate links on this page, the project may earn a small commission at no extra cost to you.</p>
         </article>
 
@@ -440,7 +396,7 @@
       <div>
         <h2>Credits and license</h2>
         <p>This repository is a fork of <a href="https://github.com/AllanBinder/kid-phone">AllanBinder/kid-phone</a>. Allan’s original toddler phone calls family over Twilio, with a browser installer and a parent setup page. His build guide is still a useful starting point: <a href="https://muonsortes.com/toddler-phone">muonsortes.com/toddler-phone</a>.</p>
-        <p>This fork adds inbound calling, calling modes, the tabbed portal, pin mapping, the 10-button dial PCB, and the VoIP adapter build. Firmware on this site is <strong><span data-fw-version>1.0.1</span></strong>.</p>
+        <p>This fork adds inbound calling, calling modes, the tabbed portal, pin mapping, and the 10-button dial PCB. Firmware on this site is <strong><span data-fw-version>1.0.1</span></strong>.</p>
         <p>Licensed under the <a href="https://github.com/clarktms/kid-phone/blob/main/LICENSE">Apache License 2.0</a>, the same license as the upstream repository.</p>
       </div>
       <div>

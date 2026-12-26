@@ -18,6 +18,7 @@ typedef enum {
     MODE_BEEP,                  /* secret message: one short beep (start, or time's up), then silence */
     MODE_SECRET,                /* secret message: recording the mic, earpiece silent (secret.h) */
     MODE_EMERGENCY,             /* emergency override reached: rising notes, then the call */
+    MODE_MANUAL_DIAL,           /* collecting a typed number: stutter dial tone */
     MODE_COUNT
 } app_mode_t;
 
@@ -25,7 +26,7 @@ typedef enum {
  * and the test mode selection. Read by the audio task every block. */
 app_mode_t app_mode_get(void);
 const char *app_mode_name(app_mode_t m);
-/* Short label for logs: "A".."D", "CALL", "RING", "SETUP", "BUSY", "NOWIFI", "PROMPT", "BEEP", "SECRET", "EMERG". */
+/* Short label for logs: "A".."D", "CALL", "RING", "SETUP", "BUSY", "NOWIFI", "PROMPT", "BEEP", "SECRET", "EMERG", "DIAL". */
 const char *app_mode_short(app_mode_t m);
 /* Same labels, except idle silence (no BOOT test mode selected) is "idle". */
 const char *app_mode_label(app_mode_t m);
@@ -43,3 +44,6 @@ void app_factory_reset(const char *source);
 /* The setup page's test call may run with the handset still down. The hook
  * switch does not hang that call up. Call it just before sip_call_contact(). */
 void app_hook_exempt_this_call(void);
+
+/* True while the child is typing a number in manual dial mode. */
+bool app_manual_dial_active(void);

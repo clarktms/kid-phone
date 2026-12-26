@@ -28,6 +28,7 @@
 #include "hook.h"
 #include "hwtest.h"
 #include "log_buf.h"
+#include "manual_dial.h"
 #include "modes.h"
 #include "ota_update.h"
 #include "pins.h"
@@ -453,6 +454,10 @@ static esp_err_t h_status(httpd_req_t *req)
     cJSON_AddBoolToObject(calling, "allow_911", config_allow_911());
     cJSON_AddBoolToObject(calling, "allow_in_approved", config_allow_in_approved());
     cJSON_AddBoolToObject(calling, "allow_out_approved", config_allow_out_approved());
+    uint8_t md_trig = 0, md_slot = MD_DEFAULT_SLOT;
+    config_manual_dial_get(&md_trig, &md_slot);
+    cJSON_AddNumberToObject(calling, "manual_dial", md_trig);
+    cJSON_AddNumberToObject(calling, "manual_dial_slot", md_slot);
     cJSON_AddBoolToObject(calling, "prompt", config_add_by_prompt());
     if (approve_call_busy()) {
         cJSON_AddStringToObject(calling, "asking", approve_call_number());
@@ -1345,7 +1350,7 @@ static esp_err_t reply_twilio_lists(httpd_req_t *req, const char *saved)
     return send_json(req, "202 Accepted", o);
 }
 
-/* POST /api/calling {op, ...}. policy, e911, ain, aout, allow, remove, approve, dismiss, dial. */
+/* POST /api/calling {op, ...}. policy, e911, ain, aout, mdial, allow, remove, approve, dismiss, dial. */
 static esp_err_t h_calling(httpd_req_t *req)
 {
     if (!post_ok(req)) {
@@ -1378,6 +1383,10 @@ static esp_err_t h_calling(httpd_req_t *req)
     const cJSON *digitv = cJSON_GetObjectItem(j, "digit");
     const char choice = (cJSON_IsString(digitv) && digitv->valuestring[0]) ? digitv->valuestring[0] : 0;
     const bool e911_on = cJSON_IsTrue(cJSON_GetObjectItem(j, "on"));
+    const cJSON *trigv = cJSON_GetObjectItem(j, "trigger");
+    const cJSON *slotv = cJSON_GetObjectItem(j, "slot");
+    const int md_trig = cJSON_IsNumber(trigv) ? trigv->valueint : -1;
+    const int md_slot = cJSON_IsNumber(slotv) ? slotv->valueint : MD_DEFAULT_SLOT;
     cJSON_Delete(j);
 
     if (strcmp(op, "dial") == 0) {
@@ -1453,6 +1462,35 @@ static esp_err_t h_calling(httpd_req_t *req)
         err = config_set_allow_in_approved(e911_on);
     } else if (strcmp(op, "aout") == 0) {
         err = config_set_allow_out_approved(e911_on);
+    } else if (strcmp(op, "mdial") == 0) {
+        tell_twilio = false;
+        cfg_pins_t pins;
+        config_get_pins(&pins);
+        md_cfg_t cfg = {.trigger = (uint8_t)md_trig, .slot = (uint8_t)md_slot};
+        if (md_trig < 0 || md_slot < 0 || !md_cfg_valid(&cfg, pins.count)) {
+            err = ESP_ERR_INVALID_ARG;
+            bad = "Pick Off, a button trigger, or the hook, and a button that this phone has.";
+        } else if (cfg.trigger == MD_TRIG_HOOK) {
+            uint8_t hook = 0;
+            bool nc = false;
+            config_get_hook(&hook, &nc);
+            if (!hook) {
+                err = ESP_ERR_INVALID_ARG;
+                bad = "Hook flash needs a hook switch. Save one on the Hardware tab first.";
+            }
+        } else if (cfg.trigger == MD_TRIG_HOLD || cfg.trigger == MD_TRIG_BUTTON) {
+            const uint8_t secret = config_slot_secret(cfg.slot, NULL, 0);
+            if (cfg.trigger == MD_TRIG_HOLD && secret != CFG_SECRET_OFF) {
+                err = ESP_ERR_INVALID_ARG;
+                bad = "That button already uses a hold or a press for secret messages. Pick another button, or turn secrets off on it.";
+            } else if (cfg.trigger == MD_TRIG_BUTTON && secret == CFG_SECRET_DEDICATED) {
+                err = ESP_ERR_INVALID_ARG;
+                bad = "That button is a dedicated secret button. Pick another button for the outside line.";
+            }
+        }
+        if (err == ESP_OK) {
+            err = config_set_manual_dial(cfg.trigger, cfg.slot);
+        }
     } else if (strcmp(op, "allow") == 0 || strcmp(op, "approve") == 0) {
         err = config_extra_add(name, number);
         if (err == ESP_OK && strcmp(op, "approve") == 0) {
@@ -1484,7 +1522,7 @@ static esp_err_t h_calling(httpd_req_t *req)
         return send_msg(req, "400 Bad Request", false, bad ? bad : "Could not save that.");
     }
     if (!tell_twilio) {
-        return send_msg(req, "200 OK", true, "Removed.");
+        return send_msg(req, "200 OK", true, strcmp(op, "mdial") == 0 ? "Saved." : "Removed.");
     }
     return reply_twilio_lists(req, "Saved on this phone.");
 }

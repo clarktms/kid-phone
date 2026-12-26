@@ -78,6 +78,11 @@
  *   allow_911                  u8, 1 = 911 calls on. Missing = off.
  *   allow_in_ap, allow_out_ap  u8, Kid mode may use Calls allowed extras
  *                              for inbound / outbound. Missing = off.
+ *   mdial                      u8, manual dial trigger: 0 off, 1 dedicated
+ *                              button, 2 long-press, 3 hook flash / hold-lift.
+ *                              Missing = off, so existing phones stay speed-dial only.
+ *   mdial_btn                  u8, 0-based button slot for triggers 1 and 2.
+ *                              Missing = 9 (Button 10, digit 0).
  * Every secret key is optional: a phone set up before 0.6.0 has none, and
  * missing keys mean the feature is off. Empty values are erased, not written
  * (24 slots of empty keys would fill the small NVS partition).
@@ -304,6 +309,9 @@ bool config_allow_in_approved(void);
 bool config_allow_out_approved(void);
 esp_err_t config_set_allow_in_approved(bool on);
 esp_err_t config_set_allow_out_approved(bool on);
+/* Manual dial trigger and 0-based button slot. Missing = off. */
+void config_manual_dial_get(uint8_t *trigger, uint8_t *slot);
+esp_err_t config_set_manual_dial(uint8_t trigger, uint8_t slot);
 
 /* Bumps on every saved change (contacts, schedules, Twilio, WiFi). */
 uint32_t config_generation(void);

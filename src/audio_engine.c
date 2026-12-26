@@ -865,7 +865,7 @@ static void prompt_stop(const char *why)
 static bool is_tone_mode(app_mode_t m)
 {
     return m == MODE_C_DIAL_TONE || m == MODE_RINGBACK || m == MODE_SETUP_NEEDED || m == MODE_BUSY ||
-           m == MODE_NO_WIFI || m == MODE_BEEP || m == MODE_EMERGENCY;
+           m == MODE_NO_WIFI || m == MODE_BEEP || m == MODE_EMERGENCY || m == MODE_MANUAL_DIAL;
 }
 
 /* Secret message recording: everything the mic ring holds goes to the
@@ -924,6 +924,10 @@ static void render_block(app_mode_t mode, size_t out_n)
         break;
     case MODE_C_DIAL_TONE:
         dial_tone(s_blk_out, out_n, E.spk.rate);
+        break;
+    case MODE_MANUAL_DIAL: /* stutter dial tone: distinct from the ready tone */
+        cadence_tone(s_blk_out, out_n, E.spk.rate, 350.0f, 440.0f, APP_DIALTONE_AMPL, APP_MANUAL_DIAL_ON_MS,
+                     APP_MANUAL_DIAL_OFF_MS);
         break;
     case MODE_RINGBACK: /* US ringback: 440 + 480 Hz, 2 s on, 4 s off */
         cadence_tone(s_blk_out, out_n, E.spk.rate, 440.0f, 480.0f, APP_RINGBACK_AMPL,

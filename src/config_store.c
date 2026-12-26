@@ -89,6 +89,8 @@ static uint8_t s_approve; /* 0 = derive from the older mode keys */
 static bool s_allow_911;
 static bool s_allow_in_approved;
 static bool s_allow_out_approved;
+static uint8_t s_mdial;
+static uint8_t s_mdial_btn;
 static cfg_extra_t s_extra[CFG_MAX_EXTRA];
 static cfg_blocked_t s_blocked[CFG_MAX_BLOCKED];
 static void policy_flush_task(void *arg);
@@ -331,6 +333,8 @@ static void load(void)
     s_allow_911 = false;
     s_allow_in_approved = false;
     s_allow_out_approved = false;
+    s_mdial = 0;
+    s_mdial_btn = 9;
     mbedtls_platform_zeroize(s_wifi, sizeof(s_wifi));
     s_nwifi = 0;
     s_cfg.max_call_min = APP_CALL_MAX_MIN_DEFAULT;
@@ -520,6 +524,14 @@ static void load(void)
     mode = 0;
     if (nvs_get_u8(h, "allow_out_ap", &mode) == ESP_OK) {
         s_allow_out_approved = mode == 1;
+    }
+    mode = 0;
+    if (nvs_get_u8(h, "mdial", &mode) == ESP_OK && mode <= 3) {
+        s_mdial = mode;
+    }
+    mode = 9;
+    if (nvs_get_u8(h, "mdial_btn", &mode) == ESP_OK && mode < CFG_MAX_CONTACTS) {
+        s_mdial_btn = mode;
     }
     size_t nb = sizeof(s_extra);
     if (nvs_get_blob(h, "extras", s_extra, &nb) != ESP_OK || nb != sizeof(s_extra)) {
@@ -1900,6 +1912,8 @@ esp_err_t config_factory_reset(void)
     s_allow_911 = false;
     s_allow_in_approved = false;
     s_allow_out_approved = false;
+    s_mdial = 0;
+    s_mdial_btn = 9;
     memset(s_extra, 0, sizeof(s_extra));
     memset(s_blocked, 0, sizeof(s_blocked));
     mbedtls_platform_zeroize(&s_cfg, sizeof(s_cfg));
@@ -2411,6 +2425,55 @@ esp_err_t config_set_allow_out_approved(bool on)
     persist_policy();
     ESP_LOGI(TAG, "kid outbound approved list %s", on ? "on" : "off");
     return ESP_OK;
+}
+
+void config_manual_dial_get(uint8_t *trigger, uint8_t *slot)
+{
+    lock();
+    if (trigger) {
+        *trigger = s_mdial;
+    }
+    if (slot) {
+        *slot = s_mdial_btn;
+    }
+    unlock();
+}
+
+static esp_err_t nvs_write_manual_dial(void *arg)
+{
+    (void)arg;
+    uint8_t trigger, slot;
+    lock();
+    trigger = s_mdial;
+    slot = s_mdial_btn;
+    unlock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = trigger ? nvs_set_u8(h, "mdial", trigger) : erase_key(h, "mdial");
+    err |= slot != 9 ? nvs_set_u8(h, "mdial_btn", slot) : erase_key(h, "mdial_btn");
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err;
+}
+
+esp_err_t config_set_manual_dial(uint8_t trigger, uint8_t slot)
+{
+    if (trigger > 3 || slot >= CFG_MAX_CONTACTS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    lock();
+    s_mdial = trigger;
+    s_mdial_btn = slot;
+    s_gen++;
+    unlock();
+    const esp_err_t err = nvs_call(nvs_write_manual_dial, NULL);
+    ESP_LOGI(TAG, "manual dial trigger %u slot %u", trigger, slot);
+    return err;
 }
 
 bool config_call_in_ok(const char *caller)

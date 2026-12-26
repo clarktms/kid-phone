@@ -2,7 +2,7 @@
  *   gcc -std=c11 -Wall -Wextra -Werror -I src -I components/g711/include \
  *       -o /tmp/kidphone_host_test test/host_test.c src/call_allow.c src/ringtone.c \
  *       src/ring_mp3.c src/pin_choice.c src/boot_fmt.c src/rtp_plc.c \
- *       src/fw_version.c components/g711/g711.c -lm && /tmp/kidphone_host_test
+ *       src/fw_version.c src/manual_dial.c components/g711/g711.c -lm && /tmp/kidphone_host_test
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +12,7 @@
 #include "boot_fmt.h"
 #include "call_allow.h"
 #include "fw_version.h"
+#include "manual_dial.h"
 #include "pin_choice.h"
 #include "g711.h"
 #include "prompts.h"
@@ -648,6 +649,154 @@ static void test_rtp_recovery(void)
     expect(forced, "continuous speech still drops a frame so latency drains");
 }
 
+static void feed_digits(md_state_t *s, const char *digits, int64_t *now, char *num, size_t num_len, md_action_t *last)
+{
+    *last = MD_ACT_NONE;
+    for (const char *p = digits; *p; p++) {
+        int slot = *p == '0' ? 9 : *p - '1';
+        char digit = 0;
+        *now += 200;
+        *last = md_on_press(s, slot, *now, &digit, num, num_len);
+        md_on_release(s, slot);
+        if (*last == MD_ACT_PLACE) {
+            return;
+        }
+    }
+}
+
+static void test_manual_dial(void)
+{
+    expect(md_digit_for_slot(0) == '1', "slot 0 is digit 1");
+    expect(md_digit_for_slot(8) == '9', "slot 8 is digit 9");
+    expect(md_digit_for_slot(9) == '0', "slot 9 is digit 0");
+    expect(md_digit_for_slot(10) == 0, "slot 10 has no digit");
+
+    char num[20];
+    bool complete = false;
+    expect(md_normalize("911", num, sizeof(num), &complete) && complete && strcmp(num, "911") == 0, "911 completes");
+    expect(md_normalize("4055551234", num, sizeof(num), &complete) && complete && strcmp(num, "+14055551234") == 0,
+           "10-digit US completes");
+    expect(md_normalize("14055551234", num, sizeof(num), &complete) && complete && strcmp(num, "+14055551234") == 0,
+           "1 plus 10 digits completes");
+    expect(!md_normalize("405555", num, sizeof(num), &complete), "short number waits");
+    expect(!md_normalize("1555123456", num, sizeof(num), &complete), "10 digits starting with 1 waits");
+
+    md_cfg_t cfg;
+    md_cfg_defaults(&cfg);
+    expect(cfg.trigger == MD_TRIG_OFF && cfg.slot == MD_DEFAULT_SLOT, "default trigger off, slot 10");
+    expect(md_cfg_valid(&cfg, 10), "off is valid");
+    cfg.trigger = MD_TRIG_BUTTON;
+    cfg.slot = 9;
+    expect(md_cfg_valid(&cfg, 10), "button 10 trigger valid");
+    expect(!md_cfg_valid(&cfg, 4), "button 10 trigger needs 10 buttons");
+    cfg.trigger = 9;
+    expect(!md_cfg_valid(&cfg, 10), "unknown trigger refused");
+
+    md_state_t s;
+    md_cfg_defaults(&cfg);
+    cfg.trigger = MD_TRIG_BUTTON;
+    cfg.slot = 9;
+    md_reset(&s, &cfg);
+    expect(!md_active(&s), "starts idle");
+
+    /* Dedicated button: firmware enters, then digits. */
+    md_enter(&s, 1000, 9);
+    expect(md_active(&s), "entered");
+    char digit = 0;
+    expect(md_on_press(&s, 9, 1100, &digit, num, sizeof(num)) == MD_ACT_NONE, "entering press is not a digit");
+    md_on_release(&s, 9);
+    int64_t now = 1200;
+    md_action_t last = MD_ACT_NONE;
+    feed_digits(&s, "4055551234", &now, num, sizeof(num), &last);
+    expect(last == MD_ACT_PLACE && strcmp(num, "+14055551234") == 0, "typed 10-digit places");
+    expect(!md_active(&s), "place leaves dial mode");
+
+    md_reset(&s, &cfg);
+    md_enter(&s, 0, -1);
+    now = 0;
+    feed_digits(&s, "911", &now, num, sizeof(num), &last);
+    expect(last == MD_ACT_PLACE && strcmp(num, "911") == 0, "typed 911 places");
+
+    md_reset(&s, &cfg);
+    md_enter(&s, 0, -1);
+    now = 0;
+    feed_digits(&s, "14055551234", &now, num, sizeof(num), &last);
+    expect(last == MD_ACT_PLACE && strcmp(num, "+14055551234") == 0, "typed 1+10 places");
+
+    /* Inter-digit timeout with a too-short number. */
+    md_reset(&s, &cfg);
+    md_enter(&s, 0, -1);
+    now = 0;
+    feed_digits(&s, "40555", &now, num, sizeof(num), &last);
+    expect(last == MD_ACT_DIGIT && md_active(&s), "short number still collecting");
+    expect(md_tick(&s, now + MD_INTERDIGIT_MS - 1, num, sizeof(num)) == MD_ACT_NONE, "timeout not yet");
+    expect(md_tick(&s, now + MD_INTERDIGIT_MS, num, sizeof(num)) == MD_ACT_BAD, "timeout rejects a short number");
+    expect(!md_active(&s), "bad timeout leaves dial mode");
+
+    /* Hang-up cancels. */
+    md_reset(&s, &cfg);
+    md_enter(&s, 0, -1);
+    expect(md_on_hook(&s, true, false, false, 50) == MD_ACT_CANCEL, "hang-up cancels dial mode");
+    expect(!md_active(&s), "cancelled");
+
+    /* Idle timeout with no digits. */
+    md_reset(&s, &cfg);
+    md_enter(&s, 100, -1);
+    expect(md_tick(&s, 100 + MD_IDLE_MS, num, sizeof(num)) == MD_ACT_CANCEL, "idle timeout cancels");
+
+    /* Long-press trigger. */
+    md_cfg_defaults(&cfg);
+    cfg.trigger = MD_TRIG_HOLD;
+    cfg.slot = 0;
+    md_reset(&s, &cfg);
+    expect(md_on_hold(&s, 0, MD_HOLD_MS - 1, 10) == MD_ACT_NONE, "short hold does not enter");
+    expect(md_on_hold(&s, 1, MD_HOLD_MS, 10) == MD_ACT_NONE, "other button hold does not enter");
+    expect(md_on_hold(&s, 0, MD_HOLD_MS, 10) == MD_ACT_ENTER && md_active(&s), "long press enters");
+    expect(md_on_press(&s, 0, 20, &digit, num, sizeof(num)) == MD_ACT_NONE, "hold that entered is swallowed");
+    md_on_release(&s, 0);
+    expect(md_on_press(&s, 0, 40, &digit, num, sizeof(num)) == MD_ACT_DIGIT && digit == '1', "after release, slot 0 is digit 1");
+
+    /* Hook flash and hold-while-lift. Debounce in firmware is 30 ms; a flash
+     * is an on-hook of MD_FLASH_MIN_MS..MD_FLASH_MAX_MS while idle. */
+    md_cfg_defaults(&cfg);
+    cfg.trigger = MD_TRIG_HOOK;
+    md_reset(&s, &cfg);
+    expect(md_on_hook(&s, true, false, false, 1000) == MD_ACT_NONE, "flash starts on hook down");
+    expect(md_on_hook(&s, false, false, false, 1000 + 40) == MD_ACT_NONE, "too-short flash ignored");
+    expect(!md_active(&s), "too-short flash stays idle");
+    expect(md_on_hook(&s, true, false, false, 2000) == MD_ACT_NONE, "second flash down");
+    expect(md_on_hook(&s, false, false, false, 2000 + 300) == MD_ACT_ENTER && md_active(&s), "hook flash enters");
+    md_cancel(&s);
+    expect(md_on_hook(&s, true, false, false, 3000) == MD_ACT_NONE, "long hang-up down");
+    expect(md_on_hook(&s, false, false, false, 3000 + MD_FLASH_MAX_MS + 50) == MD_ACT_NONE, "too-long flash ignored");
+    expect(md_on_hook(&s, false, true, false, 4000) == MD_ACT_ENTER && md_active(&s), "hold while lifting enters");
+    md_cancel(&s);
+    expect(md_on_hook(&s, true, false, true, 5000) == MD_ACT_NONE, "flash ignored during a call");
+    expect(md_on_hook(&s, false, false, true, 5300) == MD_ACT_NONE, "lift during a call does not enter");
+
+    /* Off keeps every trigger inert. */
+    md_cfg_defaults(&cfg);
+    md_reset(&s, &cfg);
+    expect(md_on_hold(&s, 9, MD_HOLD_MS, 10) == MD_ACT_NONE, "off ignores long press");
+    expect(md_on_hook(&s, true, false, false, 10) == MD_ACT_NONE, "off ignores hook down");
+    expect(md_on_hook(&s, false, true, false, 400) == MD_ACT_NONE && !md_active(&s), "off ignores hold-lift");
+
+    /* Allowlist: a typed extra is allowed only when Kid outbound approved is on. */
+    char contacts[2][20] = {"+15551110000", "+15553330000"};
+    char extras[1][20] = {"+14055551234"};
+    expect(md_normalize("4055551234", num, sizeof(num), &complete), "normalize extra");
+    expect(!call_policy_out_ok(false, false, num, contacts, 2, extras, 1, false, false),
+           "kid manual dial blocks extra when outbound approved is off");
+    expect(call_policy_out_ok(false, false, num, contacts, 2, extras, 1, false, true),
+           "kid manual dial allows extra when outbound approved is on");
+    expect(call_policy_out_ok(false, false, "+15551110000", contacts, 2, extras, 1, false, false),
+           "kid manual dial still allows a button number");
+    expect(!call_policy_out_ok(false, false, "+15559990000", contacts, 2, extras, 1, false, true),
+           "kid manual dial still blocks an unlisted number");
+    expect(!call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, false, true), "typed 911 blocked when 911 is off");
+    expect(call_policy_out_ok(false, false, "911", contacts, 2, extras, 1, true, false), "typed 911 allowed when 911 is on");
+}
+
 int main(void)
 {
     expect(APP_JB_PRIME_FRAMES == 3, "playout still primes at 60 ms");
@@ -660,6 +809,7 @@ int main(void)
     test_identity();
     test_hook();
     test_policy();
+    test_manual_dial();
     test_preset();
     test_pin_choice();
     expect(strcmp(boot_exc_name(28), "load prohibited") == 0, "exc 28");

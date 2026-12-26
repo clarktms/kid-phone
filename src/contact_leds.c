@@ -11,6 +11,7 @@
 #include "app_config.h"
 #include "config_store.h"
 #include "hwtest.h"
+#include "modes.h"
 #include "pins.h"
 #include "schedule.h"
 #include "secret.h"
@@ -78,6 +79,7 @@ static void leds_task(void *arg)
          * stays on, handset up or down. Every write goes through
          * pins_write_lamp, so the 3.3 V dial common and the original wiring
          * show the same pattern. */
+        const bool dialing = app_manual_dial_active();
         const bool busy = calling >= 0 || recording >= 0;
         const bool wifi_up = wifi_is_connected();
         const bool signed_in = wifi_up && config_is_provisioned() && sip_reg_state() == SIP_REG_OK;
@@ -93,7 +95,9 @@ static void leds_task(void *arg)
                 continue;
             }
             bool on;
-            if (!busy && !signed_in) {
+            if (dialing) {
+                on = true; /* keypad lights stay on while a number is typed */
+            } else if (!busy && !signed_in) {
                 on = status_on;
             } else if (i == calling || i == recording) {
                 on = blink_on;

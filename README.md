@@ -8,7 +8,7 @@ A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
 
-Firmware on this branch is **1.0.1**. License: [Apache 2.0](LICENSE).
+Firmware on this branch is **1.0.2**. License: [Apache 2.0](LICENSE).
 
 ## What’s new in this fork
 
@@ -16,13 +16,14 @@ Firmware on this branch is **1.0.1**. License: [Apache 2.0](LICENSE).
 - **Calling modes** on the setup page:
   - **Kid mode** (the default): the people on the buttons. Bedtime and each person’s calling hours stay in force. Two optional checkboxes, both off until a parent turns them on, let Kid mode also use **Calls allowed**:
     - **Allow inbound calls on approved list**: a number on Calls allowed can ring this phone. Buttons still ring. Anyone else is still declined.
-    - **Allow outbound calls on approved list**: a number on Calls allowed can be dialled. Buttons still call their own numbers. Bedtime still applies.
+    - **Allow outbound calls on approved list**: a number on Calls allowed can be dialled. Buttons still call their own numbers. Bedtime still applies. A number typed in manual dial mode uses this same checkbox: off means only button numbers (and 911 if that is on); on means Calls allowed numbers can be typed too.
     Those extras are how a parent can allow more than the ten case buttons without leaving Kid mode. Calls allowed holds up to eight extra numbers.
+- **Manual dialing on the 10-button phone.** Off by default, so existing phones stay speed-dial only. On the Calls tab a parent can pick how to start typing a number: a dedicated outside-line button, a long-press of one button (short press still speed-dials), or a hook flash / hold-a-button-while-lifting. Button 1 is digit 1, Button 9 is digit 9, Button 10 is digit 0. The handset plays a confirmation beep and a stutter dial tone, and the button lights stay on while the number is typed.
   - **Advanced: approved numbers are set on this page**: buttons plus the **Calls allowed** list.
   - **Advanced: approved numbers are set on this page, and the phone can add a number**: an unlisted outgoing call asks first. The handset says the number is not on the approved list; press 1 to add it, or 2 to call once.
   - **Full phone**: any incoming and outgoing call.
 - **Opt-in 911.** Off until a parent turns **Allow 911 calls** on. When it is on, 911 works in every mode, including bedtime. Twilio may need an emergency address on the account.
-- **US 10-digit dialing.** A 10-digit US number such as `5555550100` or `(555) 555-0100` is stored and matched as `+1` plus those digits. That applies to button contacts, **Calls allowed**, and portal dialing. A leading `1` is not required. Dashes, spaces, dots, and parentheses are ignored.
+- **US 10-digit dialing.** A 10-digit US number such as `5555550100` or `(555) 555-0100` is stored and matched as `+1` plus those digits. That applies to button contacts, **Calls allowed**, portal dialing, and a number typed on the phone. A leading `1` is not required. Dashes, spaces, dots, and parentheses are ignored.
 - **Tabbed web portal** at `http://kidphone.local/` (or the phone’s IP address): Status, Calls, Sound, Hardware, and Setup. From there a parent sets contacts, schedules, bedtime, secret messages, pin mapping, Wi-Fi, over-the-air firmware updates, and crash or watchdog diagnostics.
 - **Custom GPIO pins** for buttons, lights, the hook switch, and the ringer, with safe defaults that stay off the octal-PSRAM pins (GPIO 33–37).
 
@@ -189,8 +190,9 @@ A USB `pio run -t upload` also keeps settings. Holding **BOOT** for 10 seconds, 
 
 1. Pick up the handset. With a hook switch saved, buttons do nothing while the handset is down.
 2. Press a lit button to call that person. A dark light means bedtime, or that person is outside their calling hours.
-3. Hang up, or put the handset down, to end the call.
-4. When the phone rings, lift the handset to answer. If the handset is already up, press a button. With no hook saved, any button answers.
+3. If a parent turned on manual dialing, use the trigger they picked, then type the number. Putting the handset down cancels dialing.
+4. Hang up, or put the handset down, to end the call.
+5. When the phone rings, lift the handset to answer. If the handset is already up, press a button. With no hook saved, any button answers.
 
 During a call, holding a contact button for about two seconds switches the far end to the ringer speaker. A short press still hangs up.
 

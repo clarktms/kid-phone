@@ -89,6 +89,13 @@
 /* Presses are ignored while a spoken prompt plays and for this long after a
  * call ends or fails, so mashing a button cannot place a burst of calls. */
 #define APP_PRESS_COOLDOWN_MS   3000
+/* Manual dial mode (setup page, off by default). Hold a trigger button this
+ * long to enter. Distinct from APP_SECRET_HOLD_MS (1500) so a long-press
+ * secret and a dial hold cannot share a slot. */
+#define APP_MANUAL_DIAL_HOLD_MS 2000
+/* Stutter dial tone while collecting digits: 350+440 Hz, on then a short gap. */
+#define APP_MANUAL_DIAL_ON_MS   400
+#define APP_MANUAL_DIAL_OFF_MS  120
 /* Emergency override (NVS emerg_taps, setup page, off by default): the same
  * contact button pressed that many times in a row calls that person even at
  * bedtime or outside their available hours. A press counts toward the run if
@@ -226,7 +233,7 @@
  * Twilio's registrar stays on APP_SIP_SERVER_PORT (5060). */
 #define APP_SIP_LOCAL_PORT      5062
 #define APP_SIP_SERVER_PORT     5060
-#define APP_VERSION             "1.0.1"
+#define APP_VERSION             "1.0.2"
 #define APP_SIP_USER_AGENT      "kid_phone/" APP_VERSION
 /* Saved Wi-Fi, and no call up, but disconnected this long: restart.
  * A phone with no saved network (first setup) is left alone. */

@@ -213,8 +213,31 @@ main > section.card { scroll-margin-top: 64px; }
     </div>
     <label class="choice"><input type="checkbox" id="allow-911"><span>Allow 911 calls<small>Off unless you turn it on. When it is on, 911 can be called in Kid mode, both Advanced choices, and Full phone. A 911 button also works at bedtime and outside someone's hours. Twilio may need an emergency address on the account.</small></span></label>
     <label class="choice"><input type="checkbox" id="allow-in-approved"><span>Allow inbound calls on approved list<small>Kid mode only. A number on Calls allowed can ring this phone. Buttons still ring. Anyone else is still declined. Advanced and Full phone already use their own incoming choice.</small></span></label>
-    <label class="choice"><input type="checkbox" id="allow-out-approved"><span>Allow outbound calls on approved list<small>Kid mode only. A number on Calls allowed can be dialled, including a 10-digit US number with no leading 1. Buttons still call their own numbers. Bedtime still applies. Advanced and Full phone already allow listed or any numbers.</small></span></label>
+    <label class="choice"><input type="checkbox" id="allow-out-approved"><span>Allow outbound calls on approved list<small>Kid mode only. A number on Calls allowed can be dialled, including a 10-digit US number with no leading 1. Buttons still call their own numbers. A number typed in manual dial mode uses this same rule: with the box off, only button numbers (and 911 if that is on) go through; with the box on, Calls allowed numbers can be typed too. An unlisted number is refused on the phone and by Twilio. Bedtime still applies. Advanced and Full phone already allow listed or any numbers.</small></span></label>
     <p class="hint hidden" id="approved-mode-note">These two checkboxes apply in Kid mode. This mode already allows the numbers its own choice names, so the checkboxes are left as saved for when you switch back to Kid mode.</p>
+    <h3>Dial a number on the phone</h3>
+    <p class="hint">Off keeps speed dial only, which is how existing phones work. When this is on, pick up and use the trigger below, then type the number on the buttons: Button 1 is digit 1, Button 9 is digit 9, Button 10 is digit 0. A 10-digit US number is called as +1 and those digits. 911 works when Allow 911 calls is on. In Kid mode the outbound allowlist checkbox above decides which typed numbers go through.</p>
+    <label class="choice"><input type="radio" name="mdial" id="mdial-off" value="0" checked><span>Off<small>Speed dial only.</small></span></label>
+    <label class="choice"><input type="radio" name="mdial" id="mdial-btn" value="1"><span>Dedicated outside-line button<small>That button no longer speed-dials. Press it after picking up to start typing a number. The same button is its usual digit once dial mode has started (Button 10 is 0).</small></span></label>
+    <label class="choice"><input type="radio" name="mdial" id="mdial-hold" value="2"><span>Long-press a button<small>A short press still speed-dials. Hold that button about 2 seconds to start typing a number. That button cannot also use long-press or dedicated secret messages.</small></span></label>
+    <label class="choice"><input type="radio" name="mdial" id="mdial-hook" value="3"><span>Hook flash, or hold a button while lifting<small>All 10 speed-dial buttons stay as they are. After pickup, a quick hook-switch flash (about a fifth of a second to just under a second, then lift again) starts dial mode. Holding any button while lifting the handset does the same. Needs a hook switch. A real hang-up still ends a call.</small></span></label>
+    <div id="mdial-slot-box" class="hidden">
+      <label for="mdial-slot">Trigger button</label>
+      <select id="mdial-slot">
+        <option value="0">Button 1 (digit 1)</option>
+        <option value="1">Button 2 (digit 2)</option>
+        <option value="2">Button 3 (digit 3)</option>
+        <option value="3">Button 4 (digit 4)</option>
+        <option value="4">Button 5 (digit 5)</option>
+        <option value="5">Button 6 (digit 6)</option>
+        <option value="6">Button 7 (digit 7)</option>
+        <option value="7">Button 8 (digit 8)</option>
+        <option value="8">Button 9 (digit 9)</option>
+        <option value="9" selected>Button 10 (digit 0)</option>
+      </select>
+    </div>
+    <p class="hint" id="mdial-policy"></p>
+    <button type="button" class="secondary mini" id="b-mdial">Save dialing</button>
     <div id="grown-opts" class="hidden">
       <div id="out-legacy" class="hidden">
         <p class="hint">Outgoing</p>
@@ -1575,6 +1598,47 @@ function whenLast(unix) {
   try { return new Date(unix * 1000).toLocaleString(); } catch (e) { return "time not known"; }
 }
 
+function mdialTrigger() {
+  if ($("mdial-btn").checked) return 1;
+  if ($("mdial-hold").checked) return 2;
+  if ($("mdial-hook").checked) return 3;
+  return 0;
+}
+
+function renderManualDial(c, grown) {
+  const trig = c.manual_dial || 0;
+  const slot = c.manual_dial_slot == null ? 9 : c.manual_dial_slot;
+  if (document.activeElement !== $("mdial-off") && document.activeElement !== $("mdial-btn") &&
+      document.activeElement !== $("mdial-hold") && document.activeElement !== $("mdial-hook") &&
+      document.activeElement !== $("mdial-slot")) {
+    $("mdial-off").checked = trig === 0;
+    $("mdial-btn").checked = trig === 1;
+    $("mdial-hold").checked = trig === 2;
+    $("mdial-hook").checked = trig === 3;
+  }
+  const n = nslots();
+  const sel = $("mdial-slot");
+  if (sel.options.length !== n) {
+    sel.replaceChildren();
+    for (let i = 0; i < n; i++) {
+      const digit = i === 9 ? "0" : String(i + 1);
+      sel.append(el("option", {value: String(i), textContent: "Button " + (i + 1) + " (digit " + digit + ")"}));
+    }
+  }
+  if (document.activeElement !== sel) sel.value = String(Math.min(slot, Math.max(0, n - 1)));
+  const needSlot = mdialTrigger() === 1 || mdialTrigger() === 2;
+  show("mdial-slot-box", needSlot);
+  let policy;
+  if (grown) {
+    policy = "This calling mode already decides which typed numbers go through: listed numbers, or any number on Full phone. 911 still needs Allow 911 calls.";
+  } else if (c.allow_out_approved) {
+    policy = "Kid mode, outbound approved list on: a typed number goes through if it is on a button or on Calls allowed. Anyone else is refused. 911 goes through only when Allow 911 calls is on.";
+  } else {
+    policy = "Kid mode, outbound approved list off: a typed number goes through only if it is on a button. Calls allowed numbers stay blocked until you turn that checkbox on. 911 goes through only when Allow 911 calls is on.";
+  }
+  $("mdial-policy").textContent = policy;
+}
+
 function renderCalling() {
   const c = st.calling || {};
   if (callingBusy) return;
@@ -1604,6 +1668,7 @@ function renderCalling() {
   $("allow-in-approved").disabled = grown;
   $("allow-out-approved").disabled = grown;
   show("approved-mode-note", grown);
+  renderManualDial(c, grown);
   const contacts = ((st.twilio || {}).contacts) || [];
   const sig = JSON.stringify({e: c.extra || [], b: c.blocked || [], s: contacts.map((x) => [x.name, x.number]), n: !!c.allow_911});
   if (sig === callingSig) return;
@@ -2507,6 +2572,12 @@ $("b-hang").addEventListener("click", async () => { await api("/api/hangup", {})
 $("allow-911").addEventListener("change", () => callingOp({op: "e911", on: $("allow-911").checked}));
 $("allow-in-approved").addEventListener("change", () => callingOp({op: "ain", on: $("allow-in-approved").checked}));
 $("allow-out-approved").addEventListener("change", () => callingOp({op: "aout", on: $("allow-out-approved").checked}));
+["mdial-off", "mdial-btn", "mdial-hold", "mdial-hook"].forEach((id) => {
+  $(id).addEventListener("change", () => show("mdial-slot-box", mdialTrigger() === 1 || mdialTrigger() === 2));
+});
+$("b-mdial").addEventListener("click", () => {
+  callingOp({op: "mdial", trigger: mdialTrigger(), slot: Number($("mdial-slot").value || 9)});
+});
 $("b-ask-1").addEventListener("click", () => callingOp({op: "choice", digit: "1"}));
 $("b-ask-2").addEventListener("click", () => callingOp({op: "choice", digit: "2"}));
 $("b-allow").addEventListener("click", () => {

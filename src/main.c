@@ -66,6 +66,7 @@
 #include "log_buf.h"
 #include "health.h"
 #include "hook.h"
+#include "manual_dial.h"
 #include "audio_engine.h"
 #include "call_allow.h"
 #include "config_store.h"
@@ -118,6 +119,11 @@ static _Atomic int64_t s_em_tone_until_ms;
 static _Atomic int s_em_last_slot = -1;
 static _Atomic int64_t s_em_last_ms;
 
+/* Manual dial mode. The button task owns s_md; other tasks read s_md_on. */
+static md_state_t s_md;
+static _Atomic int s_md_on;
+static _Atomic int64_t s_md_beep_until_ms;
+
 static int64_t now_ms(void)
 {
     return esp_timer_get_time() / 1000;
@@ -163,6 +169,9 @@ app_mode_t app_mode_get(void)
     if (prompt_active()) {
         return MODE_PROMPT;
     }
+    if (now_ms() < atomic_load(&s_md_beep_until_ms)) {
+        return MODE_BEEP;
+    }
     const int sm = secret_audio_mode();
     if (sm >= 0) {
         return (app_mode_t)sm;
@@ -183,6 +192,9 @@ app_mode_t app_mode_get(void)
         if (!config_is_provisioned()) {
             return MODE_SETUP_NEEDED;
         }
+        if (atomic_load(&s_md_on)) {
+            return MODE_MANUAL_DIAL;
+        }
         return MODE_C_DIAL_TONE;
     }
 #if APP_IDLE_DIAL_TONE
@@ -196,8 +208,14 @@ app_mode_t app_mode_get(void)
     if (!config_is_provisioned()) {
         return MODE_SETUP_NEEDED;
     }
+    if (atomic_load(&s_md_on)) {
+        return MODE_MANUAL_DIAL;
+    }
     return MODE_C_DIAL_TONE;
 #else
+    if (atomic_load(&s_md_on) && now_ms() >= atomic_load(&s_busy_until_ms)) {
+        return MODE_MANUAL_DIAL;
+    }
     /* No hook switch: silent. Only the busy tone that follows a press or a
      * failed call; the contact lights show the status. */
     if (now_ms() < atomic_load(&s_busy_until_ms)) {
@@ -205,6 +223,11 @@ app_mode_t app_mode_get(void)
     }
     return MODE_D_SILENCE;
 #endif
+}
+
+bool app_manual_dial_active(void)
+{
+    return atomic_load(&s_md_on) != 0;
 }
 
 void app_hook_exempt_this_call(void)
@@ -232,13 +255,14 @@ const char *app_mode_name(app_mode_t m)
     case MODE_BEEP: return "secret message beep";
     case MODE_SECRET: return "secret message recording (mic -> PSRAM)";
     case MODE_EMERGENCY: return "emergency tone (C5 E5 G5 C6, twice)";
+    case MODE_MANUAL_DIAL: return "manual dial (stutter 350 + 440 Hz)";
     default: return "?";
     }
 }
 
 const char *app_mode_short(app_mode_t m)
 {
-    static const char *k[] = {"A", "B", "C", "D", "CALL", "RING", "SETUP", "BUSY", "NOWIFI", "PROMPT", "BEEP", "SECRET", "EMERG"};
+    static const char *k[] = {"A", "B", "C", "D", "CALL", "RING", "SETUP", "BUSY", "NOWIFI", "PROMPT", "BEEP", "SECRET", "EMERG", "DIAL"};
     _Static_assert(sizeof(k) / sizeof(k[0]) == MODE_COUNT, "mode names out of sync");
     return (unsigned)m < MODE_COUNT ? k[m] : "?";
 }
@@ -550,6 +574,92 @@ static void on_press_idle(int idx)
     sip_call_contact(idx);
 }
 
+static void md_publish(void)
+{
+    atomic_store(&s_md_on, md_active(&s_md) ? 1 : 0);
+}
+
+static void md_reload_cfg(void)
+{
+    uint8_t trigger = 0, slot = MD_DEFAULT_SLOT;
+    config_manual_dial_get(&trigger, &slot);
+    md_cfg_t cfg = {.trigger = trigger, .slot = slot};
+    if (!md_cfg_valid(&cfg, CFG_MAX_CONTACTS)) {
+        md_cfg_defaults(&cfg);
+    }
+    if (md_active(&s_md) && (s_md.cfg.trigger != cfg.trigger || s_md.cfg.slot != cfg.slot)) {
+        md_cancel(&s_md);
+    }
+    s_md.cfg = cfg;
+    md_publish();
+}
+
+static void md_enter_now(int swallow_slot)
+{
+    md_enter(&s_md, now_ms(), swallow_slot);
+    atomic_store(&s_test_mode, -1);
+    atomic_store(&s_busy_until_ms, 0);
+    atomic_store(&s_md_beep_until_ms, now_ms() + APP_SECRET_BEEP_MS);
+    contact_leds_confirm(2);
+    md_publish();
+    ESP_LOGI(TAG, "manual dial mode");
+}
+
+/* Place a typed number. Kid mode uses the same outbound allowlist as the
+ * setup-page Call box: a button contact, or Calls allowed when the outbound
+ * approved-list checkbox is on, plus 911 when that opt-in is on. Bedtime
+ * still applies except for 911. Twilio still sees the phone's published
+ * A_<hex> list (contacts, extras when a Kid checkbox is on, 911 when on). */
+static void md_place(const char *num)
+{
+    md_cancel(&s_md);
+    md_publish();
+    if (!num || !num[0]) {
+        feedback(PROMPT_CANT_CALL, APP_SHORT_BUSY_MS);
+        return;
+    }
+    const bool call_911 = config_allow_911() && call_is_911(num);
+    if (!call_911 && !config_is_grownup() && schedule_bedtime_active()) {
+        ESP_LOGI(TAG, "manual dial: bedtime");
+        feedback(PROMPT_SLEEP_TIME, APP_SHORT_BUSY_MS);
+        return;
+    }
+    if (!wifi_is_connected()) {
+        feedback(PROMPT_NO_WIFI, 0);
+        return;
+    }
+    if (!config_is_provisioned()) {
+        feedback(PROMPT_NOT_READY, 0);
+        return;
+    }
+    if (!config_call_out_ok(num)) {
+        ESP_LOGI(TAG, "manual dial: number is not allowed");
+        feedback(PROMPT_CANT_CALL, APP_SHORT_BUSY_MS);
+        return;
+    }
+    if (config_add_by_prompt() && !config_call_listed(num) && !call_is_911(num)) {
+        if (!approve_call_begin(num)) {
+            feedback(PROMPT_CANT_CALL, APP_SHORT_BUSY_MS);
+        }
+        return;
+    }
+    ESP_LOGI(TAG, "manual dial: calling");
+    atomic_store(&s_test_mode, -1);
+    atomic_store(&s_busy_until_ms, 0);
+    sip_call_target(num);
+}
+
+static void md_try_enter(int swallow_slot)
+{
+    if (press_blocked(-1)) {
+        return;
+    }
+    if (sip_call_state() != CALL_IDLE || secret_active() || approve_call_busy()) {
+        return;
+    }
+    md_enter_now(swallow_slot);
+}
+
 /* Start a secret message on slot idx (a dedicated button's press, or a
  * long-press button held long enough). Bedtime first, as for calls, unless
  * the parent allows secrets then. */
@@ -689,6 +799,7 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         *armed = false;
         spk_arm[idx] = false;
         spk_ate[idx] = false;
+        md_on_release(&s_md, idx);
         return;
     }
     /* A press while the handset is asking about a new number hangs up:
@@ -697,6 +808,71 @@ static void contact_button_poll(int idx, button_t *b, uint8_t mode, bool *armed)
         ESP_LOGI(TAG, "BUTTON %d: cancel the approval prompt", idx);
         approve_call_cancel();
         *armed = false;
+        if (md_active(&s_md)) {
+            md_cancel(&s_md);
+            md_publish();
+        }
+        return;
+    }
+    if (sip_call_state() != CALL_IDLE && md_active(&s_md)) {
+        md_cancel(&s_md);
+        md_publish();
+    }
+    if (md_active(&s_md)) {
+        *armed = false;
+        if (edge == -1) {
+            md_on_release(&s_md, idx);
+            return;
+        }
+        if (edge != 1) {
+            return;
+        }
+        char digit = 0;
+        char num[20];
+        const md_action_t act = md_on_press(&s_md, idx, now_ms(), &digit, num, sizeof(num));
+        md_publish();
+        if (act == MD_ACT_DIGIT) {
+            ESP_LOGI(TAG, "BUTTON %d: dial digit %c (%s)", idx, digit, md_digits(&s_md));
+            contact_leds_confirm(1);
+        } else if (act == MD_ACT_PLACE) {
+            ESP_LOGI(TAG, "BUTTON %d: dial complete", idx);
+            md_place(num);
+        }
+        return;
+    }
+    /* Dedicated outside-line button: a press enters dial mode instead of
+     * calling that slot's contact. In dial mode the same slot is a digit. */
+    if (s_md.cfg.trigger == MD_TRIG_BUTTON && idx == (int)s_md.cfg.slot && sip_call_state() == CALL_IDLE &&
+        !secret_active()) {
+        *armed = false;
+        if (edge == 1) {
+            md_try_enter(idx);
+        }
+        return;
+    }
+    /* Long-press trigger: short press still speed-dials, on the release.
+     * Holding MD_HOLD_MS enters dial mode. Secret long-press on this slot
+     * is refused on the setup page so the two holds cannot collide. */
+    if (s_md.cfg.trigger == MD_TRIG_HOLD && idx == (int)s_md.cfg.slot && sip_call_state() == CALL_IDLE &&
+        !secret_active()) {
+        static bool md_armed[CFG_MAX_CONTACTS];
+        if (edge == -1) {
+            if (md_armed[idx]) {
+                md_armed[idx] = false;
+                on_press_idle(idx);
+            }
+            md_on_release(&s_md, idx);
+            return;
+        }
+        if (edge == 1) {
+            md_armed[idx] = true;
+            return;
+        }
+        if (md_armed[idx] && b->stable == 0 && b->held_ms >= APP_MANUAL_DIAL_HOLD_MS) {
+            md_armed[idx] = false;
+            s_run.slot = -1;
+            md_try_enter(idx);
+        }
         return;
     }
     if (edge == -1) {
@@ -902,7 +1078,17 @@ static void hook_configure(button_t *hook)
  * answers it. Setting the handset down ends a call the hook owns. The
  * on-hook check repeats every 200 ms in case that edge was missed. A test
  * call from the setup page is left alone until it finishes. */
-static void hook_enforce(button_t *hook)
+static bool any_button_held(const button_t *btn, int nbtn)
+{
+    for (int i = 0; i < nbtn; i++) {
+        if (btn[i].gpio >= 0 && btn[i].stable == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void hook_enforce(button_t *hook, const button_t *btn, int nbtn)
 {
     if (hook->gpio >= 0) {
         const int prev = hook->stable;
@@ -916,9 +1102,33 @@ static void hook_enforce(button_t *hook)
             } else if (!on && sip_call_state() == CALL_INCOMING) {
                 ESP_LOGI(TAG, "hook off: answer");
                 sip_call_answer();
+                if (md_active(&s_md)) {
+                    md_cancel(&s_md);
+                    md_publish();
+                }
             } else if (on && approve_call_busy()) {
                 ESP_LOGI(TAG, "hook on during the approval prompt");
                 approve_call_cancel();
+            } else if (!hwtest_active()) {
+                const bool held = !on && any_button_held(btn, nbtn);
+                const bool in_call = sip_call_state() != CALL_IDLE;
+                const md_action_t act = md_on_hook(&s_md, on, held, in_call, now_ms());
+                if (act == MD_ACT_ENTER) {
+                    if (press_blocked(-1) || sip_call_state() != CALL_IDLE || secret_active() || approve_call_busy()) {
+                        md_cancel(&s_md);
+                        md_publish();
+                    } else {
+                        atomic_store(&s_test_mode, -1);
+                        atomic_store(&s_busy_until_ms, 0);
+                        atomic_store(&s_md_beep_until_ms, now_ms() + APP_SECRET_BEEP_MS);
+                        contact_leds_confirm(2);
+                        md_publish();
+                        ESP_LOGI(TAG, "manual dial mode (%s)", held ? "button held while lifting" : "hook flash");
+                    }
+                } else if (act == MD_ACT_CANCEL) {
+                    md_publish();
+                    ESP_LOGI(TAG, "manual dial cancelled, handset down");
+                }
             }
         }
     }
@@ -967,6 +1177,7 @@ static void button_task(void *arg)
     for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
         sec_mode[i] = config_slot_secret(i, NULL, 0);
     }
+    md_reload_cfg();
     uint32_t pins_gen = config_generation();
     bool dial_3v3 = config_dial_common_3v3();
     int gen_poll = 0;
@@ -999,6 +1210,7 @@ static void button_task(void *arg)
             const uint32_t g = config_generation();
             if (g != pins_gen) {
                 pins_gen = g;
+                md_reload_cfg();
                 cfg_pins_t want, live;
                 config_get_pins(&want);
                 pins_applied(&live);
@@ -1045,8 +1257,27 @@ static void button_task(void *arg)
                 }
             }
         }
-        hook_enforce(&hook);
+        hook_enforce(&hook, btn, nbtn);
         emergency_poll();
+        if (md_active(&s_md)) {
+            if (atomic_load(&s_hook_on) == 1 || sip_call_state() != CALL_IDLE || secret_active()) {
+                md_cancel(&s_md);
+                md_publish();
+            } else {
+                char num[20];
+                const md_action_t act = md_tick(&s_md, now_ms(), num, sizeof(num));
+                if (act == MD_ACT_PLACE) {
+                    md_place(num);
+                } else if (act == MD_ACT_BAD) {
+                    md_publish();
+                    ESP_LOGI(TAG, "manual dial: number incomplete or not valid");
+                    feedback(PROMPT_CANT_CALL, APP_SHORT_BUSY_MS);
+                } else if (act == MD_ACT_CANCEL) {
+                    md_publish();
+                    ESP_LOGI(TAG, "manual dial cancelled, no digits");
+                }
+            }
+        }
         if (secret_poll()) {
             atomic_store(&s_cooldown_until_ms, now_ms() + APP_PRESS_COOLDOWN_MS);
         }

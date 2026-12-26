@@ -17,7 +17,11 @@
 // has not published A_ yet (outbound). M_<6 hex> is that phone's mode.
 // Absent, empty, or "k" is kid mode: outbound must be on A_ (or ALLOWED
 // when A_ was never published) and inbound rings only when A_ contains the
-// caller. "gaa", "gal", "gla" and "gll" are grownup mode. The second letter
+// caller. A number typed on the phone is the same outbound INVITE, so it
+// still has to be on that list. Kid mode publishes Calls allowed extras
+// when either approved-list checkbox is on; the phone itself still refuses
+// an extra outbound unless Allow outbound calls on approved list is on.
+// "gaa", "gal", "gla" and "gll" are grownup mode. The second letter
 // is outgoing (a = any number, l = the list) and the third is incoming.
 // Full phone is gaa. A grownup phone is always offered an inbound call,
 // including one that is not on its list, so the phone can decline it without

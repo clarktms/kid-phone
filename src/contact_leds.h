@@ -9,6 +9,7 @@
  *             a secret message for this button is going (secret.h)
  * A dedicated secret button's light is on whenever a press would record a
  * secret instead (secret_slot_ready).
+ * Manual dial mode: every light stays on so the buttons read as a keypad.
  */
 #pragma once
 

@@ -72,6 +72,11 @@ void app_hook_exempt_this_call(void)
     atomic_store(&s_hook_exempt, 1);
 }
 
+bool app_manual_dial_active(void)
+{
+    return false;
+}
+
 void app_factory_reset(const char *source)
 {
     ESP_LOGW(TAG, "FACTORY RESET (%s)", source);

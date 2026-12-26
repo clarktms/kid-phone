@@ -8,7 +8,7 @@ A Wi-Fi landline for kids: an ESP32-S3, a USB telephone handset, and illuminated
 
 This repository is a fork of [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone). The original project is a toddler phone that calls family over Twilio, with a browser installer and a parent setup page. Allan’s build guide is still a useful starting point: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone).
 
-Firmware on this branch is **0.9.24**. License: [Apache 2.0](LICENSE).
+Firmware on this branch is **1.0.1**. License: [Apache 2.0](LICENSE).
 
 ## What’s new in this fork
 
@@ -22,10 +22,9 @@ Firmware on this branch is **0.9.24**. License: [Apache 2.0](LICENSE).
   - **Advanced: approved numbers are set on this page, and the phone can add a number**: an unlisted outgoing call asks first. The handset says the number is not on the approved list; press 1 to add it, or 2 to call once.
   - **Full phone**: any incoming and outgoing call.
 - **Opt-in 911.** Off until a parent turns **Allow 911 calls** on. When it is on, 911 works in every mode, including bedtime. Twilio may need an emergency address on the account.
-- **US 10-digit dialing.** A 10-digit US number such as `5555550100` or `(555) 555-0100` is stored and matched as `+1` plus those digits. That applies to button contacts, **Calls allowed**, portal dialing, and VoIP adapter dialing. A leading `1` is not required. Dashes, spaces, dots, and parentheses are ignored.
+- **US 10-digit dialing.** A 10-digit US number such as `5555550100` or `(555) 555-0100` is stored and matched as `+1` plus those digits. That applies to button contacts, **Calls allowed**, and portal dialing. A leading `1` is not required. Dashes, spaces, dots, and parentheses are ignored.
 - **Tabbed web portal** at `http://kidphone.local/` (or the phone’s IP address): Status, Calls, Sound, Hardware, and Setup. From there a parent sets contacts, schedules, bedtime, secret messages, pin mapping, Wi-Fi, over-the-air firmware updates, and crash or watchdog diagnostics.
 - **Custom GPIO pins** for buttons, lights, the hook switch, and the ringer, with safe defaults that stay off the octal-PSRAM pins (GPIO 33–37).
-- **Optional VoIP adapter** build (`voip-adapter`) for hiding inside a vintage rotary or touch-tone analog phone: Seeed XIAO ESP32S3, ES8311 codec, and a Silvertel AG1171 SLIC.
 
 ## 3D-printed enclosure
 
@@ -86,20 +85,6 @@ A first build can start with four buttons and no hook or speaker. Lights are opt
 | Tip tinner | Keeps the iron tip tinned. | [Amazon](https://link.amazon/B0236cPW9) |
 | Heat-set insert tips | Iron tips for installing heat-set inserts. | [Amazon](https://link.amazon/B0dVYL8dG) |
 
-### Vintage phone VoIP adapter (`voip-adapter`)
-
-<details>
-<summary>Optional parts for a rotary or touch-tone analog phone</summary>
-
-| Part | Notes | Buy |
-|---|---|---|
-| Seeed XIAO ESP32S3 | 8 MB flash. This image logs over USB CDC because GPIO 43 and 44 are codec I2S. | [Amazon — TODO: add affiliate link](#) |
-| ES8311 + NS4150B audio board | Codec and speaker amp for the analog line. Firmware comments note that NS4150B gain and line level still need a bench check. | [Amazon — TODO: add affiliate link](#) |
-| Silvertel AG1171 SLIC | Talk battery, ring, and hook detect for a plain analog phone. | [Amazon — TODO: add affiliate link](#) |
-| Perfboard, headers, USB-C | Enough to hide the adapter inside the phone shell. | [Amazon — TODO: add affiliate link](#) |
-
-</details>
-
 Some links above are Amazon affiliate links. If you buy through them, this project may earn a small commission at no extra cost to you.
 
 ## Wiring and pinout
@@ -151,10 +136,6 @@ You need a 2.4 GHz Wi-Fi network, a Twilio account with one voice number, and Ch
 pio run -e esp32s3
 pio run -e esp32s3 -t upload --upload-port /dev/cu.usbserial-XXXX
 pio device monitor -p /dev/cu.usbserial-XXXX -b 115200
-
-# Vintage-phone adapter (Seeed XIAO ESP32S3, 8 MB)
-pio run -e voip-adapter
-pio run -e voip-adapter -t upload --upload-port /dev/cu.usbmodemXXXX
 ```
 
 On Windows, `install-new-phone.bat` builds the browser installer image for a new board. `build-update.bat` builds `firmware.bin` for **Update firmware** on a phone that is already set up.
@@ -197,9 +178,9 @@ Kid mode is the right default for a young child. Leave the two approved-list che
 
 ### 5. Update firmware over the air
 
-On a phone already running 0.9.24, open the setup page, tap **Check for Update**, then **Install Update**. The phone downloads the current app image from [kidphone.clarktms.com](https://kidphone.clarktms.com/firmware/manifest-update.json) and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.
+Open the setup page, tap **Check for Update**, then **Install Update**. The phone downloads the current app image from [kidphone.clarktms.com](https://kidphone.clarktms.com/firmware/manifest-update.json) over Wi-Fi and restarts. Settings and uploaded sounds stay. If the new image never comes up on Wi-Fi, the phone boots the previous slot.
 
-A phone still on 0.9.23 or older needs one last **Update firmware** upload of [kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin) (the same app image as a PlatformIO `.pio/build/esp32s3/firmware.bin`, or `voip-adapter`’s `firmware.bin` for the adapter), or a USB flash. After that, the one-tap buttons are enough. The page still accepts that firmware.bin as a fallback, and it rejects the browser-installer image. The browser installer itself is at [https://kidphone.clarktms.com/install.html](https://kidphone.clarktms.com/install.html).
+You can also upload [kid_phone_app.bin](https://kidphone.clarktms.com/firmware/kid_phone_app.bin) (the same app image as a PlatformIO `.pio/build/esp32s3/firmware.bin`) with **Update firmware**, or flash over USB. The page still accepts that firmware.bin as a fallback, and it rejects the browser-installer image. The browser installer itself is at [https://kidphone.clarktms.com/install.html](https://kidphone.clarktms.com/install.html).
 
 A USB `pio run -t upload` also keeps settings. Holding **BOOT** for 10 seconds, or **Factory reset** on the page, erases them.
 
@@ -216,7 +197,7 @@ During a call, holding a contact button for about two seconds switches the far e
 
 - **Status tab.** Check Wi-Fi, phone service, handset, clock, incoming-call registration, firmware version, and **Last reboot**. **Before the last reboot** keeps a short log, including the watchdog task name after a stuck-task restart.
 - **Log and hardware test.** `http://kidphone.local/log` and `http://kidphone.local/hwtest` (also linked from Status).
-- **Serial monitor.** 115200 baud on the COM port. The adapter image uses USB CDC.
+- **Serial monitor.** 115200 baud on the COM port.
 - **Twilio.** If incoming calls stop after mixed firmware versions, update every phone, then **Run setup again** on a current phone. Trial accounts only complete calls with verified numbers.
 - **Wi-Fi.** 2.4 GHz only. The phone retries on its own. A new phone uses Low Wi-Fi power, which can help keep radio bursts out of the handset mic. If `kidphone.local` fails, use the IP address.
 - **Handset not detected.** Confirm it is in the native USB port and that the USB-OTG pad is bridged.
@@ -236,6 +217,6 @@ This project is licensed under the [Apache License 2.0](LICENSE), the same licen
 
 - Original Kid Phone: [AllanBinder/kid-phone](https://github.com/AllanBinder/kid-phone)
 - Original build guide: [muonsortes.com/toddler-phone](https://muonsortes.com/toddler-phone)
-- This fork: inbound calling, calling modes, the tabbed portal, pin mapping, the 10-button dial PCB, and the VoIP adapter build
+- This fork: inbound calling, calling modes, the tabbed portal, pin mapping, and the 10-button dial PCB
 
 Spoken prompts are US English. Built-in ringtones other than the classic double ring were written for this phone.

@@ -389,6 +389,41 @@
         </article>
       </div>
     </section>
+
+    <section class="section" id="contact">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Questions &amp; suggestions</h2>
+          <p>Have a build question, idea, or suggestion? Send a note below—include your email if you'd like a reply.</p>
+        </div>
+        <article class="panel contact-card">
+          <form id="contact-form" class="contact-form" action="https://api.web3forms.com/submit" method="POST">
+            <input type="hidden" name="access_key" value="487e6250-c5b8-49c9-ba02-aa997b107d9b">
+            <input type="hidden" name="subject" value="Kid Phone site: Questions &amp; suggestions">
+            <input type="hidden" name="from_name" value="Kid Phone Website">
+            <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" autocomplete="off">
+            <div class="form-grid">
+              <div class="form-field">
+                <label for="contact-name">Name</label>
+                <input id="contact-name" type="text" name="name" placeholder="Optional" autocomplete="name">
+              </div>
+              <div class="form-field">
+                <label for="contact-email">Email</label>
+                <input id="contact-email" type="email" name="email" placeholder="Optional — if you'd like a reply" autocomplete="email">
+              </div>
+              <div class="form-field form-field-full">
+                <label for="contact-message">Message</label>
+                <textarea id="contact-message" name="message" required rows="4" placeholder="Questions, build notes, or suggestions..."></textarea>
+              </div>
+            </div>
+            <p class="cta-row">
+              <button class="btn btn-primary" type="submit">Send message</button>
+            </p>
+            <p id="contact-status" class="form-status" role="status" aria-live="polite" hidden></p>
+          </form>
+        </article>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
@@ -403,10 +438,63 @@
         <h3>Project links</h3>
         <p><a href="install.html">Install &amp; Setup</a></p>
         <p><a href="firmware/kid_phone_app.bin" download="kid_phone_app.bin">Download kid_phone_app.bin</a></p>
+        <p><a href="#contact">Questions &amp; suggestions</a></p>
         <p><a href="https://github.com/clarktms/kid-phone">clarktms/kid-phone on GitHub</a></p>
         <p><a href="https://github.com/clarktms/kid-phone/blob/main/README.md">README</a> · <a href="https://github.com/clarktms/kid-phone/blob/main/WIRING.md">Wiring notes</a></p>
       </div>
     </div>
   </footer>
+  <script>
+    (function () {
+      var form = document.getElementById("contact-form");
+      if (!form) return;
+      var button = form.querySelector('button[type="submit"]');
+      var status = document.getElementById("contact-status");
+      var originalLabel = button.textContent;
+
+      function showStatus(message, kind) {
+        status.hidden = false;
+        status.textContent = message;
+        status.className = "form-status " + kind;
+      }
+
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        button.disabled = true;
+        button.textContent = "Sending…";
+        status.hidden = true;
+        status.textContent = "";
+        status.className = "form-status";
+
+        fetch("https://api.web3forms.com/submit", {
+          method: "POST",
+          body: new FormData(form),
+          headers: { Accept: "application/json" }
+        })
+          .then(function (response) {
+            return response.json().then(function (data) {
+              return { ok: response.ok, data: data || {} };
+            });
+          })
+          .then(function (result) {
+            var data = result.data;
+            var detail = (data.body && data.body.message) || data.message;
+            if (result.ok && data.success) {
+              form.reset();
+              showStatus("Thanks—your message was sent.", "is-success");
+            } else {
+              showStatus(detail || "The message could not be sent. Please try again in a moment.", "is-error");
+            }
+          })
+          .catch(function () {
+            showStatus("Could not send your message. Check your connection and try again.", "is-error");
+          })
+          .finally(function () {
+            button.disabled = false;
+            button.textContent = originalLabel;
+          });
+      });
+    })();
+  </script>
 </body>
 </html>

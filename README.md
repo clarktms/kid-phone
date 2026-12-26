@@ -40,6 +40,7 @@ Hardware notes that can still change:
 
 - The dial PCB in [`hardware/dial-board/`](hardware/dial-board/) has five unplated **2.7 mm** holes. They take **M2.5** screws; **M2** also fits. The printed part does not have to use those holes: the switches can retain the board.
 - The [MakerWorld listing](https://makerworld.com/en/models/3915366-kidphone#profileId-4548610) specifies the case fasteners, heat-set inserts, and printed bolts. Follow those files for insert size and hardware.
+- On the finished build, heat-set inserts were used for the hook-switch mount to the case, the speaker mount, the dial PCB, and the main PCB. Machine screws into those inserts hold better than self-tapping screws driven straight into the printed plastic.
 - Print the dial-board [1:1 PDF](docs/downloads/dial-board-1to1.pdf) at 100% and check it against the printed dial before ordering boards. Gerbers: [docs/downloads/dial-board-gerbers.zip](docs/downloads/dial-board-gerbers.zip).
 
 Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That file still describes an NC hook on GPIO 21. Firmware’s 10-button preset assumes **COM and NO** (the pin reads low while the handset is down). If the case uses NC, tick **The resting handset opens the switch** on the setup page.
@@ -60,7 +61,7 @@ Wiring for the dial PCB, hook, and ringer is in [`WIRING.md`](WIRING.md). That f
 | USB-C panel extender | Panel-mount USB-C if the case uses extenders. | [Amazon](https://link.amazon/B02cOikKm) |
 | M2 screw kit | Case and board fasteners. Dial PCB holes also take M2.5. | [Amazon](https://link.amazon/B0fo6tgY9) |
 | Metric screw kit | Assorted metric machine screws for the case and board. | [Amazon](https://link.amazon/B0btDpgG5) |
-| Heat-set insert kit | Case inserts. Match the insert size in the MakerWorld print files. | [Amazon](https://link.amazon/B0bMQIluI) |
+| Heat-set insert kit | Used on the finished build for the hook-switch mount, speaker mount, dial PCB, and main PCB. Match the insert size in the MakerWorld print files. | [Amazon](https://link.amazon/B0bMQIluI) |
 | PLA filament | For the optional printed 10-button case. | [Amazon](https://link.amazon/B0gTLHvIe) |
 | Translucent PLA filament (for illuminated button caps/light pipes) | Lets the button LEDs show through printed caps or light pipes. | [Amazon](https://link.amazon/B0c67GP6j) |
 | JST-XH 4-pin connectors (button wires) | Button wiring. | [Amazon](https://link.amazon/B05sJdv42) |
